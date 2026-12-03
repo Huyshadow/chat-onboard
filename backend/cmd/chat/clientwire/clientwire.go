@@ -7,6 +7,7 @@ package clientwire
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"path/filepath"
 	"sync"
@@ -46,14 +47,29 @@ func Run(ctx context.Context, opt Options) error {
 	if err != nil {
 		return err
 	}
+	// ctx ends the network side AND the key loading below; cancel runs when Run returns.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	term := terminal.New(opt.Out)
 	var (
 		eng    *appclient.Engine
-		keysUp sync.Once // starts loading the keys on the first HELLO_OK that names a media URL
+		keysUp sync.Once      // starts loading the keys on the first HELLO_OK that names a media URL
+		keysWG sync.WaitGroup // the key loading goroutine, which Run must outlive
+		crypto *cryptosession.Crypto
 	)
 	conn := tcp.New(tcp.Config{User: opt.User, Device: opt.Device, Addrs: opt.Addrs, Token: opt.Token,
 		RingPick: opt.RingPick, TLS: opt.TLS, Lag: opt.Lag, Pts: st.GetPts,
-		OnMedia: func(base string) { keysUp.Do(func() { go startCrypto(term, eng, opt, base) }) }}, term)
+		OnMedia: func(base string) {
+			keysUp.Do(func() {
+				// Add runs inside conn.Run's goroutine, before netDone closes, so it happens before
+				// the keysWG.Wait below: no loader can start after Run began waiting.
+				keysWG.Add(1)
+				go func() {
+					defer keysWG.Done()
+					crypto = startCrypto(ctx, term, eng, opt, base)
+				}()
+			})
+		}}, term)
 	eng = appclient.NewEngine(st, conn, term, nil, appclient.EngineOptions{User: opt.User, Device: opt.Device,
 		Batch: opt.Batch, Lag: opt.Lag, RetryBackoff: opt.RetryBackoff, SlowRetry: opt.SlowRetry})
 	conn.Bind(eng)
@@ -61,7 +77,6 @@ func Run(ctx context.Context, opt Options) error {
 		Files: &terminal.Files{Eng: eng, Out: term, Media: conn.Media, User: opt.User, Device: opt.Device, Token: opt.Token,
 			TempDir: filepath.Dir(opt.StatePath)}}
 
-	ctx, cancel := context.WithCancel(ctx)
 	netDone := make(chan struct{})
 	go func() {
 		defer close(netDone)
@@ -73,20 +88,32 @@ func Run(ctx context.Context, opt Options) error {
 	// during quit could still be writing the state file after Run returned.
 	cancel()
 	<-netDone
+	// The same goes for the key loading: it writes <user>-<device>.keys.json (and its .lock) next to
+	// the state file and holds the key file lock. ctx is cancelled, so an unanswered key directory
+	// does not delay the quit; wait for the goroutine, then free the lock.
+	keysWG.Wait()
+	if crypto != nil {
+		crypto.Close()
+	}
 	eng.Stop()
 	return err
 }
 
 // startCrypto loads or creates this device's keys once the media/keys base URL is known
 // (HELLO_OK). It runs in the background: E2EE is unavailable until it finishes, plain
-// conversations work regardless.
-func startCrypto(out appclient.Output, eng *appclient.Engine, opt Options, base string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+// conversations work regardless. ctx is the client's own, so quitting aborts a load that is still
+// waiting for the key directory. It returns the Crypto (nil on failure) so Run can release its
+// key file lock on the way out.
+func startCrypto(ctx context.Context, out appclient.Output, eng *appclient.Engine, opt Options, base string) *cryptosession.Crypto {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cr, err := cryptosession.NewCrypto(ctx, base, opt.User, opt.Device, opt.Token, opt.StatePath)
 	if err != nil {
-		out.Printf("· E2EE unavailable: %v", err)
-		return
+		if !errors.Is(ctx.Err(), context.Canceled) { // a quit is not news; a timeout is
+			out.Printf("· E2EE unavailable: %v", err)
+		}
+		return nil
 	}
 	eng.SetCrypto(cr)
+	return cr
 }

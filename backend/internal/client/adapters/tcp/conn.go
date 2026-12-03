@@ -58,6 +58,12 @@ type Conn struct {
 	conn  net.Conn
 	w     io.Writer // conn, or a lagWriter in front of it
 	media string    // media service base URL from HELLO_OK (ZL-M3)
+
+	// The catch-up calls (getDifference, history) run on goroutines of their own. runCtx is Run's
+	// context (nil before Run and after it returned: no new call starts), and calls counts the
+	// ones in flight, so Run can wait for them. Both are guarded by mu.
+	runCtx context.Context
+	calls  sync.WaitGroup
 }
 
 var _ application.Commands = (*Conn)(nil)
@@ -88,7 +94,20 @@ func dialOrder(cfg Config) []string {
 
 // Run keeps a connection alive forever, until ctx ends. The backoff resets when a session lasted
 // long enough to count as healthy, so one blip doesn't leave you waiting 16s next time.
+//
+// When Run returns, nothing of the Conn is still running: the catch-up calls it started are
+// cancelled and awaited, so none can hand an answer to the engine (which saves the state file)
+// after the caller considers the client stopped.
 func (c *Conn) Run(ctx context.Context) {
+	c.mu.Lock()
+	c.runCtx = ctx
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.runCtx = nil // no new call from here on, so calls.Add can no longer race the Wait
+		c.mu.Unlock()
+		c.calls.Wait()
+	}()
 	attempt := 0
 	addrs := dialOrder(c.cfg)
 	for ctx.Err() == nil {

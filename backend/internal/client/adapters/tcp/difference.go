@@ -25,10 +25,13 @@ func (c *Conn) Difference(pts int64, more bool) error {
 	if base == "" {
 		return errOffline
 	}
-	go func() {
+	return c.spawn(func(ctx context.Context) {
 		var r proto.DifferenceResult
-		retry, err := c.get(base+"/difference?pts="+strconv.FormatInt(pts, 10), more, &r)
+		retry, err := c.get(ctx, base+"/difference?pts="+strconv.FormatInt(pts, 10), more, &r)
 		if err != nil {
+			if ctx.Err() != nil { // the client is quitting: no failure to report, no retry to arm
+				return
+			}
 			c.h.Handle(application.DifferenceFailed{Err: err.Error(), RetryAfter: retry})
 			return
 		}
@@ -44,8 +47,7 @@ func (c *Conn) Difference(pts int64, more bool) error {
 			ev.TooFar = tf
 		}
 		c.h.Handle(ev)
-	}()
-	return nil
+	})
 }
 
 // History starts GET /history?conv_id= (the newest page) and hands the answer to the engine.
@@ -54,9 +56,12 @@ func (c *Conn) History(conv int64) error {
 	if base == "" {
 		return errOffline
 	}
-	go func() {
+	return c.spawn(func(ctx context.Context) {
 		var r proto.HistoryResult
-		if _, err := c.get(base+"/history?conv_id="+strconv.FormatInt(conv, 10), false, &r); err != nil {
+		if _, err := c.get(ctx, base+"/history?conv_id="+strconv.FormatInt(conv, 10), false, &r); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			c.out.Printf("! history of conv %d: %v", conv, err)
 			return
 		}
@@ -65,6 +70,24 @@ func (c *Conn) History(conv int64) error {
 			ev.Messages = append(ev.Messages, toMessage(m))
 		}
 		c.h.Handle(ev)
+	})
+}
+
+// spawn runs one catch-up call on its own goroutine, tied to Run: it gets Run's context (quitting
+// aborts the HTTP request) and Run waits for it. errOffline when Run is not running, like a
+// command with no socket.
+func (c *Conn) spawn(call func(ctx context.Context)) error {
+	c.mu.Lock()
+	ctx := c.runCtx
+	if ctx == nil || ctx.Err() != nil {
+		c.mu.Unlock()
+		return errOffline
+	}
+	c.calls.Add(1)
+	c.mu.Unlock()
+	go func() {
+		defer c.calls.Done()
+		call(ctx)
 	}()
 	return nil
 }
@@ -72,8 +95,8 @@ func (c *Conn) History(conv int64) error {
 // get calls one catch-up endpoint as this device: the device token as a Bearer when auth is on,
 // the identity headers otherwise (the core trusts them on loopback). A 429 returns the server's
 // Retry-After.
-func (c *Conn) get(u string, more bool, out any) (time.Duration, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), httpTimeout)
+func (c *Conn) get(ctx context.Context, u string, more bool, out any) (time.Duration, error) {
+	ctx, cancel := context.WithTimeout(ctx, httpTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
