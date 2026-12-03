@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { startCollector } from '../../../scripts/observe/collector.mjs';
+import { createMetrics, startCollector } from '../../../scripts/observe/collector.mjs';
 
 const ev = (event: string, fields: Record<string, unknown> = {}) => ({ event_id: crypto.randomUUID(), schema_version: 1, ts_client: { wall: Date.now(), mono: 1 }, ...fields, event });
 const ndjson = (events: object[]) => `${events.map((e) => JSON.stringify(e)).join('\n')}\n`;
@@ -148,6 +148,21 @@ describe('observe collector', () => {
     expect(metrics).toContain('chat_client_fps{device="desktop-alice"} 58');
     expect(metrics).toContain('chat_client_cpu_percent{device="desktop-alice",proc="main"} 5');
     expect(metrics).toContain('chat_client_gpu_percent{device="desktop-alice"} 11');
+  });
+
+  it('a device that stopped sampling leaves /metrics after staleMs; one still sampling stays', () => {
+    let now = 1_000_000;
+    const m = createMetrics({ now: () => now, staleMs: 30_000 });
+    m.add(ev('perf.sample', { device_id: 'electron-closed', mem_mb: 725, fps: 60 }));
+    m.add(ev('perf.sample', { device_id: 'web-live', fps: 60 }));
+    now += 20_000;
+    m.add(ev('perf.sample', { device_id: 'web-live', fps: 59 }));
+    expect(m.text()).toContain('chat_client_mem_mb{device="electron-closed"} 725'); // 20 s: still within the window
+    now += 15_000; // the closed device was last heard 35 s ago, the live one 15 s ago
+    const text = m.text();
+    expect(text).not.toContain('electron-closed');
+    expect(text).not.toContain('chat_client_mem_mb');
+    expect(text).toContain('chat_client_fps{device="web-live"} 59');
   });
 
   describe('OKR board', () => {

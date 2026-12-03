@@ -67,19 +67,23 @@ export async function readOkrRun(okrDir, run) {
 const esc = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
-/** The collector's view of the stream, as gauges per device. Pure, so /metrics is a function of the events seen. */
-export function createMetrics() {
+/** A device silent for this long (closed, or its test finished) drops out of /metrics, so Grafana does not draw its last value flat. */
+export const DEVICE_STALE_MS = 30_000;
+
+/** The collector's view of the stream, as gauges per device. Pure, so /metrics is a function of the events seen (and of `now`). */
+export function createMetrics({ now = Date.now, staleMs = DEVICE_STALE_MS } = {}) {
   const devices = new Map();
   const tap = { buckets: TAP_BUCKETS.map(() => 0), inf: 0, sum: 0, count: 0 };
   const device = (id) => {
     let d = devices.get(id);
-    if (!d) devices.set(id, (d = { cpu: new Map(), react_q: new Map(), send_q: new Map() }));
+    if (!d) devices.set(id, (d = { cpu: new Map(), react_q: new Map(), send_q: new Map(), seen: 0 }));
     return d;
   };
   return {
     add(ev) {
       if (!ev || typeof ev !== 'object') return;
       const d = device(typeof ev.device_id === 'string' && ev.device_id ? ev.device_id : 'unknown');
+      d.seen = now(); // when the collector heard it: the device's own clock may be off, the collector's is the one /metrics is read by
       if (ev.event === 'perf.sample') {
         // A desktop device posts two partial samples a second (main: CPU/GPU/mem; renderer: the rest): each gauge keeps its last value.
         for (const k of ['fps', 'fps_min', 'heap_mb', 'mem_mb', 'gpu_util']) if (num(ev[k]) !== undefined) d[k] = ev[k];
@@ -102,6 +106,8 @@ export function createMetrics() {
         if (rows.length === 0) return;
         out.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`, ...rows);
       };
+      const at = now();
+      for (const [id, d] of devices) if (at - d.seen > staleMs) devices.delete(id);
       const each = (pick) => [...devices].flatMap(([id, d]) => pick(id, d));
       gauge('chat_client_fps', 'Frames per second of the page, last 1 s window.',
         each((id, d) => (d.fps === undefined ? [] : [`chat_client_fps{device="${esc(id)}"} ${d.fps}`])));

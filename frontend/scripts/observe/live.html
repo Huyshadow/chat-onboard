@@ -199,6 +199,8 @@
   .spark .ar { fill: var(--brand-soft); stroke: none; }
   .tile.warn .spark .ln { stroke: var(--warn); } .tile.bad .spark .ln { stroke: var(--bad); }
   .tile .range { font: 400 11px/14px var(--font-cond); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .tiles.stale .tile b, .tiles.stale .spark { opacity: .4; }
+  .card-h .sub.stale { color: var(--warn-ink); background: var(--warn-bg); padding: 1px var(--u2); border-radius: var(--r-full); }
   /* Events received: one group per family, a bar per event scaled to the busiest event of its family */
   .card-h .total { margin-left: auto; color: var(--ink-2); font: 400 12px/16px var(--font-cond); font-variant-numeric: tabular-nums; }
   .fam { padding: var(--u2) var(--u4) var(--u3); border-bottom: 1px solid var(--divider); }
@@ -317,7 +319,7 @@
 <script>
 (function () {
   'use strict';
-  var TAP_MAX = 500, SHOW_MAX = 200, LOST_MS = 10000, WINDOW_MS = 6000, SLOW_MS = 1000, SPARK_N = 60;
+  var TAP_MAX = 500, SHOW_MAX = 200, LOST_MS = 10000, WINDOW_MS = 6000, SLOW_MS = 1000, SPARK_N = 60, STALE_MS = 10000;
   var EMOJI = { like: '\u{1F44D}', love: '❤️', haha: '\u{1F606}', wow: '\u{1F62E}', sad: '\u{1F622}', angry: '\u{1F621}' };
   var STAGES = [['tap', 'Tap'], ['sent', 'Sent'], ['ack', 'ACK'], ['signal', 'Signal'], ['pull', 'Pull'], ['paint', 'Paint']];
   var ICON = {
@@ -470,14 +472,16 @@
 
   var PERF_KEYS = ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95', 'loop_lag_ms'];
   function mergePerf(dev, ev) {
-    var s = perf[dev] || (perf[dev] = { cur: {}, hist: {}, at: 0 });
+    var s = perf[dev] || (perf[dev] = { dev: dev, cur: {}, hist: {}, at: 0 });
     function put(k, v) { if (!has(v)) return; s.cur[k] = v; var h = s.hist[k] || (s.hist[k] = []); h.push(v); if (h.length > SPARK_N) h.shift(); }
     PERF_KEYS.forEach(function (k) { put(k, ev[k]); });
     if (ev.cpu) Object.keys(ev.cpu).forEach(function (k) { put('cpu_' + k, ev.cpu[k]); });
     if (ev.dal_q) { put('dal_depth', ev.dal_q.depth); put('dal_oldest_ms', ev.dal_q.oldest_ms); }
     if (ev.react_q) { put('rq_pending', ev.react_q.pending); put('rq_inflight', ev.react_q.inflight); }
     if (ev.send_q) { put('sq_pending', ev.send_q.pending); put('sq_inflight', ev.send_q.inflight); if (has(ev.send_q.cap)) s.cur.sq_cap = ev.send_q.cap; }
-    s.at = Date.now();
+    // When the device sent it, not when it arrived: on connect the collector replays old events, and a device that closed
+    // minutes ago must not look live.
+    s.at = Math.max(s.at, tsOf(ev));
   }
 
   // ---- derive one tap's stages and verdict ----
@@ -664,8 +668,15 @@
     var best = null; Object.keys(perf).forEach(function (k) { if (!best || perf[k].at > best.at) best = perf[k]; });
     return best || { cur: {}, hist: {} };
   }
+  function ago(v) { var s = Math.round(v / 1000); return s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h'; }
   function renderRail() {
-    var s = currentPerf(), c = s.cur;
+    var s = currentPerf(), c = s.cur, now = Date.now();
+    // A device that stopped sampling (closed, or a finished test) keeps its last numbers, greyed, with how long ago they were true.
+    var stale = s.at > 0 && now - s.at > STALE_MS;
+    var who = s.dev ? shortDev(s.dev) + ' · ' : '';
+    ['load', 'queues'].forEach(function (id) { $(id).classList.toggle('stale', stale); });
+    $('load-sub').textContent = who + (stale ? 'not live: last sample ' + ago(now - s.at) + ' ago' : 'last 60 samples');
+    $('load-sub').classList.toggle('stale', stale);
     var fpsCls = has(c.fps) ? (c.fps < 30 ? 'bad' : c.fps < 50 ? 'warn' : '') : '';
     $('load').innerHTML =
       tile(s, 'cpu_main', 'CPU main', '%') + tile(s, 'cpu_renderer', 'CPU renderer', '%') +
