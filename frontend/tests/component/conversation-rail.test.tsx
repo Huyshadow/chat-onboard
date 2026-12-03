@@ -241,16 +241,16 @@ describe('ConversationRail', () => {
     expect(within(items[2]!).getByTestId('react-line').textContent).toBe('dave reacted to your message');
   });
 
-  it('a reaction does not move the chat up: the order is the last message time', () => {
+  it('a reaction to my message moves the chat up: the order is the last activity', () => {
     const t = (hour: number) => Date.parse(`2026-12-02T0${hour}:00:00Z`);
     const msg = (convId: number, ts: number) => ({ key: `s-${convId}`, convId, seq: 1, sender: 'bob', body: `m${convId}`, ts, state: 'sent' as const, attachment: null });
     const known = knownFromLoaded([1, 2], [msg(1, t(1)), msg(2, t(2))], {}, {}, { 1: { at: t(9), by: 'alice', emoji: 'heart' } });
-    expect(known.map((k) => k.convId)).toEqual([2, 1]);
-    expect(known[1]!.lastReact).toEqual({ at: t(9), by: 'alice', emoji: 'heart' });
-    // The desktop list keeps the order the store gave (last message time) and carries the reaction through.
+    expect(known.map((k) => k.convId)).toEqual([1, 2]);
+    expect(known[0]!.lastReact).toEqual({ at: t(9), by: 'alice', emoji: 'heart' });
+    // The desktop store gives message-time order; the list moves the chat with the newer reaction up and carries it through.
     const rows = mergeRows([{ convId: 2, preview: 'm2', lastTs: t(2), unread: 0 }, { convId: 1, preview: 'm1', lastTs: t(1), unread: 0, lastReact: { at: t(9), by: 'alice', emoji: 'heart' } }], []);
-    expect(rows!.map((r) => r.convId)).toEqual([2, 1]);
-    expect(rows![1]!.lastReact).toEqual({ at: t(9), by: 'alice', emoji: 'heart' });
+    expect(rows!.map((r) => r.convId)).toEqual([1, 2]);
+    expect(rows![0]!.lastReact).toEqual({ at: t(9), by: 'alice', emoji: 'heart' });
   });
 
   it('the badge counts my messages changed while the chat was closed, and goes when the chat is opened and pulled', () => {

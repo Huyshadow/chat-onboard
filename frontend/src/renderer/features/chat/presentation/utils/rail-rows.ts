@@ -35,8 +35,13 @@ export interface RailRow {
   lastReact?: ReactLast;
 }
 
+/** A chat's last activity: its newest message or the newest reaction to a message of mine, whichever is later. */
+export function activityOf(c: { lastTs: number | null; lastReact?: ReactLast }): number {
+  return Math.max(c.lastTs ?? -1, c.lastReact?.at ?? -1);
+}
+
 /** The list's rows: conversations only the directory knows (a new one has no messages yet) first, then the ones the
- * platform knows in its own order, each named by the directory when it can. Null while neither source has loaded. */
+ * platform knows, newest activity first, each named by the directory when it can. Null while neither source has loaded. */
 export function mergeRows(known: KnownConversation[] | null, titles: ConversationTitle[]): RailRow[] | null {
   const titleOf = new Map(titles.map((t) => [t.convId, t]));
   const knownIds = new Set(known?.map((k) => k.convId));
@@ -48,11 +53,13 @@ export function mergeRows(known: KnownConversation[] | null, titles: Conversatio
     const t = titleOf.get(k.convId);
     return { convId: k.convId, title: t?.title ?? null, kind: t?.kind ?? 'group', peer: t?.peer ?? null, preview: k.preview, lastTs: k.lastTs, unread: k.unread, ...(k.reactUnread && { reactUnread: k.reactUnread }), ...(k.lastReact && { lastReact: k.lastReact }) };
   });
+  // The store orders by message time; a reaction newer than that moves the chat up too (stable, so ties keep its order).
+  listed.sort((a, b) => activityOf(b) - activityOf(a));
   return [...fresh, ...listed];
 }
 
 /** What the browser knows of each conversation, from the messages the page holds: the newest sent or pending message is
- * the preview and sets the time. The newest conversation comes first and one with no message yet goes last. Unread
+ * the preview and sets the time. The newest activity comes first and one with none yet goes last. Unread
  * comes from the chat Worker's counts, keyed by conversation id; a conversation it does not list has none. */
 export function knownFromLoaded(conversations: number[], loaded: readonly ChatViewMessage[], unread: Readonly<Record<string, number>> = {}, reactUnread: Readonly<Record<string, number>> = {}, reactLast: Readonly<Record<string, ReactLast>> = {}): KnownConversation[] {
   const newest = new Map<number, ChatViewMessage>();
@@ -66,8 +73,8 @@ export function knownFromLoaded(conversations: number[], loaded: readonly ChatVi
       const m = newest.get(convId);
       return { convId, preview: m?.body ?? null, lastTs: m?.ts ?? null, unread: unread[convId] ?? 0, ...(reactUnread[convId] && { reactUnread: reactUnread[convId]! }), ...(reactLast[convId] && { lastReact: reactLast[convId]! }) };
     })
-    // A reaction never moves a chat: the order is the last message's time only.
-    .sort((a, b) => (b.lastTs ?? -1) - (a.lastTs ?? -1));
+    // The last activity orders the list: a new message, or someone reacting to a message of mine.
+    .sort((a, b) => activityOf(b) - activityOf(a));
 }
 
 export type RailTab = 'all' | 'unread' | 'groups';
