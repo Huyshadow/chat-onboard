@@ -77,6 +77,29 @@ const db = (...rows: [string, string, number][]): ChatViewReacts => ({ rows: row
 const rowsOf = (v: ChatViewReacts | undefined) => v?.rows.map((r) => `${r.userId} ${r.reactKey} ${r.count}`);
 
 describe('page view = DB set + overlay', () => {
+  it('restores an offline tap before connecting', async () => {
+    const first = setup();
+    await ready(first);
+    first.reacts.connection('offline');
+    first.reacts.tap(theirs(3), heart);
+    first.reacts.dispose();
+
+    const reloaded = setup(first.storage, first.clock);
+    reloaded.reacts.identity({ user: 'bob', device: 'dev-1' });
+    expect(rowsOf(reloaded.reacts.view(theirs(3), undefined, undefined))).toEqual(['bob heart 1']);
+    expect(reloaded.sent).toEqual([]);
+  });
+
+  it('flushes an online batch at 500 ms', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.tap(theirs(3), heart);
+    t.clock.advance(499);
+    expect(t.sent).toEqual([]);
+    t.clock.advance(1);
+    expect(t.sent).toHaveLength(1);
+  });
+
   it('shows the DB set as it is when no tap of mine is on its way', async () => {
     const t = setup();
     await ready(t);
@@ -110,7 +133,7 @@ describe('page view = DB set + overlay', () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 2)]), applied: [{ msg: 3, applied: true }] });
     await tick();
     // The page still holds rev 4: the ACKed tap is still drawn.
@@ -127,7 +150,7 @@ describe('page view = DB set + overlay', () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(3, 1)]), applied: [{ msg: 3, applied: false }] });
     await tick();
     expect(t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 6)?.pending).toBe(false);
@@ -137,7 +160,7 @@ describe('page view = DB set + overlay', () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(6, 1)]) });
     await tick();
     expect(t.reacts.view(theirs(3), db(), 5)?.pending).toBe(true);
@@ -149,7 +172,7 @@ describe('page view = DB set + overlay', () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.reacts.event({ type: 'ack', ack: okAck(['r1'], [], [{ client_react_id: 'r1', code: 'unknown_message' }]) });
     await tick();
     expect(t.reacts.view(theirs(3), undefined, undefined)).toBeUndefined();
@@ -162,10 +185,10 @@ describe('page view = DB set + overlay', () => {
     await ready(t);
     t.reacts.tap(mine(null), heart);
     expect(rowsOf(t.reacts.view(mine(null), undefined, undefined))).toEqual(['bob heart 1']);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toEqual([]);
     t.reacts.event({ type: 'messageAcked', clientMsgId: '1700000000001', serverId: 12 });
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r1', msg: 12, op: 'add', emoji: 'heart' }] }]);
     // The same bubble is a sent row now: the same overlay.
     expect(rowsOf(t.reacts.view(mine(12), undefined, undefined))).toEqual(['bob heart 1']);
@@ -185,7 +208,7 @@ describe('page view = DB set + overlay', () => {
     t.reacts.view(theirs(3), db(['bob', 'heart', 1]), 4);
     t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'clear' });
     t.reacts.tap(theirs(3), { reactKey: 'heart', op: 'clear' });
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart' }] }]);
   });
 
@@ -193,25 +216,25 @@ describe('page view = DB set + overlay', () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 1)]) });
     await tick();
     t.reacts.view(theirs(3), db(), 4); // the page still holds rev 4 (no reaction of mine)
     t.reacts.tap(theirs(3), { reactKey: 'heart', op: 'clear' });
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent.at(-1)!.ops).toEqual([{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart' }]);
   });
 });
 
 describe('the lane on the Page: REACT batches, ACK order, connection', () => {
-  it('sends within 300 ms as one batch in tap order, with the wire fields', async () => {
+  it('sends within 500 ms as one batch in tap order, with the wire fields', async () => {
     const t = setup();
     await ready(t);
     t.reacts.view(theirs(3), db(['bob', 'heart', 1]), 1);
     t.reacts.tap(theirs(3), heart);
     t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add', effect: 'big' });
     t.reacts.tap(theirs(3), { reactKey: 'like', op: 'add' });
-    t.clock.advance(299);
+    t.clock.advance(499);
     expect(t.sent).toEqual([]);
     t.clock.advance(1);
     expect(t.sent).toEqual([{ convId: 1, ops: [
@@ -225,7 +248,7 @@ describe('the lane on the Page: REACT batches, ACK order, connection', () => {
     const t = setup();
     t.reacts.identity({ user: 'bob', device: 'dev-1' });
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toEqual([]);
     expect(JSON.parse((t.storage as ReturnType<typeof memoryStorage>).data.get(KEY)!)).toHaveLength(1);
     t.reacts.connection('online');
@@ -240,7 +263,7 @@ describe('the lane on the Page: REACT batches, ACK order, connection', () => {
     t.reacts.connection('online');
     await tick();
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
   });
 
@@ -249,7 +272,7 @@ describe('the lane on the Page: REACT batches, ACK order, connection', () => {
     await ready(t);
     await tick();
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.reacts.connection('offline');
     t.clock.advance(60_000);
     expect(t.sent).toHaveLength(1);
@@ -274,7 +297,7 @@ describe('the lane on the Page: REACT batches, ACK order, connection', () => {
     const t = setup();
     await ready(t);
     for (let i = 0; i < 30; i++) t.reacts.tap(theirs(3), { reactKey: `e${i}`, op: 'add' });
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent.map((s) => s.ops.length)).toEqual([30]);
   });
 
@@ -282,13 +305,13 @@ describe('the lane on the Page: REACT batches, ACK order, connection', () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add' });
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
     t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 1)]) });
     await tick();
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r2']]);
   });
 });
@@ -300,7 +323,7 @@ describe('restart and logout', () => {
     await ready(first);
     first.reacts.tap(theirs(3), heart);
     first.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add', effect: 'big' });
-    first.clock.advance(300);
+    first.clock.advance(500);
     expect(first.sent[0]!.ops.map((o) => o.client_react_id)).toEqual(['r1', 'r2']);
 
     const again = setup(storage);
@@ -319,18 +342,18 @@ describe('restart and logout', () => {
     const first = setup(storage);
     await ready(first);
     first.reacts.tap(mine(null), heart);
-    first.clock.advance(300);
+    first.clock.advance(500);
     expect(first.sent).toEqual([]);
 
     const again = setup(storage);
     again.reacts.identity({ user: 'bob', device: 'dev-1' });
     again.reacts.connection('online');
     await tick();
-    again.clock.advance(300);
+    again.clock.advance(500);
     expect(again.sent).toEqual([]);
     // The message list loads: my row is sent now, with its client_msg_id and server_id.
     again.reacts.observe([mine(12)]);
-    again.clock.advance(300);
+    again.clock.advance(500);
     expect(again.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r1', msg: 12, op: 'add', emoji: 'heart' }] }]);
   });
 
@@ -338,7 +361,7 @@ describe('restart and logout', () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     const data = (t.storage as ReturnType<typeof memoryStorage>).data;
     expect(data.has(KEY)).toBe(true);
     t.reacts.identity(null);
@@ -355,7 +378,7 @@ describe('restart and logout', () => {
     t.reacts.identity({ user: 'bob', device: 'dev-1' });
     t.reacts.connection('online');
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(storage.data.has(KEY)).toBe(true);
     const other = setup(storage);
     other.reacts.identity({ user: 'carol', device: 'dev-2' });
@@ -367,7 +390,7 @@ describe('restart and logout', () => {
     const t = setup(null);
     await ready(t);
     t.reacts.tap(theirs(3), heart);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
   });
 });
@@ -419,12 +442,19 @@ describe('the author\'s pill: unplayed comes from pulls (R5, R6), live only', ()
     expect(play(t)).toEqual({ reactKey: 'wow', rev: 6 });
   });
 
-  it('tells the subscribers which chats a pull changed', async () => {
+  it('tells the subscribers only the chats where a new animation waits (the store re-read draws the rows)', async () => {
     const t = setup();
     await ready(t);
     t.changed.length = 0;
     t.reacts.event({ type: 'reactsApplied', applied: [{ conv: 1, serverId: 3, rev: 2, added: [] }, { conv: 2, serverId: 4, rev: 2, added: [] }, { conv: 1, serverId: 5, rev: 2, added: [] }] });
-    expect(t.changed.sort()).toEqual([1, 2]);
+    expect(t.changed).toEqual([]);
+    t.reacts.event({ type: 'reactsApplied', applied: [{ conv: 2, serverId: 4, rev: 3, added: ['heart'] }, { conv: 1, serverId: 5, rev: 3, added: [] }] });
+    expect(t.changed).toEqual([2]);
+    // A rev already played adds nothing to draw.
+    t.reacts.played(2, 4, 3);
+    t.changed.length = 0;
+    t.reacts.event({ type: 'reactsApplied', applied: [{ conv: 2, serverId: 4, rev: 3, added: ['heart'] }] });
+    expect(t.changed).toEqual([]);
   });
 });
 
@@ -453,3 +483,58 @@ describe('what the Page shows is what the receiver pulls (R2)', () => {
   });
 });
 
+
+// R4: a pull answer is drawn before the store has written it. The pulled state stands in for the database set while the store is
+// behind it (the rev rule: never older than what the page read), and the store's own read takes over once it reaches that rev.
+describe('a pulled state is drawn before the store has it (R4)', () => {
+  // The chat process sends view rows (a total per react split into who I am and the rest), so the window only draws them.
+  const pulled = (rev: number, ...rows: [string, string, number][]): ReactEvent => ({ type: 'reactsPulled', conv: 1, msgs: [{ msg: 3, rev, rows: rows.map(([userId, reactKey, count]) => ({ userId, reactKey, count })) }] });
+
+  it('draws it over an older stored set and tells the chat', async () => {
+    const t = setup();
+    await ready(t);
+    t.changed.length = 0;
+    t.reacts.event(pulled(4, ['', 'heart', 1], ['bob', 'heart', 1]));
+    expect(t.changed).toEqual([1]);
+    expect(rowsOf(t.reacts.view(theirs(3), db(['', 'heart', 1]), 2))).toEqual([' heart 1', 'bob heart 1']);
+  });
+
+  it('the store\'s own read takes over once it reaches that rev', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(pulled(4, ['', 'heart', 1], ['bob', 'heart', 1]));
+    expect(rowsOf(t.reacts.view(theirs(3), db(['', 'heart', 1], ['bob', 'heart', 1], ['carol', 'wow', 1]), 4))).toEqual([' heart 1', 'bob heart 1', 'carol wow 1']);
+    // The pulled state is gone: a read at an older rev would show the store's rows again.
+    expect(rowsOf(t.reacts.view(theirs(3), db(['', 'heart', 1]), 2))).toEqual([' heart 1']);
+  });
+
+  it('never shows a state older than the one the page read', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(pulled(3, ['', 'heart', 9]));
+    expect(rowsOf(t.reacts.view(theirs(3), db(['', 'wow', 1]), 5))).toEqual([' wow 1']);
+  });
+
+  it('keeps the newest of two pulled states for a message', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(pulled(5, ['', 'wow', 1]));
+    t.reacts.event(pulled(4, ['', 'heart', 9]));
+    expect(rowsOf(t.reacts.view(theirs(3), undefined, undefined))).toEqual([' wow 1']);
+  });
+
+  it('plays nothing: the animation waits for the saved event', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(pulled(4, ['', 'heart', 1], ['bob', 'heart', 1]));
+    expect(t.reacts.view(mine(3), db(['', 'heart', 1]), 2)?.unplayed).toBeUndefined();
+  });
+
+  it('my taps on their way still lie on top of it', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(pulled(4, ['bob', 'heart', 1]));
+    t.reacts.tap(theirs(3), heart);
+    expect(rowsOf(t.reacts.view(theirs(3), db(['', 'heart', 1]), 2))).toEqual(['bob heart 2']);
+  });
+});

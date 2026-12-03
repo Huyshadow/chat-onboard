@@ -159,13 +159,14 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 }
 
 // stateOf folds a message's reaction rows into its wire state: the total count per emoji over every
-// member, and the emojis user has on it, sorted. Both are non-nil.
+// member, the emojis user has on it, sorted, and user's own taps per emoji. All are non-nil.
 func stateOf(serverID, rev int64, set []chat.Reaction, user string) reaction.MsgState {
-	st := reaction.MsgState{Msg: serverID, Rev: rev, Counts: map[string]int{}, Mine: []string{}}
+	st := reaction.MsgState{Msg: serverID, Rev: rev, Counts: map[string]int{}, Mine: []string{}, MineCounts: map[string]int{}}
 	for _, r := range set {
 		st.Counts[r.ReactKey] += int(r.Count)
 		if r.User == user {
 			st.Mine = append(st.Mine, r.ReactKey)
+			st.MineCounts[r.ReactKey] = int(r.Count)
 		}
 	}
 	slices.Sort(st.Mine)

@@ -164,7 +164,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
       retry: (clientMsgId) => void report(access.chat.retry(clientMsgId)),
       // A tap shows at once (the lane's +1) and goes out in the next REACT batch; nothing here can fail (A2, §6.5).
       react: (target, reactKey, effect) => void access.reacts.tap(target, { reactKey, op: 'add', ...(effect && { effect }) }),
-      clearReacts: (target) => void access.reacts.tap(target, { reactKey: null, op: 'clear' }),
+      clearReacts: (target, reactKey) => void access.reacts.tap(target, { reactKey: reactKey ?? null, op: 'clear' }),
       // A receiver play's mark (spec 5.6) is fire and forget: it neither clears nor shows an error, so an animation never
       // touches the alert. A refused mark may play once more later.
       markReactionPlayed: (conv, seq, rev) => access.reacts.played(conv, seq, rev),

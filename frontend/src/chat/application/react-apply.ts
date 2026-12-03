@@ -1,5 +1,6 @@
-import type { AppliedReact, LatestOnMine, PulledMsg, ReactAck, ReactCount, ReactSet } from '@shared/domain/chat-domain';
+import type { AppliedReact, PulledMsg, ReactAck, ReactCount, ReactSet } from '@shared/domain/chat-domain';
 import type { Update } from './inbound-queue';
+import type { ReactionApplyOptions } from './reaction-cache';
 
 const keyOf = (convId: number, serverId: number) => `${convId}:${serverId}`;
 
@@ -28,7 +29,7 @@ export function reactSetsOf(updates: readonly Update[]): ReactSet[] {
  * transaction. It answers the messages it kept (the others were not newer, or not stored here), with the emojis that went up.
  */
 export interface ReactStateStore {
-  applyReactState(conv: number, msgs: PulledMsg[], opts?: { syncedAt?: number; snapshot?: boolean; latestOnMine?: LatestOnMine; checked?: number[] }): Promise<AppliedReact[]>;
+  applyReactState(conv: number, msgs: PulledMsg[], opts?: ReactionApplyOptions): Promise<AppliedReact[]>;
 }
 
 /**

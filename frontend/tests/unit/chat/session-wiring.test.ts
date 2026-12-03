@@ -316,7 +316,7 @@ describe('session wiring: the scheduled reaction sync (spec §6)', () => {
       client.engine.onConnected();
       await settle();
     };
-    return { clock, calls, applied, posts, resources, online };
+    return { clock, calls, applied, posts, resources, online, client: () => client };
   }
 
   it('30 s after start, online: a due chat gets a scheduled delta, applied with the server time, and the Page hears it', async () => {
@@ -330,6 +330,23 @@ describe('session wiring: the scheduled reaction sync (spec §6)', () => {
     expect(t.calls).toEqual([{ queue: 'scheduled', chats: [{ conv: 7, since: new Date(NOW - 3 * 86_400_000).toISOString(), msgs: [] }] }]);
     expect(t.applied).toEqual([{ conv: 7, syncedAt: Date.parse('2026-12-02T08:00:00Z') }]);
     expect(t.posts.some((p) => p.type === 'reactEvent')).toBe(true);
+  });
+
+  it('an OK REACT ACK tells the window to re-read after persistence even when the revision is already stored', async () => {
+    const t = await session();
+    await t.online();
+    const ack = (msg: number) => t.client().engine.handle(FrameType.ReactAckBatch, { conv: 7, ids: ['r1'], status: 'OK', msgs: [{ msg, rev: 2, counts: { '👍': 1 }, mine: ['👍'] }], rejected: undefined });
+    ack(11); // another writer already holds this revision
+    await settle();
+    expect(t.posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 7 }]);
+    t.posts.length = 0;
+    ack(10);
+    await settle();
+    const kinds = t.posts.map((p) => (p.type === 'reactEvent' ? `reactEvent:${(p as unknown as { event: { type: string } }).event.type}` : p.type));
+    expect(kinds.filter((k) => k === 'reactEvent:ack')).toHaveLength(1);
+    expect(t.posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 7 }]);
+    // The window hears the ACK first (which messages), then the read of the chat that the write made out of date.
+    expect(kinds.lastIndexOf('changed')).toBeGreaterThan(kinds.lastIndexOf('reactEvent:ack'));
   });
 
   it('offline at the first run: nothing is asked; the next run (10 min) is', async () => {
@@ -412,5 +429,60 @@ describe('session wiring: a pull asks the catalogue for the emoji it brings', ()
     resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
     await settle();
     expect(byKey).toHaveBeenCalledWith('🆕');
+  });
+});
+
+describe('session wiring: a pull draws before it saves', () => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  it('posts the pulled state at once; the saved event and the re-read wait for the write', async () => {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    let release!: () => void;
+    const written = new Promise<void>((resolve) => { release = resolve; });
+    const store = Object.assign(memoryStore(), {
+      flush: async () => { await written; return true; },
+      reacts: async () => [],
+      reactsRev: async () => 0,
+      upsertReacts: async () => undefined,
+      setReactStill: async () => false,
+      markReactionPlayed: async () => undefined,
+      markReactStale: async () => undefined,
+      knownRevs: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0 })),
+      staleReacts: async () => [],
+      applyReactState: async (conv: number) => { await written; return [{ conv, serverId: 10, rev: 2, added: ['👍'] }]; },
+    });
+    const reactPull: ReactPullApi = { pull: async (req) => ({ status: 'OK', synced_at: '2026-12-02T08:00:00Z', chats: req.chats.map((c) => ({ conv: c.conv, msgs: [{ msg: 10, rev: 2, counts: { '👍': 1 }, mine: [] }] })) }) };
+    const posts: { type: string; event?: { type: string } }[] = [];
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '' }),
+      createReactPull: () => reactPull,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      log: createLogger([]),
+      post: (m) => posts.push(m as never),
+      schedule: clock.schedule,
+      now: () => 0,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    client.engine.onConnected();
+    await settle();
+    resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    const reactEvents = () => posts.filter((p) => p.type === 'reactEvent' && p.event?.type !== 'caughtUp');
+    expect(reactEvents()).toEqual([{ type: 'reactEvent', event: { type: 'reactsPulled', conv: 7, msgs: [{ msg: 10, rev: 2, rows: [{ userId: '', reactKey: '👍', count: 1 }] }] } }]);
+    expect(posts.filter((p) => p.type === 'changed')).toEqual([]);
+    release();
+    await settle();
+    expect(reactEvents().map((p) => p.event!.type)).toEqual(['reactsPulled', 'reactsApplied']);
+    expect(posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 7 }]);
   });
 });

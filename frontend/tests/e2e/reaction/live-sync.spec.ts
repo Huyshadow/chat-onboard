@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
 import { percentile } from '../../helpers/reaction/stats';
 import {
-  KEY_OF, LIVE_SKIP, barItem, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, liveEnv, messageWith, nonZero, openBar, openWebDevice, pause, pullTruth,
+  KEY_OF, LIVE_SKIP, readStoredReacts, barItem, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, liveEnv, messageWith, nonZero, openBar, openWebDevice, pause, pullTruth,
   readReacts, readTotals, runId, startCsProxy, startLiveWeb, watchTotals, type TruthMsg, type WebDevice,
 } from './live';
 
@@ -150,6 +150,25 @@ test.describe('live OKR 3: reactions across devices', () => {
         }
       }
       const screenMs = Date.now() - screenStarted;
+      // Why a screen stayed behind: per stale device and message, what it was TOLD (SIGNAL revs), what it ASKED (pulls naming the message,
+      // their status) and what the answers HELD. The newest rev anyone was told of is the rev the screen should have reached.
+      for (const s of screens) {
+        const [who, slotName] = s.split(' ');
+        const d = devices.find((x) => short(x.user) === who);
+        const slot = Number(slotName?.replace('msg', '')) - 1;
+        if (!d || !(slot >= 0)) continue;
+        const m = shared[slot]!;
+        // One timeline of this device and message, ms against the end of the taps: SIG<rev> = told, ACK<rev> = its own write answered
+        // (with how many reacts it left mine), PULL<rev> = a pull that named it answered (asked = it was named, answered rev as held).
+        const events: { at: number; text: string }[] = [
+          ...proxy.signals.filter((g) => g.user === d.user).flatMap((g) => g.msgs.filter((x) => x.msg === m).map((x) => ({ at: g.at, text: `SIG${x.rev}` }))),
+          ...proxy.answers.filter((a) => a.user === d.user).flatMap((a) => (a.msgs ?? []).filter((x) => x.msg === m).map((x) => ({ at: a.at, text: `ACK${x.rev}(mine ${x.mine.length})` }))),
+          ...d.pulls.filter((p) => p.asked.includes(m) || p.status !== 200).map((p) => ({ at: p.at, text: p.status !== 200 ? `PULL-${p.status}` : `PULL${p.answered.find((x) => x.msg === m)?.rev ?? 'none'}` })),
+        ].sort((a, b) => a.at - b.at);
+        const newestAnyone = Math.max(0, ...proxy.signals.flatMap((g) => g.msgs.filter((x) => x.msg === m).map((x) => x.rev)), ...proxy.answers.flatMap((a) => (a.msgs ?? []).filter((x) => x.msg === m).map((x) => x.rev)));
+        const stored = await readStoredReacts(d.page, m, d.user);
+        console.log(`[okr 3 trace] ${s.slice(0, 48)} | newest rev anywhere ${newestAnyone}; STORE rev ${stored?.rev ?? '?'} counts ${JSON.stringify(stored ? nonZero(stored.counts) : null)} mine ${JSON.stringify(stored?.mine)} vs SERVER counts ${JSON.stringify(nonZero(truth.get(m)!.counts))} mine ${JSON.stringify(mineOf.get(d.user)!.get(m))}; ${events.length} events, last 12: ${events.slice(-12).map((e) => `${e.at - simEnd >= 0 ? '+' : ''}${e.at - simEnd} ${e.text}`).join(' | ')}`);
+      }
       console.log(`[okr 3] when quiet: ${people.map((u) => `${short(u)} sent ${sentBy(u).length} frames / ${new Set(sentBy(u).flatMap((f) => (f.ops ?? []).map((o) => o.id))).size} ops, answers ${JSON.stringify(proxy.answers.filter((a) => a.user === u).reduce<Record<string, number>>((m, a) => ({ ...m, [a.status]: (m[a.status] ?? 0) + 1 }), {}))} (last ${JSON.stringify(proxy.answers.filter((a) => a.user === u).at(-1))})`).join('; ')}; page errors: ${devices.flatMap((d) => d.errors).slice(0, 5).join(' | ')}`);
       const total = shared.reduce((n, m) => n + Object.values(want(m)).reduce((a, b) => a + b, 0), 0);
       const simOk = lost.length === 0 && doubled.length === 0 && wrongMine.length === 0 && screens.length === 0;
@@ -179,6 +198,7 @@ test.describe('live OKR 3: reactions across devices', () => {
       }
       const latencies: number[] = [];
       const timedOut: string[] = [];
+      const samples: { from: string; to: WebDevice; clickedAt: number; seenAt: number }[] = [];
       for (let k = 0; k < SAMPLE_TAPS; k += 1) {
         const from = devices[k % DEVICES]!;
         const expected = String(k + 1);
@@ -192,10 +212,21 @@ test.describe('live OKR 3: reactions across devices', () => {
             at = (await readTotals(to.page)).find((p) => p.v === expected && p.t >= clickedAt)?.t;
             if (at === undefined) await pause(20);
           }
-          if (at === undefined) { timedOut.push(`${short(to.user)} tap ${k + 1}`); latencies.push(SAMPLE_TIMEOUT_MS); } else latencies.push(at - clickedAt);
+          if (at === undefined) { timedOut.push(`${short(to.user)} tap ${k + 1}`); latencies.push(SAMPLE_TIMEOUT_MS); } else { latencies.push(at - clickedAt); samples.push({ from: from.user, to, clickedAt, seenAt: at }); }
         }));
         await pause(500);
       }
+      // Where the time goes, per sample: click -> REACT leaves the bridge -> SIGNAL reaches the receiver's socket -> the receiver's pull
+      // answered -> the count is on its screen. Every stamp is Date.now() of this machine (the proxy, the browser's request log, the page).
+      const legs: Record<'send' | 'server' | 'pull' | 'draw', number[]> = { send: [], server: [], pull: [], draw: [] };
+      for (const x of samples) {
+        const sent = proxy.reacts(x.from).find((f) => f.at >= x.clickedAt - 20 && (f.ops ?? []).some((o) => o.msg === targetId));
+        const sig = proxy.signals.find((g) => g.user === x.to.user && g.at >= x.clickedAt && g.msgs.some((o) => o.msg === targetId));
+        const pulled = sig && x.to.pulls.find((p) => p.at >= sig.at && p.answered.some((o) => o.msg === targetId));
+        if (!sent || !sig || !pulled) continue;
+        legs.send.push(sent.at - x.clickedAt); legs.server.push(sig.at - sent.at); legs.pull.push(pulled.at - sig.at); legs.draw.push(x.seenAt - pulled.at);
+      }
+      console.log(`[okr 3 legs] ${legs.send.length}/${samples.length} samples traced; p50 / p95 ms: ${(Object.keys(legs) as (keyof typeof legs)[]).map((k) => `${k} ${Math.round(percentile(legs[k], 50))} / ${Math.round(percentile(legs[k], 95))}`).join(', ')}`);
       const finalTruth = (await pullTruth(env, people[0]!, conv, [targetId])).get(targetId)!;
       const finalTotal = Object.values(finalTruth.counts).reduce((a, b) => a + b, 0);
       const p95 = percentile(latencies, 95);

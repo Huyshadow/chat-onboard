@@ -44,7 +44,7 @@ function rig(opts: { holdPull?: boolean } = {}) {
         return out;
       },
     },
-    setTimer: clock.schedule, me: () => 'bob', applied: () => undefined,
+    setTimer: clock.schedule, now: clock.now, me: () => 'bob', applied: () => undefined,
   });
 
   /** The server's REACT: a batch whose ids it knows changes nothing and gets the current state. */
@@ -93,7 +93,7 @@ describe('reconnect: the pull comes before the resend', () => {
     await flush();
     t.log.length = 0;
     t.lane.tap({ conv: 1, serverId: 100, op: 'add', emoji: '❤️' });
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.log).toEqual(['transmit']);
     expect(t.server.rev).toBe(2); // applied, its ACK lost
     expect(t.lane.overlay(1, 100)).toHaveLength(1);
@@ -119,7 +119,7 @@ describe('reconnect: the pull comes before the resend', () => {
     t.puller.view({ active: 1, open: [1], visible: { 1: [100] } });
     await flush();
     t.lane.tap({ conv: 1, serverId: 100, op: 'add', emoji: '❤️' });
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.onDisconnect();
     t.log.length = 0;
     const reconnect = t.lane.onReconnect();

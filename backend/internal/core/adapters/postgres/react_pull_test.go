@@ -75,7 +75,7 @@ func TestPullOnlyNewerRevs(t *testing.T) {
 	got := pullOne(t, f, "bob", reaction.PullChat{Conv: reactConv, Msgs: known(1, 1, 2, 1)})
 	wantIDs(t, got, 1)
 	m := got.Msgs[0]
-	if m.Rev != 2 || fmt.Sprint(m.Counts) != "map[like:2]" || fmt.Sprint(m.Mine) != "[like]" {
+	if m.Rev != 2 || fmt.Sprint(m.Counts) != "map[like:2]" || fmt.Sprint(m.Mine) != "[like]" || fmt.Sprint(m.MineCounts) != "map[like:2]" {
 		t.Fatalf("m1 = %+v", m)
 	}
 }
@@ -88,8 +88,8 @@ func TestPullRevZeroMeansNothingLocal(t *testing.T) {
 	apply(t, f, reactBob, tap("b", 2, "like"))
 	got := pullOne(t, f, "carol", reaction.PullChat{Conv: reactConv, Msgs: known(2, 0, 3, 0)})
 	wantIDs(t, got, 2)
-	if got.Msgs[0].Rev != 1 || len(got.Msgs[0].Mine) != 0 || got.Msgs[0].Mine == nil {
-		t.Fatalf("m2 = %+v, want rev 1 and an empty (non-nil) mine", got.Msgs[0])
+	if got.Msgs[0].Rev != 1 || len(got.Msgs[0].Mine) != 0 || got.Msgs[0].Mine == nil || len(got.Msgs[0].MineCounts) != 0 || got.Msgs[0].MineCounts == nil {
+		t.Fatalf("m2 = %+v, want rev 1 and an empty (non-nil) mine and mine_counts", got.Msgs[0])
 	}
 }
 

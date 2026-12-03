@@ -42,6 +42,8 @@ type PullChat struct {
 	Since  *time.Time
 	Max    int
 	Msgs   []PullKnown
+	After  int64
+	Anchor *time.Time
 }
 
 // PullRequest is one pull: the queue it comes from (informational), the mode and the chats.
@@ -71,7 +73,7 @@ func (r PullRequest) Valid() error {
 	}
 	seen := map[int64]bool{}
 	for _, c := range r.Chats {
-		if c.Conv <= 0 || seen[c.Conv] || c.Max < 0 || c.Max > SnapshotMax || len(c.Msgs) > PullMaxMsgs {
+		if c.Conv <= 0 || seen[c.Conv] || c.Max < 0 || c.Max > SnapshotMax || c.After < 0 || len(c.Msgs) > PullMaxMsgs {
 			return fmt.Errorf("chat %d", c.Conv)
 		}
 		seen[c.Conv] = true
@@ -84,19 +86,23 @@ func (r PullRequest) Valid() error {
 	return nil
 }
 
-// WhoEntry is one reaction row of a message of the caller: who reacted with which emoji, and when.
+// WhoEntry is one reaction row of a message of the caller: who reacted with which emoji, how many
+// taps, and when.
 type WhoEntry struct {
 	User, Emoji string
+	Count       int
 	ReactedAt   time.Time
 }
 
 // PulledMsg is one message's current reactions: rev, the total count per emoji, the emojis the caller
-// has, and (on the caller's own messages only) the full who list. Counts and Mine are never nil.
+// has with the caller's taps per emoji, and (on the caller's own messages only) the full who list.
+// Counts, Mine and MineCounts are never nil.
 type PulledMsg struct {
-	Msg, Rev int64
-	Counts   map[string]int
-	Mine     []string
-	Who      []WhoEntry
+	Msg, Rev   int64
+	Counts     map[string]int
+	Mine       []string
+	MineCounts map[string]int
+	Who        []WhoEntry
 }
 
 // LatestOnMine is the newest reaction by somebody else on a message the caller sent.

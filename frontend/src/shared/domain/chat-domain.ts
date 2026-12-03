@@ -192,12 +192,16 @@ export interface ReactMsgState {
   rev: number;
   counts: Record<string, number>;
   mine: string[];
+  /** My own taps per emoji in `mine`. Absent from an older server: each of mine then counts 1. */
+  mine_counts?: Record<string, number>;
 }
 
-/** One entry of a pulled message's `who` list (only on my own messages): who reacted with what, and when (ISO time). */
+/** One entry of a pulled message's `who` list (only on my own messages): who reacted with what, how many taps, and when (ISO time). */
 export interface PulledWho {
   user: string;
   emoji: string;
+  /** Absent from an older server: the entry then counts 1. */
+  count?: number;
   reacted_at: string;
 }
 
@@ -207,6 +211,7 @@ export interface PulledMsg {
   rev: number;
   counts: Record<string, number>;
   mine: string[];
+  mine_counts?: Record<string, number>;
   who?: PulledWho[];
 }
 
@@ -255,6 +260,9 @@ export interface PullChatReq {
   since?: string;
   /** A snapshot: how many of the newest messages to look at (at most 200). */
   max?: number;
+  /** Continue after this message under the initial page's server clock. */
+  after?: number;
+  anchor?: string;
   msgs: { msg: number; rev: number }[];
 }
 
@@ -265,7 +273,7 @@ export interface PullReq {
 }
 
 export type PulledChat =
-  | { conv: number; msgs: PulledMsg[]; latest_on_mine?: LatestOnMine }
+  | { conv: number; msgs: PulledMsg[]; latest_on_mine?: LatestOnMine; next_after?: number }
   | { conv: number; status: 'LOG_EXPIRED' | 'FORBIDDEN' };
 
 export interface PullRes {
@@ -296,7 +304,13 @@ export type ReactEvent =
    * v10: a pull (or an ACK of a pull) stored newer reaction states. `added` lists the emojis whose count went up (empty for a clear: it
    * never plays) and `effect` is `big` when the REACT_SIGNAL for that rev said so (long press). The Page plays only what is added.
    */
-  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big' }[] };
+  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big' }[] }
+  /**
+   * R4: a pull answer's states that are newer than what the device holds, sent before the store has written them, as the rows the
+   * chat view draws (`rows`: what `reactViewRows` makes of the stored rows). The Page draws them under the rev rule (a state older
+   * than the stored one never shows) until its own read of the store reaches that rev.
+   */
+  | { type: 'reactsPulled'; conv: number; msgs: { msg: number; rev: number; rows: ReactCount[] }[] };
 
 /** A message's reactions as stored: every member's counts and the revision of that set (`messages.reaction_rev`). */
 export interface MessageReacts {

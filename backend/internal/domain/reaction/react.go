@@ -41,7 +41,7 @@ func (o OpKind) String() string {
 // spamming one message for weeks cannot overflow the write.
 const TapCap = math.MaxInt32
 
-// A REACT batch has no item cap (v10): the frame size limit and the client's 300 ms flush are the
+// A REACT batch has no item cap (v10): the frame size limit and the client's 500 ms flush are the
 // only bounds.
 
 // maxID caps a client_react_id like chat caps client_msg_id: it is indexed, so a huge value or a

@@ -351,6 +351,7 @@ const ReactAckWire = z.discriminatedUnion('status', [
     msgs: z.array(z.object({
       msg: z.number().int().positive(), rev: z.number().int().nonnegative(),
       counts: z.record(z.string().min(1).max(64), z.number().int().positive()), mine: z.array(z.string().min(1).max(64)),
+      mine_counts: z.record(z.string().min(1).max(64), z.number().int().positive()).optional(),
     }).strict()),
     rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) }).strict()).optional(),
   }).strict(),
@@ -412,6 +413,14 @@ export const ReactEventWire = z.discriminatedUnion('type', [
   }).strict(),
   z.object({ type: z.literal('caughtUp') }).strict(),
   z.object({ type: z.literal('messageAcked'), clientMsgId: ClientMsgId.min(1), serverId: z.number().int().positive() }).strict(),
+  // R4: a pull answer's newer states, sent before the store has written them (the Page draws them under the rev rule).
+  z.object({
+    type: z.literal('reactsPulled'), conv: ConvId,
+    msgs: z.array(z.object({
+      msg: z.number().int().positive(), rev: z.number().int().positive(),
+      rows: z.array(z.object({ userId: z.string().max(64), reactKey: z.string().min(1).max(64), count: z.number().int().positive() }).strict()).max(MAX_REACT_ROWS),
+    }).strict()).max(MAX_REACT_VIEW_MSGS),
+  }).strict(),
   z.object({
     type: z.literal('reactsApplied'),
     applied: z.array(z.object({

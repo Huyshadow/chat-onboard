@@ -355,18 +355,20 @@ describe('worker chat api: reacts', () => {
     const stop = api.onReact((e) => seen.push(e));
     const events: ReactEvent[] = [
       { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 2, rev: 4, counts: { heart: 1 }, mine: ['heart'] }] }, applied: [{ msg: 2, applied: true }] },
+      { type: 'reactsPulled', conv: 1, msgs: [{ msg: 2, rev: 4, rows: [{ userId: '', reactKey: 'heart', count: 1 }, { userId: 'alice', reactKey: 'heart', count: 1 }] }] },
       { type: 'reactsApplied', applied: [{ conv: 1, serverId: 2, rev: 4, added: ['heart'] }] },
       { type: 'caughtUp' },
       { type: 'messageAcked', clientMsgId: '1700000000001', serverId: 5 },
     ];
     for (const event of events) {
       expect(FromWorker.safeParse({ type: 'reactEvent', event }).success).toBe(true);
+      expect(ReactEventWire.safeParse(event).success).toBe(true);
       worker.emit({ type: 'reactEvent', event } satisfies FromWorker);
     }
     expect(seen).toEqual(events);
     stop();
     worker.emit({ type: 'reactEvent', event: { type: 'caughtUp' } } satisfies FromWorker);
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(events.length);
   });
 
   it('zod refuses a saved event without a rev (the page could not order it)', () => {

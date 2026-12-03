@@ -10,7 +10,7 @@ import { mediaBaseUrl } from './adapters/media/base-url';
 import { createBrowserUploadManager } from './adapters/media/browser-upload-manager';
 import { createBrowserMediaClient, type BrowserMediaClientOptions } from './adapters/media/media-api';
 import { uploadFile, type MediaApi } from './adapters/media/uploader';
-import type { ChatAddress } from './adapters/server/client-core';
+import { createChatClientCore, type ChatAddress } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createBlobSourceRegistry, type BlobSourceRegistry } from './adapters/storage/blob-source-registry';
 import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
@@ -27,6 +27,7 @@ import { isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from './app
 import { createDifferenceClient } from './adapters/server/difference-api';
 import type { DifferencePort } from './application/chat-engine';
 import { HISTORY_PAGE } from './application/history-sync';
+import { writtenReacts } from './react-written';
 
 export interface BrowserRuntimeDeps {
   post(m: FromWorker): void;
@@ -312,12 +313,12 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const upsert = fresh.map((m) => mapSent(m, stored.get(m.serverId)));
     // Rows the page already shows whose reactions changed: read each (the newest row at or below its seq is it).
     const refreshed = new Set(fresh.map((m) => m.serverId));
-    for (const seq of dirty) {
-      if (refreshed.has(seq) || !view.seqs.has(seq)) continue;
+    const reactionDeltas = await Promise.all([...dirty].filter((seq) => !refreshed.has(seq) && view.seqs.has(seq)).map(async (seq) => {
       const one = await h.store!.readHistory(convId, { limit: 1, beforeSeq: seq + 1 });
       const m = one.messages.find((x) => x.serverId === seq);
-      if (m) upsert.push(mapSent(m, one.reacts?.get(seq)));
-    }
+      return m ? mapSent(m, one.reacts?.get(seq)) : null;
+    }));
+    for (const message of reactionDeltas) if (message) upsert.push(message);
     for (const m of upsert) if (m.seq !== null && !m.key.includes(':')) view.sentKeys.add(m.key);
     for (const m of upsert) if (m.seq !== null) view.seqs.add(m.seq);
     // Bounded: forgetting the oldest only raises the floor below which holes are not looked for.
@@ -503,14 +504,12 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     } else if (message.type === 'uploadProgress') {
       post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
     } else if (message.type === 'reactEvent') {
-      // v1/4: the Page's lane hears it. A pull that stored newer reactions marks its messages for the delta that follows
-      // the engine's `changed`: they are older than the page's head.
-      if (message.event.type === 'reactsApplied') {
-        for (const a of message.event.applied) {
-          const set = h.reactDirty.get(a.conv) ?? new Set<number>();
-          set.add(a.serverId);
-          h.reactDirty.set(a.conv, set);
-        }
+      // v1/4: the Page's lane hears it. Newer reactions in the store (a pull's, or my own REACT's ACK: the source does not matter)
+      // mark their messages for the delta that follows the engine's `changed`: they are older than the page's head.
+      for (const w of writtenReacts(message.event)) {
+        const set = h.reactDirty.get(w.conv) ?? new Set<number>();
+        set.add(w.serverId);
+        h.reactDirty.set(w.conv, set);
       }
       post({ type: 'reactEvent', event: message.event });
     } else if (message.type === 'status') {
@@ -637,6 +636,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           return openStore(h, record.dbName, record.deviceId);
         },
         connect: deps.connect,
+        // Cap the browser's jittered redial so short outages leave time for catch-up.
+        createClient: (opts) => createChatClientCore({ ...opts, reconnectCapMs: 3_000 }),
         getToken: deps.getToken,
         // The Worker can only reach its own origin (CSP connect-src 'self'), so getDifference goes through the web
         // server's /api/difference, the same cookie path as /api/media: the server names the session from the refresh

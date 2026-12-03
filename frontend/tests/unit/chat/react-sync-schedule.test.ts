@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { ReactionApplyOptions, ReactionSyncCheckpoint } from '../../../src/chat/application/reaction-cache';
 import { createReactQueues } from '../../../src/chat/application/react-queues';
 import {
   createReactSyncSchedule, REACT_SYNC_EVERY_MS, REACT_SYNC_FIRST_MS,
@@ -16,7 +17,7 @@ const DAY = 24 * HOUR;
 const SERVER_TIME = '2026-12-02T08:00:00Z';
 const NOW = Date.parse('2026-12-02T12:00:00Z');
 
-interface Chat { conv: number; last: number | null }
+interface Chat { conv: number; last: number | null; checkpoint?: ReactionSyncCheckpoint }
 
 /** The device's store: `chats` is conv_state; due = null first, then the oldest, only those last synced over 24 h ago. */
 function fakeStore(chats: Chat[], stale: Record<number, { serverId: number; rev: number }[]> = {}, sorted = true) {
@@ -31,19 +32,19 @@ function fakeStore(chats: Chat[], stale: Record<number, { serverId: number; rev:
       dueCalls += 1;
       const due = chats.filter((c) => c.last === null || c.last < now - DAY);
       if (sorted) due.sort((a, b) => Number(a.last !== null) - Number(b.last !== null) || (a.last ?? 0) - (b.last ?? 0) || a.conv - b.conv);
-      return due.slice(0, limit).map((c) => ({ conv: c.conv, lastReactSyncAt: c.last }));
+      return due.slice(0, limit).map((c) => ({ conv: c.conv, lastReactSyncAt: c.last, ...(c.checkpoint && { checkpoint: c.checkpoint }) }));
     },
     async staleReacts(conv: number) { return stale[conv] ?? []; },
-    async applyReactState(conv: number, msgs: PulledMsg[], opts?: { syncedAt?: number; snapshot?: boolean; checked?: number[] }): Promise<AppliedReact[]> {
+    async applyReactState(conv: number, msgs: PulledMsg[], opts?: ReactionApplyOptions): Promise<AppliedReact[]> {
       if (failApply) {
         failApply = false;
         throw new Error('disk full');
       }
       applyOpts.push({ conv, msgs: msgs.map((m) => m.msg), ...(opts?.syncedAt !== undefined && { syncedAt: opts.syncedAt }), ...(opts?.snapshot && { snapshot: true }), ...(opts?.checked && { checked: opts.checked }) });
-      if (opts?.syncedAt !== undefined) {
-        const c = chats.find((x) => x.conv === conv);
-        if (c) c.last = opts.syncedAt;
-      }
+      const c = chats.find((item) => item.conv === conv);
+      if (c && opts?.syncedAt !== undefined) c.last = opts.syncedAt;
+      if (c && opts?.checkpoint === null) delete c.checkpoint;
+      else if (c && opts?.checkpoint) c.checkpoint = opts.checkpoint;
       return msgs.map((m) => ({ conv, serverId: m.msg, rev: m.rev, added: [] }));
     },
   };
@@ -54,11 +55,13 @@ function fakeApi() {
   const calls: PullReq[] = [];
   let failures = 0;
   let failing: ((req: PullReq) => boolean) | null = null;
+  const pages = new Map<number, PulledChat[]>();
   const status = new Map<number, 'LOG_EXPIRED' | 'FORBIDDEN'>();
   return {
     calls,
     failNext: () => { failures = 1; },
     failWhen: (pred: ((req: PullReq) => boolean) | null) => { failing = pred; },
+    page: (conv: number, answers: PulledChat[]) => { pages.set(conv, answers); },
     answerWith: (conv: number, s: 'LOG_EXPIRED' | 'FORBIDDEN') => { status.set(conv, s); },
     clearAnswer: (conv: number) => { status.delete(conv); },
     api: {
@@ -69,6 +72,8 @@ function fakeApi() {
           throw new Error('offline');
         }
         const chats = req.chats.map((c): PulledChat => {
+          const page = pages.get(c.conv)?.shift();
+          if (page) return page;
           const s = status.get(c.conv);
           // LOG_EXPIRED is the answer to a delta only: a snapshot needs no log.
           return s && !(s === 'LOG_EXPIRED' && req.mode === 'snapshot') ? { conv: c.conv, status: s } : { conv: c.conv, msgs: [{ msg: 10, rev: 5, counts: { '👍': 1 }, mine: [] }] };
@@ -254,6 +259,27 @@ describe('delta or snapshot', () => {
     const calls = t.net.calls.length;
     await t.runOnce();
     expect(t.net.calls).toHaveLength(calls);
+  });
+
+  it('retries from the last applied cursor and advances the sync time at the final page', async () => {
+    const chat: Chat = { conv: 1, last: NOW - 3 * DAY };
+    const t = setup([chat]);
+    t.net.page(1, [
+      { conv: 1, msgs: [{ msg: 10, rev: 1, counts: {}, mine: [] }], next_after: 10 },
+      { conv: 1, msgs: [{ msg: 11, rev: 1, counts: {}, mine: [] }], next_after: 11 },
+    ]);
+    t.net.failWhen((req) => req.chats[0]?.after === 11);
+    await t.runOnce();
+    expect(chat.last).toBe(NOW - 3 * DAY);
+    expect(chat.checkpoint).toEqual({ after: 11, anchor: SERVER_TIME, kind: 'delta' });
+
+    t.net.failWhen(null);
+    t.net.page(1, [{ conv: 1, msgs: [{ msg: 12, rev: 1, counts: {}, mine: [] }] }]);
+    await t.runOnce();
+    expect(t.net.calls.at(-1)?.chats[0]).toMatchObject({ after: 11, anchor: SERVER_TIME });
+    expect(t.store.applyOpts.map((a) => a.msgs)).toEqual([[10], [11], [12]]);
+    expect(chat.last).toBe(Date.parse(SERVER_TIME));
+    expect(chat.checkpoint).toBeUndefined();
   });
 
   it('what a call applied is reported once', async () => {

@@ -7,7 +7,7 @@
 //   A2  waits: the message has no server_id yet (my own unsent message), goes after its ACK
 //   A3  merge before flush (react-merge-ops)
 //   A4  dropped by the merge: removed from pending, overlay cleared
-//   A5  queued for the next flush (every 300 ms, one batch per chat)
+//   A5  queued for the next flush (every 500 ms, one batch per chat)
 //   A6  sending: in the chat's one in-flight batch, ACK timer 5 s
 //   A7  retry wait: no ACK in 5 s, RATE_LIMITED or RETRY; the SAME batch goes out again after 1, 2, 4 ... <= 30 s +-20 %
 //       (or retry_after_ms), never re-merged
@@ -86,13 +86,15 @@ export interface ReactLane {
   onDisconnect(): void;
   /** The socket is back: pull first, then resend the in-flight batch, then flush. */
   onReconnect(): Promise<void>;
+  /** Hydrate saved operations without touching the network. */
+  hydrate(): void;
   /** Load pending, pull, resend, flush. */
   onAppStart(): Promise<void>;
   /** The ops of a message that are drawn as +1 / clear: unsent, in flight, ACKed and not yet read back. By server_id, or for my own unsent message by client_msg_id. */
   overlay(conv: number, serverId: number | null, clientMsgId?: string): OverlayEntry[];
   /** The page read this message's reactions at `rev`: the ACKed overlay up to it goes. */
   observed(conv: number, serverId: number, rev: number): void;
-  /** An op restored at start is on this message: it is not drawn as +1 (the pull may already hold it), the page shows "sending". */
+  /** A restored operation may already be committed, so the page shows "sending" while it awaits its ACK. */
   sendingMark(conv: number, serverId: number | null, clientMsgId?: string): boolean;
   state(clientReactId: string): LaneState;
   /** Stops every timer. */
@@ -102,7 +104,7 @@ export interface ReactLane {
 interface Op {
   p: PendingOp;
   state: LaneState;
-  /** Loaded at start: never drawn as +1. */
+  /** Loaded at start. An operation that might already be committed stays out of the optimistic count. */
   restored: boolean;
 }
 
@@ -224,7 +226,10 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     expire(c);
     const waiting = unsent(c);
     // A3: merge. Only ops whose message has a server_id take part (A2 waits).
-    const { kept, dropped } = mergePending(waiting.map((o) => o.p), mineOf(c));
+    const replay = waiting.filter((o) => o.restored && o.p.attempted === true);
+    const { kept, dropped } = replay.length > 0
+      ? { kept: replay.map((o) => o.p), dropped: [] }
+      : mergePending(waiting.map((o) => o.p), mineOf(c));
     for (const p of dropped) {
       const o = ops.get(p.clientReactId)!;
       enter(o, 'A3');
@@ -242,7 +247,13 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
   const send = (c: Chat) => {
     const f = c.inFlight;
     if (!f) return;
-    for (const o of f.ops) enter(o, 'A6');
+    for (const o of f.ops) {
+      if (o.p.attempted !== true) {
+        o.p = { ...o.p, attempted: true };
+        d.pending.put(o.p);
+      }
+      enter(o, 'A6');
+    }
     const taken = d.transmit(c.conv, f.wire.map((w) => ({ ...w })));
     if (!taken) {
       retry(c);
@@ -287,7 +298,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     }, wait);
   };
 
-  /** The batch is answered (or given up): the chat is free for the next one, which goes on the next 300 ms step (never on the ACK itself: a spam would then send one request per ACK). */
+  /** The batch is answered (or given up): the chat is free for the next one, which goes on the next 500 ms step (never on the ACK itself: a spam would then send one request per ACK). */
   const release = (c: Chat) => {
     c.inFlight = undefined;
     if (unsent(c).some((o) => o.p.serverId !== null)) scheduleFlush(c);
@@ -336,6 +347,20 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     p.then(done, done);
   });
 
+  function hydrate(): void {
+    const touched = new Set<number>();
+    for (const p of d.pending.load(d.now())) {
+      if (ops.has(p.clientReactId)) continue;
+      lastSeq = Math.max(lastSeq, p.seq);
+      const o: Op = { p, state: 'A0', restored: true };
+      ops.set(p.clientReactId, o);
+      enter(o, p.serverId === null ? 'A2' : 'A1');
+      chatOf(p.conv);
+      touched.add(p.conv);
+    }
+    for (const conv of touched) d.overlayChanged(conv);
+  }
+
   return {
     tap(input) {
       const p: PendingOp = {
@@ -347,6 +372,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
         ...(input.emoji !== undefined && { emoji: input.emoji }),
         ...(input.effect && { effect: input.effect }),
         at: d.now(),
+        attempted: false,
         seq: ++lastSeq,
       };
       const o: Op = { p, state: 'A0', restored: false };
@@ -440,18 +466,12 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       flushAll();
     },
 
+    hydrate,
+
     async onAppStart() {
       const mine = ++epoch;
       connected = false;
-      for (const p of d.pending.load(d.now())) {
-        if (ops.has(p.clientReactId)) continue;
-        lastSeq = Math.max(lastSeq, p.seq);
-        const o: Op = { p, state: 'A0', restored: true };
-        ops.set(p.clientReactId, o);
-        enter(o, p.serverId === null ? 'A2' : 'A1');
-        chatOf(p.conv);
-      }
-      for (const c of chats.values()) d.overlayChanged(c.conv);
+      hydrate();
       await settle(d.pull());
       if (mine !== epoch) return;
       connected = true;
@@ -463,7 +483,7 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       const c = chats.get(conv);
       if (!c) return [];
       const hit = (p: PendingOp) => (serverId !== null && p.serverId === serverId) || (clientMsgId !== undefined && p.clientMsgId === clientMsgId);
-      const list = [...c.acked.map((a) => a.op), ...live(c).filter((o) => !o.restored).map((o) => o.p)]
+      const list = [...c.acked.map((a) => a.op), ...live(c).filter((o) => !o.restored || o.p.attempted === false).map((o) => o.p)]
         .filter(hit)
         .sort((a, b) => a.seq - b.seq);
       const out: OverlayEntry[] = [];

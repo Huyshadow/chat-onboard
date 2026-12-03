@@ -166,6 +166,13 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
       await up.body?.cancel();
       return send(res, fail(401, 'session_ended', who.cookies));
     }
+    if (path === '/reacts/pull' && up.ok && up.headers.get('X-Chat-React-Oversized') === '1' && up.body) {
+      // A single state exceeds the normal page budget. Relay it with backpressure.
+      if (who.cookies.length > 0) res.setHeader('Set-Cookie', who.cookies);
+      res.writeHead(up.status, { 'Content-Type': 'application/json; charset=utf-8' });
+      await pipeline(Readable.fromWeb(up.body as import('node:stream/web').ReadableStream), res).catch(() => undefined);
+      return;
+    }
     return relay(res, up, who.cookies);
   }
 

@@ -4,7 +4,7 @@ import { REACT_PULL_TIMEOUT_MS } from '../../../src/shared/limits';
 import { createReactLane, type LaneState, type ReactLane, type ReactLaneDeps } from '../../../src/renderer/features/chat/application/react-lane';
 import type { ReactAck, ReactMsgState, ReactOpWire } from '../../../src/shared/domain/chat-domain';
 
-// The sender lane (A0-A10): taps become pending ops, one merged batch per chat goes out every 300 ms, one batch is in flight
+// The sender lane (A0-A10): taps become pending ops, one merged batch per chat goes out every 500 ms, one batch is in flight
 // per chat, an ACK that does not come (5 s) or RATE_LIMITED resends the same batch after a backoff, the ACK's counts go to the
 // store (rev rule) and the overlay stays until the page has read that rev.
 
@@ -120,7 +120,7 @@ describe('sender lane: batches', () => {
     const emojis = Array.from({ length: 30 }, (_, i) => `e${i}`);
     for (const e of emojis) t.lane.tap(add(1, 100, e));
     expect(t.sent).toEqual([]);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
     expect(t.sent[0]!.ops.map((o) => o.emoji)).toEqual(emojis);
     expect(t.sent[0]!.ops[0]).toEqual({ client_react_id: 'r1', msg: 100, op: 'add', emoji: 'e0' });
@@ -130,7 +130,7 @@ describe('sender lane: batches', () => {
     t.lane.tap(add(1, 100, '❤️', { effect: 'big' }));
     t.mine.set('1:100', new Set(['❤️']));
     t.lane.tap(clear(1, 100));
-    t.clock.advance(300);
+    t.clock.advance(500);
     // The clear-all drops the add before it, so only the clear goes out.
     expect(t.sent[0]!.ops).toEqual([{ client_react_id: 'r2', msg: 100, op: 'clear' }]);
   });
@@ -138,25 +138,25 @@ describe('sender lane: batches', () => {
   it('batches are per chat', () => {
     t.lane.tap(add(1, 100, '❤️'));
     t.lane.tap(add(2, 200, '👍'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent.map((s) => s.conv).sort()).toEqual([1, 2]);
   });
 
   it('one batch in flight per chat', () => {
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.tap(add(1, 100, '👍'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
   });
 
   it('the op that waited goes out when the in-flight batch is ACKed', async () => {
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.tap(add(1, 100, '👍'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     await t.lane.onAck(ok(1, ['r1'], [state(100, 1, { '❤️': 1 }, ['❤️'])]));
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r2']]);
   });
 
@@ -165,7 +165,7 @@ describe('sender lane: batches', () => {
     t.lane.tap(add(1, 100, '❤️'));
     t.lane.tap(clear(1, 100, '❤️'));
     expect(t.lane.overlay(1, 100)).toEqual([{ reactKey: '❤️', op: 'add', delta: 1 }, { reactKey: '❤️', op: 'clear', delta: 0 }]);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent[0]!.ops.map((o) => o.client_react_id)).toEqual(['r2']);
     expect(t.pending.load(t.clock.now()).map((o) => o.clientReactId)).toEqual(['r2']);
     expect(t.traces).toContainEqual(['r1', 'A4']);
@@ -179,7 +179,7 @@ describe('sender lane: resend and backoff', () => {
   beforeEach(() => { t = setup(); t.lane.tap(add(1, 100, '❤️')); });
 
   it('no ACK in 5 s resends the same body', () => {
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
     t.clock.advance(5_000);
     expect(t.sent).toHaveLength(1);
@@ -191,7 +191,7 @@ describe('sender lane: resend and backoff', () => {
   });
 
   it('backoff 1, 2, 4 … capped at 30 s with jitter', () => {
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.clock.advance(150_000);
     const waits = t.sent.slice(1).map((s, i) => s.at - t.sent[i]!.at - 5_000);
     expect(waits.slice(0, 7)).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
@@ -201,19 +201,19 @@ describe('sender lane: resend and backoff', () => {
     const lo = setup();
     lo.set({ random: 0 });
     lo.lane.tap(add(1, 100, '❤️'));
-    lo.clock.advance(300 + 5_000 + 800);
+    lo.clock.advance(500 + 5_000 + 800);
     expect(lo.sent).toHaveLength(2);
     const hi = setup();
     hi.set({ random: 1 });
     hi.lane.tap(add(1, 100, '❤️'));
-    hi.clock.advance(300 + 5_000 + 1_199);
+    hi.clock.advance(500 + 5_000 + 1_199);
     expect(hi.sent).toHaveLength(1);
     hi.clock.advance(1);
     expect(hi.sent).toHaveLength(2);
   });
 
   it('RATE_LIMITED waits retry_after_ms then resends the same batch, never re-merged', async () => {
-    t.clock.advance(300);
+    t.clock.advance(500);
     await t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 2_000 });
     t.lane.tap(add(1, 100, '👍'));
     t.clock.advance(1_999);
@@ -225,7 +225,7 @@ describe('sender lane: resend and backoff', () => {
   });
 
   it('RETRY resends the same batch after the backoff', async () => {
-    t.clock.advance(300);
+    t.clock.advance(500);
     await t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RETRY' });
     t.clock.advance(999);
     expect(t.sent).toHaveLength(1);
@@ -235,7 +235,7 @@ describe('sender lane: resend and backoff', () => {
 
   it('a transmit the socket did not take goes the retry way, not into a hot loop', () => {
     t.set({ transmit: false });
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
     t.clock.advance(999);
     expect(t.sent).toHaveLength(1);
@@ -244,7 +244,7 @@ describe('sender lane: resend and backoff', () => {
   });
 
   it('give up after 1 day drops op and clears overlay', () => {
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.lane.overlay(1, 100)).toHaveLength(1);
     t.clock.jump(PENDING_REACT_TTL_MS + 1);
     t.clock.advance(60_000);
@@ -260,7 +260,7 @@ describe('sender lane: resend and backoff', () => {
 
 describe('sender lane: ACK', () => {
   let t: Rig;
-  beforeEach(() => { t = setup(); t.lane.tap(add(1, 100, '❤️')); t.clock.advance(300); });
+  beforeEach(() => { t = setup(); t.lane.tap(add(1, 100, '❤️')); t.clock.advance(500); });
 
   it('ACK with other ids is ignored', async () => {
     await t.lane.onAck(ok(1, ['other'], [state(100, 9, { '❤️': 1 }, ['❤️'])]));
@@ -321,16 +321,16 @@ describe('sender lane: ACK', () => {
 
   it('the ACK of a resend starts the next batch', async () => {
     t.lane.tap(add(1, 100, '👍'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     await t.lane.onAck(ok(1, ['r1'], [state(100, 1, { '❤️': 1 }, ['❤️'])]));
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r2']]);
   });
 
   it('a store write that fails is not an ACK: the batch is resent', async () => {
     const t2 = setup({ applyAck: async () => { throw new Error('disk'); } });
     t2.lane.tap(add(1, 100, '❤️'));
-    t2.clock.advance(300);
+    t2.clock.advance(500);
     await t2.lane.onAck(ok(1, ['r1'], [state(100, 1, { '❤️': 1 }, ['❤️'])]));
     expect(t2.pending.load(t2.clock.now())).toHaveLength(1);
     t2.clock.advance(1_000);
@@ -342,7 +342,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
   it('onDisconnect keeps inFlight and pending and stops timers', () => {
     const t = setup();
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.onDisconnect();
     expect(t.lane.state('r1')).toBe('A10');
     t.clock.advance(120_000);
@@ -351,7 +351,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
     expect(t.clock.pendingTimers()).toBe(0);
     // A tap while offline stays pending and does not send.
     t.lane.tap(add(2, 200, '👍'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
     expect(t.pending.load(t.clock.now())).toHaveLength(2);
   });
@@ -359,10 +359,10 @@ describe('sender lane: disconnect, reconnect, app start', () => {
   it('onReconnect pulls, then resends inFlight, then flushes', async () => {
     const t = setup();
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.onDisconnect();
     t.lane.tap(add(2, 200, '👍'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.log.length = 0;
     await t.lane.onReconnect();
     expect(t.log).toEqual(['pull', 'transmit:1:r1', 'transmit:2:r2']);
@@ -386,7 +386,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
     let finish!: () => void;
     const t = setup({ pull: () => new Promise<void>((resolve) => { finish = resolve; }) });
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.onDisconnect();
     const reconnect = t.lane.onReconnect();
     t.lane.onDisconnect();
@@ -398,7 +398,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
   it('a pull that hangs holds the resend back only REACT_PULL_TIMEOUT_MS, then the batch goes out', async () => {
     const t = setup({ pull: () => new Promise<void>(() => undefined) });
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.onDisconnect();
     const reconnect = t.lane.onReconnect();
     t.lane.tap(add(2, 200, '👍'));
@@ -426,7 +426,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
   it('ACK lost and socket dropped: the reconnect pull holds the new rev, the resend is deduped and clears the overlay', async () => {
     const t = setup();
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.lane.overlay(1, 100)).toHaveLength(1);
     t.lane.onDisconnect(); // the server applied the batch (rev 2) but its ACK never came
     await t.lane.onReconnect();
@@ -441,7 +441,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
   it('a pull that fails does not stop the resend', async () => {
     const t = setup({ pull: async () => { throw new Error('offline'); } });
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.onDisconnect();
     await t.lane.onReconnect();
     expect(t.sent).toHaveLength(2);
@@ -450,7 +450,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
   it('ACK lost and socket dropped: the resent batch is answered by the first ACK', async () => {
     const t = setup();
     t.lane.tap(add(1, 100, '❤️'));
-    t.clock.advance(300);
+    t.clock.advance(500);
     t.lane.onDisconnect();
     await t.lane.onReconnect();
     await t.lane.onAck(ok(1, ['r1'], [state(100, 2, { '❤️': 1 }, ['❤️'])]));
@@ -499,12 +499,12 @@ describe('sender lane: a message without server_id', () => {
     expect(t.lane.state('r1')).toBe('A2');
     // Shown at once on my own unsent message, found by its client_msg_id.
     expect(t.lane.overlay(1, null, 'c-1')).toEqual([{ reactKey: '❤️', op: 'add', delta: 1 }]);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent).toEqual([]);
     expect(t.pending.load(t.clock.now())[0]!.serverId).toBeNull();
     t.lane.messageAcked('c-1', 900);
     expect(t.pending.load(t.clock.now())[0]!.serverId).toBe(900);
-    t.clock.advance(300);
+    t.clock.advance(500);
     expect(t.sent[0]!.ops).toEqual([{ client_react_id: 'r1', msg: 900, op: 'add', emoji: '❤️' }]);
     // The same message is found by its server_id now.
     expect(t.lane.overlay(1, 900)).toEqual([{ reactKey: '❤️', op: 'add', delta: 1 }]);
@@ -546,13 +546,13 @@ describe('sender lane: spam', () => {
     return { sent: t.sent, taps, seconds: (t.clock.now() - START) / 1000 };
   }
 
-  it.each([20, 100, 400])('20 taps a second: never more than one batch per 300 ms step, and no tap is lost (ACK after %i ms)', async (rtt) => {
+  it.each([20, 100, 400])('20 taps a second: never more than one batch per 500 ms step, and no tap is lost (ACK after %i ms)', async (rtt) => {
     const { sent, taps, seconds } = await spam(rtt);
     const gaps = sent.slice(1).map((s, i) => s.at - sent[i]!.at);
-    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(300);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(500);
     // Every tap is in some batch (the last ones may still wait for the next step).
     expect(sent.flatMap((s) => s.ops).length).toBeGreaterThanOrEqual(taps - 20);
     // At most one request per step: under 3.4 a second, and fewer the slower the answers are.
-    expect(sent.length / seconds).toBeLessThan(1000 / 300 + 0.1);
+    expect(sent.length / seconds).toBeLessThan(1000 / 500 + 0.1);
   });
 });

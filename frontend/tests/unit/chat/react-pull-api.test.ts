@@ -22,7 +22,7 @@ describe('createReactPullClient', () => {
       { queue: 'background', mode: 'snapshot', chats: [{ conv: 3, max: 200, msgs: [] }] },
     ];
     for (const r of requests) await t.api.pull(r);
-    expect(t.calls.map((c) => [c.url, c.init.method, JSON.parse(c.init.body as string)])).toEqual(requests.map((r) => ['http://core/reacts/pull', 'POST', r]));
+    expect(t.calls.map((c) => [c.url, c.init.method, JSON.parse(c.init.body as string)])).toEqual(requests.map((r) => ['http://core/reacts/pull', 'POST', { ...r, max_bytes: 4096 }]));
     const headers = t.calls[0]!.init.headers as Record<string, string>;
     expect(headers['Content-Type']).toBe('application/json');
     expect(headers['Authorization']).toBe('Bearer tok');

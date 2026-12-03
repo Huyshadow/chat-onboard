@@ -115,7 +115,8 @@ func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in proto.ReactPullRequest
-	if json.NewDecoder(io.LimitReader(r.Body, maxPullBody)).Decode(&in) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPullBody)).Decode(&in) != nil ||
+		(in.MaxBytes != 0 && (in.MaxBytes < 1024 || in.MaxBytes > 4096)) {
 		writeErr(w, http.StatusBadRequest, proto.CodeBadRequest, "")
 		return
 	}
@@ -127,14 +128,24 @@ func (h *ReactsHandler) handlePull(w http.ResponseWriter, r *http.Request) {
 		writeReactErr(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, pullToContract(res))
+	out := pullToContract(res)
+	if in.MaxBytes == 0 {
+		httpx.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	body, oversized := encodeReactPullPage(out, in.MaxBytes)
+	if oversized {
+		w.Header().Set("X-Chat-React-Oversized", "1")
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(body)
 }
 
 // pullToDomain maps the wire request to the use case's.
 func pullToDomain(in proto.ReactPullRequest) reaction.PullRequest {
 	out := reaction.PullRequest{Queue: in.Queue, Mode: in.Mode, Chats: make([]reaction.PullChat, len(in.Chats))}
 	for i, c := range in.Chats {
-		out.Chats[i] = reaction.PullChat{Conv: c.Conv, Active: c.Active, Since: c.Since, Max: c.Max,
+		out.Chats[i] = reaction.PullChat{Conv: c.Conv, Active: c.Active, Since: c.Since, Max: c.Max, After: c.After, Anchor: c.Anchor,
 			Msgs: make([]reaction.PullKnown, len(c.Msgs))}
 		for j, k := range c.Msgs {
 			out.Chats[i].Msgs[j] = reaction.PullKnown{Msg: k.Msg, Rev: k.Rev}
@@ -149,15 +160,18 @@ func pullToContract(res reaction.PullResult) proto.ReactPullResponse {
 	for i, c := range res.Chats {
 		pc := proto.PulledChat{Conv: c.Conv, Status: c.Status}
 		for _, m := range c.Msgs {
-			pm := proto.PulledMsg{Msg: m.Msg, Rev: m.Rev, Counts: m.Counts, Mine: m.Mine}
+			pm := proto.PulledMsg{Msg: m.Msg, Rev: m.Rev, Counts: m.Counts, Mine: m.Mine, MineCounts: m.MineCounts}
 			if pm.Counts == nil {
 				pm.Counts = map[string]int{}
 			}
 			if pm.Mine == nil {
 				pm.Mine = []string{}
 			}
+			if pm.MineCounts == nil {
+				pm.MineCounts = map[string]int{}
+			}
 			for _, w := range m.Who {
-				pm.Who = append(pm.Who, proto.WhoEntry{User: w.User, Emoji: w.Emoji, ReactedAt: w.ReactedAt})
+				pm.Who = append(pm.Who, proto.WhoEntry{User: w.User, Emoji: w.Emoji, Count: w.Count, ReactedAt: w.ReactedAt})
 			}
 			pc.Msgs = append(pc.Msgs, pm)
 		}

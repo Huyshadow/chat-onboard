@@ -60,12 +60,14 @@ type ReactBatchMsg struct {
 }
 
 // ReactMsgState is one message's reaction state after a batch: Rev is its reaction_rev, Counts the
-// total per emoji, Mine the emojis I have on it. Counts and Mine are never null on the wire.
+// total per emoji, Mine the emojis I have on it, MineCounts my taps on each. Counts and Mine are
+// never null on the wire; MineCounts is left out when empty, so an older frame relays unchanged.
 type ReactMsgState struct {
-	Msg    int64          `json:"msg"`
-	Rev    int64          `json:"rev"`
-	Counts map[string]int `json:"counts"`
-	Mine   []string       `json:"mine"`
+	Msg        int64          `json:"msg"`
+	Rev        int64          `json:"rev"`
+	Counts     map[string]int `json:"counts"`
+	Mine       []string       `json:"mine"`
+	MineCounts map[string]int `json:"mine_counts,omitempty"` // my own taps per emoji in Mine
 }
 
 // ReactRejected is an op that cannot apply (final, never retried): Code says why.

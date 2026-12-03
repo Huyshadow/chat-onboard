@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
 import type { ReactEvent, ReactOpWire } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState, ReactLast } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_APPLIED, MAX_REACT_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_APPLIED, MAX_REACT_BYTES, MAX_REACT_ROWS, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS } from './limits';
 import { WebChatSnapshot, WebMessage, WebReactLast, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -19,14 +19,20 @@ const ReactOpMsg = z.object({
 const ReactAckMsg = z.discriminatedUnion('status', [
   z.object({
     conv: Id, ids: z.array(Text(64)), status: z.literal('OK'),
-    msgs: z.array(z.object({ msg: Id, rev: Rev, counts: z.record(z.string(), Id), mine: z.array(Text(64)) })),
+    msgs: z.array(z.object({ msg: Id, rev: Rev, counts: z.record(z.string(), Id), mine: z.array(Text(64)), mine_counts: z.optional(z.record(z.string(), Id)) })),
     rejected: z.optional(z.array(z.object({ client_react_id: Text(64), code: Text(64) }))),
   }),
   z.object({ conv: Id, ids: z.array(Text(64)), status: z.literal('RATE_LIMITED'), retry_after_ms: Rev }),
   z.object({ conv: Id, ids: z.array(Text(64)), status: z.literal('RETRY') }),
 ]);
+// A pulled message's rows as the chat view draws them (R4: the page draws them before the store has them); the same shape as the desktop's.
+const ReactPulledMsg = z.object({
+  msg: Id, rev: Id,
+  rows: z.array(z.object({ userId: z.string().check(z.maxLength(64)), reactKey: Text(64), count: Id })).check(z.maxLength(MAX_REACT_ROWS)),
+});
 // What the Worker's engine tells the page's reaction lane (see ReactEvent in the domain); the same shapes as the desktop's.
 const ReactEventMsg = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('reactsPulled'), conv: Id, msgs: z.array(ReactPulledMsg).check(z.maxLength(MAX_REACT_VIEW_MSGS)) }),
   z.object({ type: z.literal('ack'), ack: ReactAckMsg, applied: z.optional(z.array(z.object({ msg: Id, applied: z.boolean() }))) }),
   z.object({ type: z.literal('caughtUp') }),
   z.object({ type: z.literal('messageAcked'), clientMsgId: Text(64), serverId: Id }),

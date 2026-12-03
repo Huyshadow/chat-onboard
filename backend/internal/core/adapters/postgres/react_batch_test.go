@@ -106,6 +106,10 @@ func TestApplyBatchAckCarriesCountsAndMine(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	wantState(t, res.Msgs[0], 1, 4, map[string]int{"like": 2, "heart": 2}, "heart", "like")
+	// Her own taps per emoji: like twice, heart once (bob's heart is not hers).
+	if got := fmt.Sprint(res.Msgs[0].MineCounts); got != "map[heart:1 like:2]" {
+		t.Fatalf("mine_counts = %s, want map[heart:1 like:2]", got)
+	}
 }
 
 // TestApplyBatchOneResultPerMsg: 3 ops over 2 messages answer 2 states, in first-appearance order.

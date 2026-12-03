@@ -359,9 +359,8 @@ for (const platform of ['desktop', 'web'] as const) {
         await expect(total(message(fresh.page, TARGET))).toHaveText('5', { timeout: 30_000 });
         expect(s.fake.httpAsked.filter((a) => a.tooFar).length).toBeGreaterThan(tooFarBefore);
         expect(s.fake.reactBatches.length).toBe(sentBefore);
-        // A tap on the chip is +1 now; who reacted opens from the list that shows while the pointer is on it.
-        await message(fresh.page, TARGET).getByTestId('message-reacts').hover();
-        await fresh.page.getByRole('button', { name: 'See all reactions' }).click();
+        // The chip only shows: a click on it opens who reacted.
+        await message(fresh.page, TARGET).getByRole('button', { name: /^Reactions:/ }).click();
         const rows = fresh.page.getByTestId('reaction-row');
         await expect(rows).toHaveCount(2);
         // The viewer's own row reads "You" (bob on his new device).

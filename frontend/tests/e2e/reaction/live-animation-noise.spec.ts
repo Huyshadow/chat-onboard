@@ -62,41 +62,24 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       // The window: noise and taps run for NOISE_SECONDS together.
       const start = await pageNow(page);
       const began = Date.now();
-      const actions = { bar: 0, chip: 0, barHold: 0, chipHold: 0, failed: 0 };
+      // The chip only shows (a click opens the dialog), so every tap goes through the bar: a click or a long press.
+      const actions = { bar: 0, barHold: 0, failed: 0 };
       const taps = (async () => {
         let i = 0;
         while (Date.now() - began < NOISE_SECONDS * 1000 - 900) {
           const label = REACT_LABELS[Math.floor(Math.random() * REACT_LABELS.length)]!;
           try {
-            switch (i % 4) {
-              case 0: // a tap on the bar
-                await openBar(page, msg);
-                await page.getByRole('menuitem', { name: label, exact: true }).click({ timeout: 4_000 });
-                actions.bar += 1;
-                break;
-              case 1: // a tap on the chip
-                await chipOf(msg).click({ timeout: 4_000 });
-                actions.chip += 1;
-                break;
-              case 2: { // a long press on the bar: the big play
-                await openBar(page, msg);
-                const at = (await barCentres(page))[KEY_OF[label]!]!;
-                await page.mouse.move(at.x, at.y);
-                await page.mouse.down();
-                await pause(HOLD_MS);
-                await page.mouse.up();
-                actions.barHold += 1;
-                break;
-              }
-              default: { // a long press on the chip
-                const box = await chipOf(msg).boundingBox();
-                if (!box) throw new Error('no chip');
-                await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-                await page.mouse.down();
-                await pause(HOLD_MS);
-                await page.mouse.up();
-                actions.chipHold += 1;
-              }
+            await openBar(page, msg);
+            if (i % 2 === 0) { // a tap on the bar
+              await page.getByRole('menuitem', { name: label, exact: true }).click({ timeout: 4_000 });
+              actions.bar += 1;
+            } else { // a long press on the bar: the big play
+              const at = (await barCentres(page))[KEY_OF[label]!]!;
+              await page.mouse.move(at.x, at.y);
+              await page.mouse.down();
+              await pause(HOLD_MS);
+              await page.mouse.up();
+              actions.barHold += 1;
             }
           } catch {
             actions.failed += 1;
@@ -115,7 +98,7 @@ test.describe('live OKR 1: reaction animation under noise', () => {
 
       const played = plays.tap + plays.big;
       const scenario = `probe control saw an injected 120 ms block; ${NOISE_DEVICES} devices, ${noise.perSec.toFixed(1)} msg/s saved (${noise.saved}/${noise.sent}) for ${NOISE_SECONDS} s into the open chat (${rows} rows on the page); `
-        + `viewer actions bar ${actions.bar}, chip ${actions.chip}, bar hold ${actions.barHold}, chip hold ${actions.chipHold}, failed ${actions.failed}; plays started tap ${plays.tap}, big ${plays.big}`;
+        + `viewer actions bar ${actions.bar}, bar hold ${actions.barHold}, failed ${actions.failed}; plays started tap ${plays.tap}, big ${plays.big}`;
       const valid = noise.perSec >= NOISE_MIN_PER_SEC && played > 0;
       const why = noise.perSec < NOISE_MIN_PER_SEC ? `noise below ${NOISE_MIN_PER_SEC} msg/s` : played === 0 ? 'no animation played (assets or renderer missing)' : '';
       const mode = process.env.HEADED === '1' ? 'headed' : 'headless';

@@ -67,7 +67,11 @@ func pullChat(ctx context.Context, tx pgx.Tx, user string, now time.Time, snapsh
 		if max <= 0 || max > reaction.SnapshotMax {
 			max = reaction.SnapshotMax
 		}
-		msgs, err = snapshotMsgs(ctx, tx, c.Conv, max)
+		anchor := now
+		if c.Anchor != nil && c.Anchor.Before(now) {
+			anchor = *c.Anchor
+		}
+		msgs, err = snapshotMsgs(ctx, tx, c.Conv, max, c.After, anchor)
 	} else {
 		if c.Since != nil && c.Since.Before(now.Add(-reaction.LogRetention)) {
 			return reaction.PulledChat{Conv: c.Conv, Status: reaction.PullChatLogExpired}, nil
@@ -93,7 +97,7 @@ func pullChat(ctx context.Context, tx pgx.Tx, user string, now time.Time, snapsh
 		byMsg := map[int64]*reaction.PulledMsg{}
 		sender := map[int64]string{}
 		for _, m := range msgs {
-			byMsg[m.id] = &reaction.PulledMsg{Msg: m.id, Rev: m.rev, Counts: map[string]int{}, Mine: []string{}}
+			byMsg[m.id] = &reaction.PulledMsg{Msg: m.id, Rev: m.rev, Counts: map[string]int{}, Mine: []string{}, MineCounts: map[string]int{}}
 			sender[m.id] = m.sender
 		}
 		for rows.Next() {
@@ -108,9 +112,10 @@ func pullChat(ctx context.Context, tx pgx.Tx, user string, now time.Time, snapsh
 			pm.Counts[key] += int(n)
 			if u == user {
 				pm.Mine = append(pm.Mine, key)
+				pm.MineCounts[key] = int(n)
 			}
 			if sender[id] == user {
-				pm.Who = append(pm.Who, reaction.WhoEntry{User: u, Emoji: key, ReactedAt: at})
+				pm.Who = append(pm.Who, reaction.WhoEntry{User: u, Emoji: key, Count: int(n), ReactedAt: at})
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -142,15 +147,15 @@ func pullChat(ctx context.Context, tx pgx.Tx, user string, now time.Time, snapsh
 
 // snapshotMsgs: of the newest max visible messages of conv, those with at least one reaction row,
 // oldest first.
-func snapshotMsgs(ctx context.Context, tx pgx.Tx, conv int64, max int) ([]pullMsg, error) {
+func snapshotMsgs(ctx context.Context, tx pgx.Tx, conv int64, max int, after int64, anchor time.Time) ([]pullMsg, error) {
 	rows, err := tx.Query(ctx,
 		`WITH newest AS (
 		    SELECT server_id, reaction_revision, sender_user FROM messages
-		     WHERE conv_id = $1 AND kind = 'msg' AND recalled_at IS NULL
+		     WHERE conv_id = $1 AND kind = 'msg' AND recalled_at IS NULL AND created_at <= $4
 		     ORDER BY server_id DESC LIMIT $2)
 		 SELECT n.server_id, n.reaction_revision, n.sender_user FROM newest n
-		  WHERE EXISTS (SELECT 1 FROM message_reactions r WHERE r.conv_id = $1 AND r.message_seq = n.server_id)
-		  ORDER BY n.server_id`, conv, max)
+		  WHERE n.server_id > $3 AND EXISTS (SELECT 1 FROM message_reactions r WHERE r.conv_id = $1 AND r.message_seq = n.server_id)
+		  ORDER BY n.server_id`, conv, max, after, anchor)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot: %w", err)
 	}
@@ -166,12 +171,14 @@ func changedMsgs(ctx context.Context, tx pgx.Tx, c reaction.PullChat) ([]pullMsg
 	}
 	ids := make([]int64, 0, len(known))
 	for id := range known {
-		ids = append(ids, id)
+		if id > c.After {
+			ids = append(ids, id)
+		}
 	}
 	if c.Since != nil {
 		rows, err := tx.Query(ctx,
-			`SELECT DISTINCT server_id FROM react_ops WHERE conv_id = $1 AND status = 'ok' AND rev > 0 AND created_at > $2`,
-			c.Conv, *c.Since)
+			`SELECT DISTINCT server_id FROM react_ops WHERE conv_id = $1 AND status = 'ok' AND rev > 0 AND created_at > $2 AND server_id > $3`,
+			c.Conv, *c.Since, c.After)
 		if err != nil {
 			return nil, fmt.Errorf("delta: %w", err)
 		}

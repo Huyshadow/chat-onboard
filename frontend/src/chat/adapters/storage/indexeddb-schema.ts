@@ -1,3 +1,4 @@
+import type { ReactionSyncCheckpoint } from '@chat/application/reaction-cache';
 // The browser chat store's IndexedDB layout. A version bump wipes the old database, no migration.
 
 import type { ConversationRecord, MemberRecord, ReactRecord, ReactUploadRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
@@ -93,6 +94,7 @@ export interface ConvStateRow {
   historyFrom: number | null;
   /** v10: the server's `synced_at` of the last reaction sync of this chat (ms); absent: never synced. */
   lastReactSyncAt?: number;
+  reactionCheckpoint?: ReactionSyncCheckpoint;
 }
 
 /** v5 `conv_receipts`, the only receipt store since v7; my own row holds my `readId`. */

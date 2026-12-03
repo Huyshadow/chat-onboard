@@ -109,7 +109,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
     // A tap shows at once (the lane's +1) and goes out in the next REACT batch; nothing here can fail (A2, §6.5).
     ...(reacts && {
       react: (target, reactKey, effect) => void reacts.tap(target, { reactKey, op: 'add', ...(effect && { effect }) }),
-      clearReacts: (target) => void reacts.tap(target, { reactKey: null, op: 'clear' }),
+      clearReacts: (target, reactKey) => void reacts.tap(target, { reactKey: reactKey ?? null, op: 'clear' }),
       markReactionPlayed: (convId, seq, rev) => reacts.played(convId, seq, rev),
     }),
     save: download,

@@ -46,13 +46,17 @@ export const RESEND_LADDER = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 export const MAX_FAILS = 5;
 
 /** Reactions (protocol v10): a chat's pending ops go out in one REACT batch on this step; there is no item cap (the 1 MiB frame is the bound). */
-export const REACT_FLUSH_MS = 300;
+export const REACT_FLUSH_MS = 500;
 /** No REACT_ACK_BATCH in this long: the same batch goes out again after the backoff. */
 export const REACT_ACK_TIMEOUT_MS = 5_000;
 /** The backoff 1, 2, 4 ... s never waits longer than this (before ±20 % jitter). */
 export const REACT_BACKOFF_MAX_MS = 30_000;
-/** The receiver collects REACT_SIGNALs this long, then makes ONE pull for all of them. */
-export const REACT_PULL_DEBOUNCE_MS = 300;
+/** Serialized pull page budget, including its continuation and JSON envelope. */
+export const REACT_PULL_PAGE_BYTES = 4_096;
+/** Minimum time between consecutive pull requests for one chat. */
+export const REACT_PULL_MIN_INTERVAL_MS = 100;
+/** A failed pull of a chat on screen is asked again after this long, then twice as long each time (up to REACT_BACKOFF_MAX_MS). */
+export const REACT_PULL_RETRY_MS = 1_000;
 /** The sender lane waits this long for the priority pull of a reconnect or app start; after it the resend goes out and the pull finishes on its own. */
 export const REACT_PULL_TIMEOUT_MS = 5_000;
 /** Pull limit (plan: <= 200 messages per chat in a request; the scheduled sync's <= 20 chats per call is in react-sync-schedule). */

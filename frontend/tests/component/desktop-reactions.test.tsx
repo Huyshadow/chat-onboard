@@ -32,7 +32,7 @@ const heartOf = (convId: number, serverId: number, rev: number, effect?: 'big') 
 });
 
 // The window's Page owns the lane (protocol v10). The rows show the database set, the lane adds the +1 of taps on their way,
-// and a tap goes to the chat process as a REACT batch within 300 ms.
+// and a tap goes to the chat process as a REACT batch within 500 ms.
 describe('multi-react on the desktop', () => {
   it('a tap shows +1 at once and goes out as one REACT batch; a message of mine that is not ACKed yet has the picker too (F7)', async () => {
     signedIn();

@@ -716,12 +716,16 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         writeReactStates(tx, keyRange, account.userId, msgs.map((state) => ({ convId, state })),
           { ...(opts.snapshot && { snapshot: true }), checked: (opts.checked ?? []).map((msg) => ({ convId, msg })) }, applied,
           () => {
-            if (syncedAt === undefined) return;
+            if (syncedAt === undefined && opts.checkpoint === undefined) return;
             const states = tx.objectStore('convState');
             const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
             request.onsuccess = () => {
               const row = request.result;
-              states.put({ convId, syncedId: row?.syncedId ?? 0, historyFrom: row?.historyFrom ?? null, lastReactSyncAt: syncedAt } satisfies ConvStateRow);
+              const next: ConvStateRow = { convId, syncedId: 0, historyFrom: null, ...row };
+              if (syncedAt !== undefined) next.lastReactSyncAt = Math.max(row?.lastReactSyncAt ?? 0, syncedAt);
+              if (opts.checkpoint === null) delete next.reactionCheckpoint;
+              else if (opts.checkpoint !== undefined) next.reactionCheckpoint = opts.checkpoint;
+              states.put(next);
             };
           });
         return () => undefined;
@@ -755,12 +759,17 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       const tx = db.transaction(['convs', 'convState'], 'readonly');
       const states = await done(tx.objectStore('convState').getAll() as IDBRequest<ConvStateRow[]>);
       const convs = await done(tx.objectStore('convs').getAll() as IDBRequest<ConvRow[]>);
+      const checkpoints = new Map(states.filter((st) => st.reactionCheckpoint).map((st) => [st.convId, st.reactionCheckpoint!]));
       const last = new Map<number, number | null>();
       for (const c of convs) last.set(c.convId, null);
       for (const st of states) last.set(st.convId, st.lastReactSyncAt ?? null);
       return [...last].filter(([, at]) => at === null || at < now - REACT_SYNC_DUE_MS)
         .sort(([ca, a], [cb, b]) => (a === null ? (b === null ? 0 : -1) : b === null ? 1 : a - b) || ca - cb)
-        .slice(0, limit).map(([conv, lastReactSyncAt]) => ({ conv, lastReactSyncAt }));
+        .slice(0, limit).map(([conv, lastReactSyncAt]) => ({ conv, lastReactSyncAt, ...(checkpoints.has(conv) && { checkpoint: checkpoints.get(conv)! }) }));
+    },
+    async allKnownReactRevs(convId) {
+      const rows = await read('messages', (st) => st.index('byServer').getAll(keyRange.bound([convId, 0], [convId, []])) as IDBRequest<MessageRow[]>);
+      return rows.filter((r) => r.serverId !== undefined && !r.recalled).map((r) => ({ msg: r.serverId!, rev: r.reactionRev ?? 0 }));
     },
     async knownRevs(convId, serverIds) {
       const rows = await read('messages', (st) => st.index('byServer').getAll(keyRange.bound([convId, 0], [convId, []])) as IDBRequest<MessageRow[]>);
@@ -909,7 +918,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
                 cursor.continue();
               };
               tx.objectStore('messageReacts').delete(keyRange.bound([h.convId], [h.convId, []]));
-              states.put({ ...(row?.lastReactSyncAt !== undefined && { lastReactSyncAt: row.lastReactSyncAt }), convId: h.convId, syncedId: h.lastServerId, historyFrom: null } satisfies ConvStateRow);
+              states.put({ ...row, convId: h.convId, syncedId: h.lastServerId, historyFrom: null } satisfies ConvStateRow);
             };
             putReceipt(scopeOf(tx), { convId: h.convId, userId: account.userId, deliveredId: h.readId, readId: h.readId, readAt: null }, () => undefined);
           }
@@ -941,7 +950,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
           const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
           request.onsuccess = () => {
             const row = request.result;
-            states.put({ ...(row?.lastReactSyncAt !== undefined && { lastReactSyncAt: row.lastReactSyncAt }), convId, syncedId: Math.max(row?.syncedId ?? 0, syncedId), historyFrom: row?.historyFrom ?? null } satisfies ConvStateRow);
+            states.put({ ...row, convId, syncedId: Math.max(row?.syncedId ?? 0, syncedId), historyFrom: row?.historyFrom ?? null } satisfies ConvStateRow);
           };
         }
         const accounts = tx.objectStore('accountStore');
@@ -1011,7 +1020,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
         request.onsuccess = () => {
           const row = request.result;
           const from = row?.historyFrom ?? null;
-          states.put({ ...(row?.lastReactSyncAt !== undefined && { lastReactSyncAt: row.lastReactSyncAt }), convId, syncedId: row?.syncedId ?? 0, historyFrom: from === null ? historyFrom : Math.min(from, historyFrom) } satisfies ConvStateRow);
+          states.put({ ...row, convId, syncedId: row?.syncedId ?? 0, historyFrom: from === null ? historyFrom : Math.min(from, historyFrom) } satisfies ConvStateRow);
         };
         const top = rows.reduce((n, m) => Math.max(n, m.serverId), 0);
         // After the history sets are written (they are made from callbacks): the unread counts see them.

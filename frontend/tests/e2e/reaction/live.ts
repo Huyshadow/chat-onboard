@@ -189,7 +189,7 @@ export const nonZero = (counts: Record<string, number>): Record<string, number> 
 export interface SentFrame { at: number; user: string; type: number; ids?: string[]; ops?: { id: string; msg: number; op: string; emoji?: string }[] }
 
 /** What the server answered to a REACT: REACT_ACK_BATCH's status (OK, RATE_LIMITED, RETRY) and how many ops it covered. */
-export interface AnsweredReact { at: number; user: string; status: string; ids: number; retryAfterMs?: number }
+export interface AnsweredReact { at: number; user: string; status: string; ids: number; retryAfterMs?: number; /** The state each message was left in (OK answers). */ msgs?: { msg: number; rev: number; mine: string[] }[] }
 
 export interface CsProxy {
   /** host:port the web bridge dials instead of the chat server. */
@@ -200,8 +200,13 @@ export interface CsProxy {
   reacts(user: string): SentFrame[];
   /** The server's REACT_ACK_BATCH answers, per user, in order. */
   answers: AnsweredReact[];
+  /** The REACT_SIGNAL frames the server pushed, in order (what a device was told, before it pulled anything). */
+  signals: SeenSignal[];
   close(): Promise<void>;
 }
+
+/** One REACT_SIGNAL as it reached a device: the messages and the rev each was said to be at. */
+export interface SeenSignal { at: number; user: string; conv: number; msgs: { msg: number; rev: number }[] }
 
 /** A TCP proxy to the chat server that decodes the client-to-server direction. It counts requests where the server sees them,
  * so a web device (Worker through the bridge) and a desktop device are measured the same way. */
@@ -209,6 +214,7 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
   const [host, port] = live.server.replace(/^localhost/, '127.0.0.1').split(':') as [string, string];
   const frames: SentFrame[] = [];
   const answers: AnsweredReact[] = [];
+  const signals: SeenSignal[] = [];
   const sockets = new Set<net.Socket>();
   const server = net.createServer((client) => {
     const upstream = net.connect({ host, port: Number(port) });
@@ -235,9 +241,17 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
       let seen: Frame[];
       try { seen = answerDecoder.push(chunk); } catch { return; }
       for (const f of seen) {
+        if (f.type === FrameType.ReactSignal) {
+          const s = f.payload as { conv: number; msgs?: { msg: number; rev: number }[] };
+          signals.push({ at: Date.now(), user, conv: s.conv, msgs: (s.msgs ?? []).map((m) => ({ msg: m.msg, rev: m.rev })) });
+          continue;
+        }
         if (f.type !== FrameType.ReactAckBatch) continue;
-        const p = f.payload as { status: string; ids?: string[]; retry_after_ms?: number };
-        answers.push({ at: Date.now(), user, status: p.status, ids: p.ids?.length ?? 0, ...(p.retry_after_ms && { retryAfterMs: p.retry_after_ms }) });
+        const p = f.payload as { status: string; ids?: string[]; retry_after_ms?: number; msgs?: { msg: number; rev: number; mine?: string[] }[] };
+        answers.push({
+          at: Date.now(), user, status: p.status, ids: p.ids?.length ?? 0, ...(p.retry_after_ms && { retryAfterMs: p.retry_after_ms }),
+          ...(p.msgs && { msgs: p.msgs.map((m) => ({ msg: m.msg, rev: m.rev, mine: m.mine ?? [] })) }),
+        });
       }
     });
     const end = () => { client.destroy(); upstream.destroy(); sockets.delete(client); sockets.delete(upstream); };
@@ -250,6 +264,7 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
     address,
     frames,
     answers,
+    signals,
     reacts: (user) => frames.filter((f) => f.user === user && f.type === FrameType.React),
     close: async () => {
       for (const s of sockets) s.destroy();
@@ -274,7 +289,15 @@ export async function startLiveWeb(live: LiveEnv, proxy: CsProxy | null, headed 
   return { browser, bridgeUrl: bridge.url, close: async () => { await browser.close(); await bridge.close(); } };
 }
 
-export interface WebDevice { user: string; context: BrowserContext; page: Page; /** The page's console errors and warnings, and its uncaught errors. */ errors: string[] }
+export interface WebDevice {
+  user: string; context: BrowserContext; page: Page;
+  /** The page's console errors and warnings, and its uncaught errors. */
+  errors: string[];
+  /** Every POST /api/reacts/pull of this device: when it ended, the status, the messages asked and the revs answered. */
+  pulls: PullTrace[];
+}
+
+export interface PullTrace { at: number; status: number; asked: number[]; answered: { msg: number; rev: number }[]; bytes: number }
 
 /** Signs `user` in on a new device (a fresh profile), waits for it to be online, and opens the conversation named `title`.
  * The rAF and long-task probes are installed from the first frame. */
@@ -286,12 +309,29 @@ export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, t
   const errors: string[] = [];
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(`uncaught: ${e.message}`));
+  const pulls: PullTrace[] = [];
+  // The pull is seen as the browser's own request to the bridge, whatever the bridge then does with it.
+  context.on('requestfinished', async (req) => {
+    if (!req.url().endsWith('/api/reacts/pull')) return;
+    try {
+      const res = await req.response();
+      const sent = JSON.parse(req.postData() ?? '{}') as { chats?: { msgs?: { msg: number }[] }[] };
+      const raw = res ? await res.body().catch(() => null) : null;
+      const body = res?.ok() && raw ? (JSON.parse(raw.toString('utf8')) as { chats?: { msgs?: { msg: number; rev: number }[] }[] }) : null;
+      pulls.push({
+        at: Date.now(), status: res?.status() ?? 0, bytes: raw?.length ?? 0,
+        asked: (sent.chats ?? []).flatMap((c) => (c.msgs ?? []).map((m) => m.msg)),
+        answered: (body?.chats ?? []).flatMap((c) => (c.msgs ?? []).map((m) => ({ msg: m.msg, rev: m.rev }))),
+      });
+    } catch { /* a trace that cannot be read is not worth failing a run for */ }
+  });
+  context.on('requestfailed', (req) => { if (req.url().endsWith('/api/reacts/pull')) pulls.push({ at: Date.now(), status: 0, asked: [], answered: [], bytes: 0 }); });
   await page.goto(web.bridgeUrl);
   await signInWeb(page, user, live.password);
   await expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
   const rail = typeof title === 'string' ? new RegExp(`^${title}\\b`) : title;
   await page.getByRole('button', { name: rail }).click({ timeout: 30_000 });
-  return { user, context, page, errors };
+  return { user, context, page, errors, pulls };
 }
 
 /** The performance.now() of the page: the clock of the probes' frames and long tasks. */
@@ -366,8 +406,7 @@ export async function everyMs(count: number, every: number, step: (i: number) =>
   return started;
 }
 
-/** What a message shows about its reactions, read from the page: per react key the count on the chip, and the keys the "You"
- * line of the who-reacted list names (hovering the chip opens it). `total` 0 and no counts when there is no chip. */
+/** What a message shows about its reactions, read from the page: per react key the count on the chip. No counts when there is no chip. */
 export async function readCounts(msg: Locator): Promise<Record<string, number>> {
   const chip = chipOf(msg);
   if ((await chip.count()) === 0) return {};
@@ -379,7 +418,38 @@ export async function readCounts(msg: Locator): Promise<Record<string, number>> 
   return counts;
 }
 
-/** The same, plus the person's own reacts. The hover can fail while the chip is being redrawn: the caller tries again. */
+/** What the device's own IndexedDB holds for a message (its stored rev, the per-react totals, the person's own reacts), read from the page:
+ * the Worker's database is the page's origin. Tells a store that is behind (nothing was applied) from a screen that was not redrawn. */
+export async function readStoredReacts(page: Page, serverId: number, user: string): Promise<{ rev: number; counts: Record<string, number>; mine: string[] } | null> {
+  return page.evaluate(async ({ serverId: id, user: me }) => {
+    const open = (name: string) => new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open(name); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const all = <T>(r: IDBRequest<T>) => new Promise<T>((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    for (const info of await indexedDB.databases()) {
+      if (!info.name) continue;
+      const db = await open(info.name).catch(() => null);
+      if (!db) continue;
+      try {
+        if (!db.objectStoreNames.contains('messageReacts') || !db.objectStoreNames.contains('messages')) continue;
+        const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
+        const rows = (await all(tx.objectStore('messages').getAll())) as { serverId?: number; reactionRev?: number }[];
+        const row = rows.find((r) => r.serverId === id);
+        if (!row) continue;
+        const reacts = (await all(tx.objectStore('messageReacts').getAll())) as { serverId: number; userId: string; reactKey: string; count: number }[];
+        const counts: Record<string, number> = {};
+        const mine: string[] = [];
+        for (const r of reacts) {
+          if (r.serverId !== id) continue;
+          if (r.userId === '') counts[r.reactKey] = r.count;
+          else if (r.userId === me) mine.push(r.reactKey);
+        }
+        return { rev: row.reactionRev ?? 0, counts, mine: mine.sort() };
+      } finally { db.close(); }
+    }
+    return null;
+  }, { serverId, user }).catch(() => null);
+}
+
+/** The same, plus the person's own reacts. The click can fail while the chip is being redrawn: the caller tries again. */
 export async function readReacts(page: Page, msg: Locator): Promise<{ counts: Record<string, number>; mine: string[] }> {
   const chip = chipOf(msg);
   if ((await chip.count()) === 0) return { counts: {}, mine: [] };
@@ -389,18 +459,21 @@ export async function readReacts(page: Page, msg: Locator): Promise<{ counts: Re
     const m = /^(\S+) (\d+)$/.exec(part);
     if (m) counts[m[1]!.toLowerCase()] = Number(m[2]);
   }
-  // An open bar sits over the chip's neighbours: close it first (Escape), then the pointer can reach the chip.
+  // An open bar sits over the chip's neighbours: close it first (Escape), then the pointer can reach the chip. A click on the
+  // chip opens the reactions dialog; its "You" row names my reacts.
   await page.keyboard.press('Escape');
-  await chip.hover({ timeout: 5_000 });
-  const who = msg.getByTestId('react-who').filter({ has: page.locator('.chat-react-who-name', { hasText: /^You$/ }) });
+  await chip.click({ timeout: 5_000 });
+  const dialog = page.getByRole('dialog', { name: 'Reactions' });
+  await dialog.waitFor({ timeout: 5_000 });
+  const you = dialog.getByTestId('reaction-row').filter({ has: page.locator('.chat-reactions-name', { hasText: /^You$/ }) });
   const mine: string[] = [];
-  if ((await who.count()) > 0) {
-    for (const span of await who.first().locator('span[aria-label]').all()) {
+  if ((await you.count()) > 0) {
+    for (const span of await you.first().locator('.chat-reactions-taps > span[aria-label]').all()) {
       const m = /^(\S+) (\d+)$/.exec((await span.getAttribute('aria-label', { timeout: 5_000 })) ?? '');
       if (m && Number(m[2]) > 0) mine.push(m[1]!.toLowerCase());
     }
   }
-  await page.mouse.move(0, 0);
+  await page.keyboard.press('Escape');
   return { counts, mine: mine.sort() };
 }
 

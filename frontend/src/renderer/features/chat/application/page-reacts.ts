@@ -73,7 +73,7 @@ function withOverlay(rows: ChatViewReacts['rows'], me: string, entries: readonly
   const counts = new Map(rows.map((r) => [`${r.userId}\0${r.reactKey}`, { ...r }]));
   for (const e of entries) {
     if (e.op === 'clear') {
-      for (const [k, r] of counts) if (r.userId === me) counts.delete(k);
+      for (const [k, r] of counts) if (r.userId === me && (e.reactKey === null || r.reactKey === e.reactKey)) counts.delete(k);
     } else if (e.reactKey !== null) {
       const k = `${me}\0${e.reactKey}`;
       const row = counts.get(k);
@@ -102,6 +102,9 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
   const unplayed = new Map<string, { reactKey: string; rev: number; effect?: 'big' }>();
   // The newest rev this Page has played per message (R5): a pull that jumps 5 to 7 plays 7 once, and never 6.
   const playedRevs = new Map<string, number>();
+  // R4: the newest pulled state per message that the store may not have written yet. It stands in for the database set until the
+  // page reads that rev (or a newer one) from the store, then it goes; it never plays (that waits for `reactsApplied`).
+  const pulledByMsg = new Map<string, { rev: number; rows: ChatViewReacts['rows'] }>();
   // What the window shows, for the receiver's pulls; sent when it changes.
   const shown = new Map<number, number[]>();
   let shownSent = '';
@@ -156,6 +159,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       overlayChanged: (convId) => { if (inView === 0) notify(convId); },
       newId: d.newId,
     });
+    lane.hydrate();
     if (up) connectLane();
     else lane.onDisconnect();
   };
@@ -211,16 +215,30 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
           void done;
           return;
         }
+        case 'reactsPulled': {
+          for (const m of e.msgs) {
+            const k = revKey(e.conv, m.msg);
+            if (m.rev > (pulledByMsg.get(k)?.rev ?? 0)) pulledByMsg.set(k, { rev: m.rev, rows: m.rows });
+          }
+          if (e.msgs.length > 0) notify(e.conv);
+          return;
+        }
         case 'reactsApplied': {
           // R5 / R6: a pull stored newer states. An emoji that went up plays once, at the newest rev, when that rev was not played yet;
           // a clear (nothing added) or an older rev never plays. The SIGNAL's big effect rides along (D4).
+          // Only a chat with a new animation redraws here: the rows were drawn from `reactsPulled`, and the store's re-read of these
+          // messages (the delta after `changed`) draws whatever the write made different. A second redraw per pull costs long tasks.
+          const playing = new Set<number>();
           for (const a of e.applied) {
             const k = revKey(a.conv, a.serverId);
             const reactKey = a.added.at(-1);
             if (reactKey === undefined || a.rev <= (playedRevs.get(k) ?? 0)) continue;
-            if (a.rev > (unplayed.get(k)?.rev ?? 0)) unplayed.set(k, { reactKey, rev: a.rev, ...(a.effect && { effect: a.effect }) });
+            if (a.rev > (unplayed.get(k)?.rev ?? 0)) {
+              unplayed.set(k, { reactKey, rev: a.rev, ...(a.effect && { effect: a.effect }) });
+              playing.add(a.conv);
+            }
           }
-          for (const conv of new Set(e.applied.map((a) => a.conv))) notify(conv);
+          for (const conv of playing) notify(conv);
           return;
         }
         case 'caughtUp':
@@ -250,8 +268,20 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       for (const m of messages) if (m.mine && m.seq !== null && m.clientMsgId !== null) lane.messageAcked(m.clientMsgId, m.seq);
     },
 
-    view(m, db, dbRev) {
+    view(m, stored, storedRev) {
       const clientId = clientIdOf(m);
+      // R4: a pulled state newer than what the page read stands in for the store's set; once the store reaches its rev it goes.
+      let db = stored;
+      let dbRev = storedRev;
+      const pulledKey = m.seq === null ? null : revKey(m.convId, m.seq);
+      const pulled = pulledKey === null ? undefined : pulledByMsg.get(pulledKey);
+      if (pulled) {
+        if (storedRev !== undefined && storedRev >= pulled.rev) pulledByMsg.delete(pulledKey!);
+        else {
+          db = { rows: pulled.rows, pending: false, failed: false };
+          dbRev = pulled.rev;
+        }
+      }
       if (m.seq !== null && dbRev !== undefined) {
         // What the page read is what the store holds: it clears the ACKed overlay up to that rev and is what I have on the message.
         if (who) setMine(m.convId, m.seq, dbRev, (db?.rows ?? []).filter((r) => r.userId === who!.user).map((r) => r.reactKey));

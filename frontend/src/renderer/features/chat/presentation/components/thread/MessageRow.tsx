@@ -21,8 +21,8 @@ export interface RowActions {
   onMediaLoad?(): void;
   /** One tap of a react (by its key) on a message; without it the row offers no picker. */
   react?(target: MessageRef, reactKey: string, effect?: 'big'): void;
-  /** Removes all of my reacts on a message. */
-  clearReacts?(target: MessageRef): void;
+  /** Removes my reacts on the message: that react only, or all of them without one. */
+  clearReacts?(target: MessageRef, reactKey?: string): void;
   /** My message's pill was seen and its unplayed tap played through `rev` (spec 5.6). */
   markReactionPlayed?(convId: number, seq: number, rev: number): void;
 }
@@ -109,10 +109,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
           {m.reacts && (
             <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
-              {...(m.frameTarget && actions.react && {
-                onTap: (reactKey: string, effect?: 'big') => actions.react!(m.frameTarget!, reactKey, effect),
-                onPlayed: (reactKey: string, size: 'small' | 'big') => setFlash((f) => ({ reactKey, size, nonce: (f?.nonce ?? 0) + 1 })),
-              })}
+              onClear={m.frameTarget && actions.react && actions.clearReacts ? (reactKey) => actions.clearReacts!(m.frameTarget!, reactKey) : undefined}
               onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined} />
           )}
           {m.frameTarget && actions.react && (

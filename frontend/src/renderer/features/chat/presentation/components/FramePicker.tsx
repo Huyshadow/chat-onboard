@@ -48,6 +48,8 @@ function totalsOf(reacts: ChatViewReacts): { key: string; count: number }[] {
 }
 
 const CHIP_ICONS = 3;
+/** The user of the view's unnamed row: the taps of members the device cannot name (reactViewRows' remainder). */
+const OTHERS = '';
 /** CSS px of a react icon on the pill. */
 const CHIP_ICON_PX = 16;
 
@@ -86,10 +88,11 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
 
 /**
  * A message's reacts on its bubble: the most tapped icons and the sum of everyone's taps (every number on screen is
- * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way. `flash` plays once per nonce;
- * if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
+ * a sum of taps). It only shows: a click opens the reactions dialog, hovering shows nothing, and pressing an icon sends
+ * nothing (a tap goes through the round react button or the bar). Pending while my taps are on their way. `flash` plays
+ * once per nonce; if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight, onTap, onPlayed }: {
+export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight, onClear }: {
   reacts: ChatViewReacts;
   viewer: string | null;
   /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
@@ -100,20 +103,11 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   onUnplayedSeen?(rev: number): void;
   /** Another member's long press started its big play here: the row puts the message in the spotlight. */
   onSpotlight?(): void;
-  /**
-   * I4-I6: a press on the chip is one more of the react under the pointer (the most tapped one when none is), `big` after 400 ms.
-   * Without it the chip cannot be tapped and a click opens the dialog of who reacted.
-   */
-  onTap?(reactKey: string, effect?: 'big'): void;
-  /** The tap went out: `small` for a press under 400 ms, `big` for a long press. The row plays it on the pill. */
-  onPlayed?(reactKey: string, size: 'small' | 'big'): void;
+  /** Removes one react of mine from the message; the dialog offers it on each of mine. Without it the dialog only shows. */
+  onClear?(reactKey: string): void;
 }) {
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
-  // I3: the pointer is over the chip (a mouse; there is no touch client) or it has focus: who reacted shows. Hover never sends.
-  const [hover, setHover] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const press = usePressOnChip(onTap, onPlayed);
   const [ended, setEnded] = useState<number | null>(null);
   const [burstAt, setBurstAt] = useState<{ nonce: number; x: number; y: number } | null>(null);
   const authorsPill = viewer !== null && sender === viewer;
@@ -142,29 +136,21 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   const end = (nonce: number) => () => (nonce < 0 ? playing.done() : setEnded(nonce));
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
-    <span className="chat-frame" data-testid="message-reacts" onPointerEnter={(e) => { if (e.pointerType !== 'touch') setHover(true); }}
-      onPointerLeave={() => setHover(false)}
-      onFocus={() => setFocused(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}
+    <span className="chat-frame" data-testid="message-reacts"
       data-status={reacts.pending ? 'pending' : reacts.sending ? 'sending' : reacts.failed ? 'failed' : 'confirmed'}>
       {total > 0 && (
-        <button ref={chip} type="button" className="chat-react-chip" aria-haspopup={onTap ? undefined : 'dialog'} aria-expanded={onTap ? undefined : open} data-holding={press.holding || undefined}
-          aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`}
-          onPointerDown={onTap ? (e) => { if (e.button === 0) press.down(keyUnder(e.target, totals[0]?.key ?? null)); } : undefined}
-          onPointerUp={press.up} onPointerCancel={press.cancel} onPointerLeave={press.cancel}
-          onClick={onTap ? (e) => press.click(keyUnder(e.target, totals[0]?.key ?? null)) : () => setOpen((o) => !o)}>
+        <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
+          aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen(true)}>
           {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
             ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
             : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
           <span className="chat-react-total" data-testid="react-total">{capCount(total)}</span>
         </button>
       )}
-      {total > 0 && onTap && (hover || focused) && (
-        <WhoReacted reacts={reacts} viewer={viewer} onAll={() => setOpen(true)} />
-      )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
       {/* A8: a tap kept from before a restart is being resent; it is not in the database yet and is not counted. */}
       {reacts.sending && <small className="chat-meta chat-sending" data-testid="react-sending"> sending…</small>}
-      {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
+      {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClear={onClear} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
       {live?.size === 'big' && burstAt?.nonce === live.nonce && createPortal(
         <span className="chat-react-burst" data-testid="reaction-burst" aria-hidden="true" style={{ left: `${burstAt.x}px`, top: `${burstAt.y}px` }}>
           <ReactionLottie key={live.nonce} reactKey={live.reactKey} size={CHIP_ICON_PX} clip="big" onDone={end(live.nonce)} />
@@ -175,122 +161,35 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   );
 }
 
-/** The react a press landed on: an icon of the chip names its own, anywhere else on it is the most tapped. */
-function keyUnder(target: EventTarget, fallback: string | null): string | null {
-  const icon = target instanceof Element ? target.closest('[data-react-key]') : null;
-  return icon?.getAttribute('data-react-key') ?? fallback;
-}
-
-/**
- * I4-I7 on the chip: a press starts a 400 ms timer. Released earlier, the click that follows is a tap (I5); held that long it is one
- * tap with the big play (I6) and the click of the release is swallowed. Moving off the chip, a scroll or Escape before then cancels it
- * and nothing is sent (I7).
- */
-function usePressOnChip(onTap: ((reactKey: string, effect?: 'big') => void) | undefined, onPlayed: ((reactKey: string, size: 'small' | 'big') => void) | undefined) {
-  const [holding, setHolding] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fired = useRef(false);
-  const tap = useRef(onTap);
-  tap.current = onTap;
-  const played = useRef(onPlayed);
-  played.current = onPlayed;
-  const stopTimer = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-    setHolding(false);
-  }, []);
-  // The press is over for good (moved off, scrolled, Esc, pointer cancelled): no tap comes out of it, not even the click.
-  const cancel = useCallback(() => {
-    stopTimer();
-    fired.current = false;
-  }, [stopTimer]);
-  useEffect(() => {
-    if (!holding) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') cancel(); };
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', cancel, true);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', cancel, true);
-    };
-  }, [holding, cancel]);
-  useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
-  return {
-    holding,
-    down(key: string | null) {
-      cancel();
-      if (key === null) return;
-      setHolding(true);
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        setHolding(false);
-        fired.current = true;
-        tap.current?.(key, 'big');
-        played.current?.(key, 'big');
-      }, LONG_PRESS_MS);
-    },
-    up: stopTimer,
-    cancel,
-    click(key: string | null) {
-      if (fired.current) {
-        fired.current = false;
-        return;
-      }
-      stopTimer();
-      if (key === null) return;
-      tap.current?.(key);
-      played.current?.(key, 'small');
-    },
-  };
-}
-
-/** I3: who reacted, in a small list next to the chip while the pointer is on it (or it has focus): one line per person, a count above 99 is "99+". */
-function WhoReacted({ reacts, viewer, onAll }: { reacts: ChatViewReacts; viewer: string | null; onAll(): void }) {
-  const users = new Map<string, { key: string; count: number }[]>();
-  for (const r of reacts.rows) {
-    const list = users.get(r.userId) ?? [];
-    list.push({ key: r.reactKey, count: r.count });
-    users.set(r.userId, list);
-  }
-  const sum = (list: { count: number }[]) => list.reduce((n, x) => n + x.count, 0);
-  const rows = [...users].sort((a, b) => sum(b[1]) - sum(a[1]) || (a[0] < b[0] ? -1 : 1));
-  return (
-    <span role="tooltip" className="chat-react-who">
-      {rows.map(([userId, list]) => (
-        <span key={userId} className="chat-react-who-row" data-testid="react-who">
-          <span className="chat-react-who-name">{userId === viewer ? 'You' : userId}</span>
-          {[...list].sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
-            <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}><ReactIcon reactKey={x.key} size={14} />×{capCount(x.count)}</span>
-          ))}
-        </span>
-      ))}
-      <button type="button" className="chat-react-who-all" onClick={onAll}>See all reactions</button>
-    </span>
-  );
-}
-
 /**
  * Who reacted, in Zalo PC's "Biểu cảm" modal: tabs along the top ("All" and one per react, each with its taps, the active
  * one underlined in blue) and the people below, each with an avatar, a name and, on the right, each react they used with
- * ×taps. Names only (I am "You"): the view keeps no time per tap and the dialog has no removal, so no time-ago line and no "Tap to remove".
- * Reads what the device keeps, so it works offline. Closes on ✕, Escape or a press outside it.
+ * ×taps, in the message's order (the tabs' order, so a tie never reshuffles a row). My row comes first, on a tinted card.
+ * Names only (I am "You"): the view keeps no time per tap, so no time-ago line. On someone else's message the device knows
+ * only the totals and mine, so the taps of everyone else are one "Others" row, drawn last. With `onClear`, each react of
+ * mine has its own ✕ that removes that react only. Reads what the device keeps, so it works offline. Closes on ✕, Escape or a press outside it.
  */
-export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewReacts; viewer: string | null; onClose(): void }) {
-  const [tab, setTab] = useState<string | null>(null);
+export function ReactionsDialog({ reacts, viewer, onClear, onClose }: { reacts: ChatViewReacts; viewer: string | null; onClear?(reactKey: string): void; onClose(): void }) {
+  const [picked, setTab] = useState<string | null>(null);
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), []);
   const totals = totalsOf(reacts);
+  // A tab whose react is gone (I cleared the last of it) falls back to All.
+  const tab = picked !== null && totals.some((t) => t.key === picked) ? picked : null;
+  const rank = new Map(totals.map((t, i) => [t.key, i]));
   const all = totals.reduce((n, t) => n + t.count, 0);
   const users = new Map<string, { key: string; count: number }[]>();
   for (const r of reacts.rows) {
-    if (tab !== null && r.reactKey !== tab) continue;
+    if (r.count < 1 || (tab !== null && r.reactKey !== tab)) continue;
     const list = users.get(r.userId) ?? [];
     list.push({ key: r.reactKey, count: r.count });
     users.set(r.userId, list);
   }
   const sum = (list: { count: number }[]) => list.reduce((n, x) => n + x.count, 0);
-  const rows = [...users].sort((a, b) => sum(b[1]) - sum(a[1]) || (a[0] < b[0] ? -1 : 1));
+  // Me first, then people by their taps, and the unnamed rest last.
+  const place = (userId: string) => (userId === viewer ? 0 : userId === OTHERS ? 2 : 1);
+  const rows = [...users].sort((a, b) => place(a[0]) - place(b[0]) || sum(b[1]) - sum(a[1]) || (a[0] < b[0] ? -1 : 1));
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== 'Escape') return;
     event.stopPropagation();
@@ -322,16 +221,34 @@ export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewR
           </div>
           <ul className="chat-reactions-rows" role="tabpanel">
             {rows.map(([userId, list]) => {
-              const name = userId === viewer ? 'You' : userId;
+              const me = userId === viewer;
+              const others = userId === OTHERS;
+              const name = me ? 'You' : others ? 'Others' : userId;
+              const taps = sum(list);
+              const clearable = me && onClear !== undefined;
               return (
-                <li key={userId} data-testid="reaction-row" data-hue={hueOf(userId)}>
-                  <span className="chat-avatar" aria-hidden="true">{avatarInitial(userId)}</span>
+                <li key={userId} data-testid="reaction-row" data-hue={hueOf(userId)} data-me={me || undefined} data-others={others || undefined}>
+                  <span className="chat-avatar" aria-hidden="true">
+                    {others
+                      ? <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor"><circle cx="7.5" cy="7" r="3" /><circle cx="13.5" cy="7.5" r="2.4" /><path d="M2 16c0-3 2.5-5 5.5-5S13 13 13 16z" /><path d="M12.4 11.3c.4-.1.8-.1 1.1-.1 2.6 0 4.5 1.8 4.5 4.8h-3.6c0-1.9-.7-3.5-2-4.7z" /></svg>
+                      : avatarInitial(userId)}
+                  </span>
                   <span className="chat-reactions-who">
-                    <span className="chat-reactions-name">{name}</span>
+                    <span className="chat-reactions-id">
+                      <span className="chat-reactions-name">{name}</span>
+                      <span className="chat-reactions-sub">{clearable ? 'Press ✕ to remove one' : `${taps} ${taps === 1 ? 'reaction' : 'reactions'}`}</span>
+                    </span>
                     <span className="chat-reactions-taps">
-                      {list.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
-                        <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}>
-                          <ReactIcon reactKey={x.key} size={18} />×{x.count}
+                      {list.sort((a, b) => (rank.get(a.key) ?? 0) - (rank.get(b.key) ?? 0)).map((x) => (
+                        <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`} data-mine={clearable || undefined}>
+                          <ReactIcon reactKey={x.key} size={18} /><span className="chat-reactions-times">×{capCount(x.count)}</span>
+                          {clearable && (
+                            <button type="button" className="chat-reactions-clear" aria-label={`Remove my ${labelOf(x.key)}`} title={`Remove my ${labelOf(x.key)}`} onClick={() => onClear(x.key)}>
+                              <svg aria-hidden="true" viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                                <path d="M3 3l6 6M9 3 3 9" />
+                              </svg>
+                            </button>
+                          )}
                         </span>
                       ))}
                     </span>

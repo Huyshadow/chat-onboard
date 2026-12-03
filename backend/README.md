@@ -245,6 +245,14 @@ lease is claimed again, and a late sweeper's token-checked delete cannot undo a 
 run twice and keeps outbox rows that were pending at upgrade. **Restart every core together**: a core still on the old
 binary inserts outbox rows without `event_seq` and fails, so rolling mixed-version deploys are not supported for this step.
 
+## Reaction synchronization (protocol v10)
+
+Clients batch outgoing taps for 500 ms. An open chat pulls in response to a `REACT_SIGNAL`, with one request in flight and at least 100 ms between request starts. Failed pulls retain the pending revisions and retry with backoff.
+
+`POST /reacts/pull` accepts `max_bytes` and returns pages sized by their serialized JSON. A partial chat returns `next_after`. Send it as `after` with the first page's `synced_at` as `anchor`, then request any chats omitted from the page. The browser uses a 4,096-byte budget. An individual state that exceeds the budget uses the streaming relay so the message's revision, counts, and actor rows travel together.
+
+The browser commits each scheduled catch-up page and its cursor in one IndexedDB transaction. It advances the chat's sync time when the final page commits. Reaction writes reuse their client reaction IDs across retries. The server records the ID in the same transaction as the mutation and keeps it for seven days.
+
 ## Distributed-systems lab (ZL-M8)
 
 Two larger pieces from the handbook, each opt-in and each with a test that pins its failure scenario. (The read

@@ -22,6 +22,8 @@ export interface PendingOp {
   effect?: 'big';
   /** Tap time (ms), for the 1-day give-up. */
   at: number;
+  /** False until the first transmission. Missing on older saved operations. */
+  attempted?: boolean;
   /** Tap order, strictly increasing within a device: ops go out in this order, also after a reload. */
   seq: number;
 }
@@ -62,6 +64,7 @@ function isOp(v: unknown): v is PendingOp {
     (t.op === 'clear' || typeof t.emoji === 'string') &&
     (t.effect === undefined || t.effect === 'big') &&
     typeof t.at === 'number' &&
+    (t.attempted === undefined || typeof t.attempted === 'boolean') &&
     typeof t.seq === 'number'
   );
 }

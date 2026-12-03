@@ -69,7 +69,7 @@ function setup(held: Record<number, Record<number, number>> = { 1: { 901: 2, 905
   const failed: unknown[] = [];
   const marked: number[] = [];
   const puller = createReactPuller({
-    api: net.api, store, setTimer: clock.schedule, me: () => 'bob',
+    api: net.api, store, setTimer: clock.schedule, now: clock.now, me: () => 'bob',
     applied: (a, effects) => applied.push({ applied: a, effects }), failed: (_c, err) => failed.push(err), marked: (conv) => marked.push(conv),
   });
   const signal = (conv: number, msgs: ReactSignal['msgs']) => puller.signal({ type: 'REACT_SIGNAL', conv, msgs }, 'bob');
@@ -78,20 +78,16 @@ function setup(held: Record<number, Record<number, number>> = { 1: { 901: 2, 905
 }
 
 describe('a chat on screen', () => {
-  it('collects signals into one pull after 300 ms, asking for each message once at the rev this device holds', async () => {
+  it('pulls at once, with no wait: signals of the same tick go in the one pull, asking for each message once at the rev this device holds', async () => {
     const t = setup();
     t.show([1]);
     await flush();
     expect(t.net.calls).toEqual([]); // nothing in view, nothing stale: nothing to ask
     t.signal(1, [{ msg: 901, rev: 3, by: 'alice' }]);
-    t.clock.advance(100);
     t.signal(1, [{ msg: 905, rev: 1, by: 'alice' }]);
     t.signal(1, [{ msg: 901, rev: 4, by: 'carol' }]);
-    t.clock.advance(199);
-    await flush();
-    expect(t.net.calls).toEqual([]);
-    t.clock.advance(1);
-    await flush();
+    await flush(); // the clock never moves: an idle receiver does not wait for more work
+    expect(t.clock.now()).toBe(0);
     expect(t.net.calls).toEqual([{ chats: [{ conv: 1, active: true, msgs: [{ msg: 901, rev: 2 }, { msg: 905, rev: 0 }] }] }]);
     t.net.answer(1, [{ msg: 901, rev: 4, counts: { '👍': 2 } }, { msg: 905, rev: 1 }]);
     await flush();
@@ -102,7 +98,6 @@ describe('a chat on screen', () => {
     const t = setup();
     t.show([1]);
     t.signal(1, [{ msg: 901, rev: 2, by: 'alice' }, { msg: 910, rev: 3, by: 'alice' }]);
-    t.clock.advance(300);
     await flush();
     expect(t.net.calls).toEqual([]);
   });
@@ -111,16 +106,21 @@ describe('a chat on screen', () => {
     const t = setup();
     t.show([1]);
     t.signal(1, [{ msg: 901, rev: 3, by: 'alice' }]);
-    t.clock.advance(300);
     await flush();
     expect(t.net.calls).toHaveLength(1);
     t.signal(1, [{ msg: 905, rev: 1, by: 'alice' }]);
-    t.clock.advance(300);
+    await flush();
     t.signal(1, [{ msg: 910, rev: 5, by: 'alice' }]);
-    t.clock.advance(300);
+    t.signal(1, [{ msg: 910, rev: 5, by: 'alice' }]); // the same SIGNAL twice is one id at one rev
     await flush();
     expect(t.net.calls).toHaveLength(1); // still waiting for the first answer
     t.net.answer(1, [{ msg: 901, rev: 3 }]);
+    await flush();
+    expect(t.net.calls).toHaveLength(1);
+    t.clock.advance(99);
+    await flush();
+    expect(t.net.calls).toHaveLength(1);
+    t.clock.advance(1);
     await flush();
     expect(t.net.calls).toHaveLength(2);
     expect(t.net.calls[1]!.chats[0]!.msgs).toEqual([{ msg: 905, rev: 0 }, { msg: 910, rev: 4 }]);
@@ -135,7 +135,6 @@ describe('a chat on screen', () => {
     t.signal(1, [{ msg: 901, rev: 3, by: 'alice', effect: 'big' }, { msg: 905, rev: 1, by: 'alice' }]);
     t.signal(1, [{ msg: 905, rev: 2, by: 'carol', effect: 'big' }]);
     t.signal(1, [{ msg: 905, rev: 3, by: 'carol' }]); // the last SIGNAL of a message decides its effect
-    t.clock.advance(300);
     await flush();
     t.net.answer(1, [{ msg: 901, rev: 3 }, { msg: 905, rev: 3 }]);
     await flush();
@@ -147,14 +146,82 @@ describe('a chat on screen', () => {
     t.show([1]);
     t.net.failNext();
     t.signal(1, [{ msg: 901, rev: 3, by: 'alice' }, { msg: 905, rev: 1, by: 'alice' }]);
-    t.clock.advance(300);
     await flush();
     expect(t.failed).toHaveLength(1);
     expect([...t.store.stale.get(1)!.keys()]).toEqual([901, 905]);
-    t.show([1], { 1: [] }); // the Page shows the chat again: its stale messages are pulled
+    t.show([1], { 1: [] }); // the view keeps its request queued through the retry backoff
+    t.clock.advance(1_000);
     await flush();
     expect(t.net.calls).toHaveLength(2);
     expect(t.net.calls[1]!.chats[0]!.msgs).toEqual([{ msg: 901, rev: 2 }, { msg: 905, rev: 0 }]);
+    t.net.answer(1, [{ msg: 901, rev: 3 }, { msg: 905, rev: 1 }]);
+    await flush();
+    t.clock.advance(60_000); // the answer ended the retry that the failure had set
+    await flush();
+    expect(t.net.calls).toHaveLength(2);
+  });
+});
+
+describe('a pull that failed on a chat that is on screen retries by itself', () => {
+  it('after 1 s, then 2, 4, 8, 16 and never more than 30 s, asking for the stale messages', async () => {
+    const t = setup();
+    t.show([1]);
+    t.net.failNext();
+    t.signal(1, [{ msg: 901, rev: 3, by: 'alice' }, { msg: 905, rev: 1, by: 'alice' }]);
+    await flush();
+    expect(t.net.calls).toHaveLength(1);
+    let calls = 1;
+    for (const wait of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) {
+      t.net.failNext();
+      t.clock.advance(wait - 1);
+      await flush();
+      expect(t.net.calls, `nothing before ${wait} ms`).toHaveLength(calls);
+      t.clock.advance(1);
+      await flush();
+      calls += 1;
+      expect(t.net.calls, `the retry at ${wait} ms`).toHaveLength(calls);
+      expect(t.net.calls.at(-1)!.chats[0]!.msgs).toEqual([{ msg: 901, rev: 2 }, { msg: 905, rev: 0 }]);
+    }
+    expect(t.failed).toHaveLength(calls);
+  });
+
+  it('stops when a retry works, and the next failure starts again from 1 s', async () => {
+    const t = setup();
+    t.show([1]);
+    t.net.failNext();
+    t.signal(1, [{ msg: 901, rev: 3, by: 'alice' }]);
+    await flush();
+    t.net.failNext();
+    t.clock.advance(1_000);
+    await flush();
+    t.clock.advance(2_000); // the second retry is waiting for its answer
+    await flush();
+    expect(t.net.calls).toHaveLength(3);
+    t.net.answer(1, [{ msg: 901, rev: 3 }]);
+    await flush();
+    t.clock.advance(60_000);
+    await flush();
+    expect(t.net.calls).toHaveLength(3);
+    t.net.failNext();
+    t.signal(1, [{ msg: 905, rev: 1, by: 'alice' }]);
+    await flush();
+    expect(t.net.calls).toHaveLength(4);
+    t.clock.advance(1_000);
+    await flush();
+    expect(t.net.calls).toHaveLength(5);
+  });
+
+  it('closing the chat cancels the retry, and a chat that is not on screen is never retried', async () => {
+    const t = setup();
+    t.show([1]);
+    t.net.failNext();
+    t.signal(1, [{ msg: 901, rev: 3, by: 'alice' }]);
+    await flush();
+    t.show([]);
+    t.clock.advance(120_000);
+    await flush();
+    expect(t.net.calls).toHaveLength(1);
+    expect(t.clock.pending()).toBe(0);
   });
 });
 
@@ -190,7 +257,6 @@ describe('a chat that is not on screen', () => {
     const t = setup();
     t.show([1]);
     t.signal(1, [{ msg: 901, rev: 3, by: 'alice' }]);
-    t.clock.advance(300);
     await flush();
     expect(t.net.inFlight()).toBe(1);
     t.show([]);
@@ -207,7 +273,7 @@ describe('a chat that is not on screen', () => {
     expect(t.net.calls).toHaveLength(1);
   });
 
-  it('closing a chat turns what it collected into stale marks and cancels its timer', async () => {
+  it('closing a chat in the tick of a signal turns what it collected into stale marks and pulls nothing', async () => {
     const t = setup();
     t.show([1]);
     t.signal(1, [{ msg: 905, rev: 1, by: 'alice' }]);
@@ -243,6 +309,8 @@ describe('opening a chat and scrolling', () => {
     await flush();
     t.show([1], { 1: [910, 920] });
     await flush();
+    t.clock.advance(100);
+    await flush();
     expect(t.net.calls).toHaveLength(2);
     expect(t.net.calls[1]!.chats[0]!.msgs).toEqual([{ msg: 910, rev: 4 }, { msg: 920, rev: 1 }]);
   });
@@ -277,6 +345,7 @@ describe('opening a chat and scrolling', () => {
     await flush();
     let done = false;
     void t.puller.pullPriority().then(() => { done = true; });
+    t.clock.advance(100);
     await flush();
     expect(t.net.calls).toHaveLength(2);
     expect(done).toBe(false);
@@ -296,6 +365,7 @@ describe('reconnect and app start (the priority queue)', () => {
     await flush();
     t.net.calls.length = 0;
     void t.puller.pullPriority();
+    t.clock.advance(100);
     await flush();
     expect(t.net.calls).toEqual([
       { queue: 'priority', chats: [{ conv: 1, active: true, msgs: [{ msg: 901, rev: 2 }] }] },
@@ -312,6 +382,7 @@ describe('reconnect and app start (the priority queue)', () => {
     t.net.failNext();
     let done = false;
     void t.puller.pullPriority().then(() => { done = true; });
+    t.clock.advance(100);
     await flush();
     expect(done).toBe(true);
     expect(t.failed).toHaveLength(1);
@@ -339,5 +410,62 @@ describe('what the scheduled sync asks of the receiver', () => {
     expect(t.puller.queues.priorityBusy()).toBe(false);
     t.show([]);
     expect(t.puller.isOpen(1)).toBe(false);
+  });
+});
+
+// R4: the screen does not wait for the save. The answer's newer states go to `early` the moment it arrives; the DAL write runs beside
+// the draw, and a write that fails still lands in the stale marks (the next view pulls the message again).
+describe('draw and save together', () => {
+  function gated(failSave = false) {
+    const clock = createFakeScheduler();
+    const store = fakeStore({ 1: { 901: 2, 905: 0 } });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const save = store.applyReactState.bind(store);
+    const net = fakeApi();
+    const early: { conv: number; msgs: PulledMsg[] }[] = [];
+    const applied: AppliedReact[][] = [];
+    const failed: unknown[] = [];
+    const puller = createReactPuller({
+      api: net.api,
+      store: { ...store, applyReactState: async (c, m, o) => { await gate; if (failSave) throw new Error('disk full'); return save(c, m, o); } },
+      setTimer: clock.schedule, now: clock.now, me: () => 'bob',
+      applied: (a) => applied.push(a), early: (conv, msgs) => early.push({ conv, msgs }), failed: (_c, err) => failed.push(err),
+    });
+    puller.view({ active: 1, open: [1], visible: { 1: [901, 905] } });
+    return { store, net, early, applied, failed, release };
+  }
+
+  it('hands the states newer than the stored rev to early while the save is still open', async () => {
+    const t = gated();
+    await flush();
+    t.net.answer(1, [{ msg: 901, rev: 4, counts: { '👍': 2 } }, { msg: 905, rev: 1 }]);
+    await flush();
+    expect(t.early).toEqual([{ conv: 1, msgs: [{ msg: 901, rev: 4, counts: { '👍': 2 }, mine: [] }, { msg: 905, rev: 1, counts: { '👍': 1 }, mine: [] }] }]);
+    expect(t.applied).toEqual([]); // the save has not finished, the animation still waits for it
+    t.release();
+    await flush();
+    expect(t.applied).toHaveLength(1);
+  });
+
+  it('leaves out a state this device already holds', async () => {
+    const t = gated();
+    await flush();
+    t.net.answer(1, [{ msg: 901, rev: 2 }, { msg: 905, rev: 1 }]);
+    await flush();
+    expect(t.early.map((e) => e.msgs.map((m) => m.msg))).toEqual([[905]]);
+  });
+
+  it('a save that fails after the draw leaves the messages stale, so the next view pulls them again', async () => {
+    const t = gated(true);
+    await flush();
+    t.net.answer(1, [{ msg: 901, rev: 4 }]);
+    await flush();
+    expect(t.early).toHaveLength(1);
+    t.release();
+    await flush();
+    expect(t.failed).toHaveLength(1);
+    expect(t.applied).toEqual([]);
+    expect([...t.store.stale.get(1)!.keys()].sort()).toEqual([901, 905]);
   });
 });

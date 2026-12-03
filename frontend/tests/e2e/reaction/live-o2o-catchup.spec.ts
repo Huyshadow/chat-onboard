@@ -22,7 +22,7 @@ import {
 const MESSAGES = 12;
 const PRE_OPS = 7;
 const ROUND1_OPS = 24;
-const ROUND2_OPS = 100;
+const ROUND2_OPS = Number(process.env.OKR_O2O_BULK_OPS ?? 100);
 const CATCHUP_MS = 5_000;
 const ROUND2_WAIT_MS = 40_000;
 const FPS_MIN = 50;
@@ -189,7 +189,7 @@ test.describe('live OKR 4: O2O catch-up', () => {
         measured: `${mode}: round 1 (${ROUND1_OPS} reactions while C was away): ${MESSAGES - mismatch1.length}/${MESSAGES} chips equal the server (${mismatch1.length === 0 ? 'no mismatch' : mismatch1.join('; ')}), server total ${serverTotal1}, ${lostOrDup1 === 0 ? 'none lost, none doubled' : `difference ${lostOrDup1}`}; `
           + `round 2 (${ROUND2_OPS} more while C was away again): ${MESSAGES - mismatch2.length}/${MESSAGES} chips equal the server after ${converged2Ms === null ? `${ROUND2_WAIT_MS} ms without converging` : `${converged2Ms} ms`}`
           + `${mismatch2.length === 0 ? '' : ` (${mismatch2.slice(0, 3).join('; ')}${mismatch2.length > 3 ? '; ...' : ''})`}, ${lostOrDup2 === 0 ? 'server holds every op once' : `server minus ops sent: ${lostOrDup2}`}; `
-          + `pull answers after the link came back: ${status2.join(',') || 'none'}, the core's answer to a full pull of the ${MESSAGES} messages is ${r2.answerBytes} bytes (the web bridge relays at most 4096)`,
+          + `pull answers after the link came back: ${status2.join(',') || 'none'}, the core's answer to a full pull of the ${MESSAGES} messages is ${r2.answerBytes} bytes (normal pull pages are capped at 4096 bytes)`,
         threshold: "C's counts equal the server's on every message after each catch-up; no reaction lost or doubled",
         status: mismatch1.length === 0 && mismatch2.length === 0 && lostOrDup1 === 0 && lostOrDup2 === 0 && serverTotal1 === total(r1.expected) ? 'pass' : 'fail',
       });

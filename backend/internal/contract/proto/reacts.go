@@ -118,30 +118,37 @@ type PullChat struct {
 	Since  *time.Time  `json:"since,omitempty"`
 	Max    int         `json:"max,omitempty"`
 	Msgs   []PullKnown `json:"msgs"`
+	After  int64       `json:"after,omitempty"`
+	Anchor *time.Time  `json:"anchor,omitempty"`
 }
 
 // ReactPullRequest is the body of POST /reacts/pull.
 type ReactPullRequest struct {
-	Queue string     `json:"queue,omitempty"` // priority | background | scheduled
-	Mode  string     `json:"mode,omitempty"`  // snapshot
-	Chats []PullChat `json:"chats"`
+	Queue    string     `json:"queue,omitempty"` // priority | background | scheduled
+	Mode     string     `json:"mode,omitempty"`  // snapshot
+	Chats    []PullChat `json:"chats"`
+	MaxBytes int        `json:"max_bytes,omitempty"`
 }
 
-// WhoEntry is one reaction row of a message of the caller: who reacted with which emoji, and when.
+// WhoEntry is one reaction row of a message of the caller: who reacted with which emoji, how many
+// taps, and when.
 type WhoEntry struct {
 	User      string    `json:"user"`
 	Emoji     string    `json:"emoji"`
+	Count     int       `json:"count,omitempty"`
 	ReactedAt time.Time `json:"reacted_at"`
 }
 
 // PulledMsg is one message's current reactions: rev, the total count per emoji, the emojis the caller
-// has, and (on the caller's own messages only) the full who list.
+// has with the caller's own taps per emoji (mine_counts), and (on the caller's own messages only) the
+// full who list.
 type PulledMsg struct {
-	Msg    int64          `json:"msg"`
-	Rev    int64          `json:"rev"`
-	Counts map[string]int `json:"counts"`
-	Mine   []string       `json:"mine"`
-	Who    []WhoEntry     `json:"who,omitempty"`
+	Msg        int64          `json:"msg"`
+	Rev        int64          `json:"rev"`
+	Counts     map[string]int `json:"counts"`
+	Mine       []string       `json:"mine"`
+	MineCounts map[string]int `json:"mine_counts,omitempty"`
+	Who        []WhoEntry     `json:"who,omitempty"`
 }
 
 // LatestOnMine is the newest reaction by somebody else on a message of the caller's (the chat list's
@@ -159,6 +166,7 @@ type PulledChat struct {
 	Status       string        `json:"status,omitempty"` // LOG_EXPIRED | FORBIDDEN
 	Msgs         []PulledMsg   `json:"msgs,omitempty"`
 	LatestOnMine *LatestOnMine `json:"latest_on_mine,omitempty"`
+	NextAfter    int64         `json:"next_after,omitempty"`
 }
 
 // ReactPullResponse answers POST /reacts/pull. SyncedAt is the server's time read before the data:

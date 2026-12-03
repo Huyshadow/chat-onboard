@@ -156,6 +156,8 @@ const ReactMsgState = z.object({
   rev: Seq,
   counts: z.record(z.string().min(1).max(64), z.number().int().positive()).nullable().transform((c) => c ?? {}),
   mine: z.array(z.string().min(1).max(64)).nullable().transform((m) => m ?? []),
+  // My taps per emoji; left out when empty (and by an older server).
+  mine_counts: z.record(z.string().min(1).max(64), z.number().int().positive()).optional(),
 });
 export const ReactAckBatch = z.discriminatedUnion('status', [
   z.object({

@@ -168,7 +168,8 @@ const PulledMsgWire = z
     msg: z.number().int().positive(), rev: Revision,
     counts: z.record(z.string().min(1).max(64), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)),
     mine: z.array(z.string().min(1).max(64)).max(MAX_REACT_ROWS),
-    who: z.array(z.object({ user: UserId, emoji: z.string().min(1).max(64), reacted_at: z.string().max(64) }).strict()).max(MAX_REACT_ROWS).optional(),
+    mine_counts: z.record(z.string().min(1).max(64), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)).optional(),
+    who: z.array(z.object({ user: UserId, emoji: z.string().min(1).max(64), count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(), reacted_at: z.string().max(64) }).strict()).max(MAX_REACT_ROWS).optional(),
   })
   .strict();
 const AppliedReactWire = z

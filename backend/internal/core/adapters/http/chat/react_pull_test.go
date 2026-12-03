@@ -107,7 +107,7 @@ func TestPullHTTPEndToEnd(t *testing.T) {
 	}
 	c := res.Chats[0]
 	if len(c.Msgs) != 1 || c.Msgs[0].Msg != sid || c.Msgs[0].Rev != 2 || fmt.Sprint(c.Msgs[0].Counts) != "map[like:2]" ||
-		len(c.Msgs[0].Mine) != 0 || len(c.Msgs[0].Who) != 1 || c.Msgs[0].Who[0].User != "bob" || c.LatestOnMine == nil || c.LatestOnMine.User != "bob" {
+		len(c.Msgs[0].Mine) != 0 || len(c.Msgs[0].Who) != 1 || c.Msgs[0].Who[0].User != "bob" || c.Msgs[0].Who[0].Count != 2 || c.LatestOnMine == nil || c.LatestOnMine.User != "bob" {
 		t.Fatalf("alice's chat = %+v", c)
 	}
 	if res.Chats[1].Conv != 424242 || res.Chats[1].Status != proto.PullChatForbidden {
@@ -116,7 +116,7 @@ func TestPullHTTPEndToEnd(t *testing.T) {
 
 	var bob proto.ReactPullResponse
 	post(t, srv.URL, "/reacts/pull", "bob", "pc", proto.ReactPullRequest{Chats: []proto.PullChat{{Conv: 1, Msgs: []proto.PullKnown{{Msg: sid, Rev: 1}}}}}, &bob)
-	if m := bob.Chats[0].Msgs; len(m) != 1 || fmt.Sprint(m[0].Mine) != "[like]" || m[0].Who != nil {
+	if m := bob.Chats[0].Msgs; len(m) != 1 || fmt.Sprint(m[0].Mine) != "[like]" || fmt.Sprint(m[0].MineCounts) != "map[like:2]" || m[0].Who != nil {
 		t.Fatalf("bob's pull = %+v", bob.Chats[0])
 	}
 	// Nothing newer: an empty answer, still OK.

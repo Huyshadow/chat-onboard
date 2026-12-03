@@ -83,12 +83,15 @@ func ReactAckBatchToContract(conv int64, ops []proto.ReactOp, res appreaction.Ba
 		return out
 	}
 	for _, m := range res.Msgs {
-		st := proto.ReactMsgState{Msg: m.Msg, Rev: m.Rev, Counts: m.Counts, Mine: m.Mine}
+		st := proto.ReactMsgState{Msg: m.Msg, Rev: m.Rev, Counts: m.Counts, Mine: m.Mine, MineCounts: m.MineCounts}
 		if st.Counts == nil {
 			st.Counts = map[string]int{}
 		}
 		if st.Mine == nil {
 			st.Mine = []string{}
+		}
+		if st.MineCounts == nil {
+			st.MineCounts = map[string]int{}
 		}
 		out.Msgs = append(out.Msgs, st)
 	}

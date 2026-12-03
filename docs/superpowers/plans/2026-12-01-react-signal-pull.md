@@ -16,7 +16,7 @@
 - Frames: REACT (30) and REACT_ACK_BATCH (31) keep their numbers with the new payloads; REACT_READ (32) becomes reserved (CS answers bad_request); new **REACT_SIGNAL = 33** (S→C).
 - Wire names are the diagram's, verbatim: `conv`, `ops`, `client_react_id`, `msg`, `op` (`add` | `clear`), `emoji`, `effect` (`"big"` only), `ids`, `status` (`OK` | `RATE_LIMITED` | `RETRY`), `retry_after_ms`, `msgs`, `rev`, `counts`, `mine`, `by`, `who`, `synced_at`, `latest_on_mine`, `queue`, `active`, `since`, `mode`, `max`, `LOG_EXPIRED`. `msg` is the int64 server_id, `emoji` is the react_key.
 - No batch cap (D1): `ReactBatchMax` / `REACT_BATCH_MAX` are deleted; the 1 MiB frame cap is the only bound.
-- Timings: flush 300 ms, 1 batch in flight per chat, ACK timeout 5 s, backoff 1, 2, 4 … ≤ 30 s ± 20 % jitter (or `retry_after_ms`), give up after 1 day (`PENDING_REACT_TTL_MS`), long press 400 ms, receiver debounce 300 ms.
+- Timings: flush 300 ms, 1 batch in flight per chat, ACK timeout 5 s, backoff 1, 2, 4 … ≤ 30 s ± 20 % jitter (or `retry_after_ms`), give up after 1 day (`PENDING_REACT_TTL_MS`), long press 400 ms, receiver: no debounce (2 Dec: it pulls at once, one pull in flight per chat, SIGNALs during it coalesce into one more; a failed pull of an open chat retries 1, 2, 4 … ≤ 30 s).
 - SIGNAL: every commit for chats with ≤ 20 members; > 20: first at once, then ≤ 1 per 500 ms per (conv, socket), newest rev per msg, last effect per msg.
 - Pull limits: ≤ 20 chats per call, ≤ 2 chats per snapshot call, snapshot `max` ≤ 200, ≤ 200 msgs per chat in a request.
 - §6: first run 30 s after app start (after priority + resend), then every 10 min; due = `last_react_sync_at` > 24 h (null first), hard limit 2 d; ≤ 3 calls per run; log retention 7 d.
@@ -405,7 +405,7 @@ export interface ReactPuller {
 export function createReactPuller(deps: { api; store: ReactionCache; setTimer; me(): string; applied(a: AppliedReact[], effects: Map<string, 'big'>): void }): ReactPuller;
 ```
 - [ ] **Step 1: Write failing tests** (`react-pull.test.ts`, fake timers):
-  - `signals for a chat on screen collect into one pull after 300 ms` (3 SIGNALs, m901 twice → one call with `{m901, m905}` and known revs).
+  - `signals for a chat on screen go in one pull, at once` (3 SIGNALs in one tick, m901 twice → one call with `{m901, m905}` and known revs; superseded the 300 ms debounce on 2 Dec).
   - `one pull in flight per chat; signals during it give exactly one more pull after`.
   - `signal for a chat not open marks react_stale, no pull`; `badge only when by ≠ me on my msg`.
   - `closing a chat mid-pull marks later signals stale` (Review Focus).

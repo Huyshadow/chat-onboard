@@ -1,5 +1,5 @@
-import type { AppliedReact, PullReq, PullRes, ReactSignal, ReactView } from '@shared/domain/chat-domain';
-import { REACT_PULL_DEBOUNCE_MS, REACT_PULL_MAX_MSGS } from '@shared/limits';
+import type { AppliedReact, PulledMsg, PullReq, PullRes, ReactSignal, ReactView } from '@shared/domain/chat-domain';
+import { REACT_BACKOFF_MAX_MS, REACT_PULL_MAX_MSGS, REACT_PULL_MIN_INTERVAL_MS, REACT_PULL_RETRY_MS } from '@shared/limits';
 import { createReactQueues, type ReactQueues } from './react-queues';
 import type { ReactionCache } from './reaction-cache';
 
@@ -7,11 +7,14 @@ export type { ReactView };
 
 /**
  * The receiver (R0 to R6, the store side is `applyReactState`). A REACT_SIGNAL carries no counts: for a chat that is open its
- * message ids go into that chat's dirty set (R0), the first one starts a 300 ms timer and ONE pull asks for all of them (R2), one
- * pull in flight per chat and the signals during it give exactly one more after. For a chat that is not open the messages become
- * `react_stale` (R1, and the badge for another member's reaction on my message) and nothing is pulled. Opening a chat or
- * scrolling pulls what is in view plus the stale messages of that chat. The store applies an answer by the one rule `rev <= local
- * skips` (R3, R4); what it says went up is what the Page may play (R5, R6), with the SIGNAL's `big` effect (D4).
+ * message ids go into that chat's dirty set (R0) and ONE pull asks for all of them (R2). The pull starts at once, in the next
+ * microtask, so the signals of one tick go together, and an idle receiver never waits for more work. One pull in flight per chat:
+ * the signals that arrive during it collect (newest rev per message) and flush at the next eligible start, at least 100 ms apart. For a chat that is not open
+ * the messages become `react_stale` (R1, and the badge for another member's reaction on my message) and nothing is pulled. Opening a
+ * chat or scrolling pulls what is in view plus the stale messages of that chat. The store applies an answer by the one rule `rev <=
+ * local skips` (R3, R4); what it says went up is what the Page may play (R5, R6), with the SIGNAL's `big` effect (D4).
+ *
+ * A failed pull keeps the requested revisions and retries at 1, 2, 4, 8, 16 or 30 seconds. Closing the chat cancels its timers.
  *
  * A dirty or visible-range pull never moves `last_react_sync_at`: only a sync that asks for every change since may (a delta would
  * otherwise skip what this one did not ask about).
@@ -32,6 +35,7 @@ export interface ReactPuller {
   view(v: ReactView): void;
   /** Reconnect / app start: the same pull for the view the Page last gave, and settles when it is done. */
   pullPriority(): Promise<void>;
+  stop(): void;
   /** The two pull queues. The scheduled sync (react-sync-schedule) runs its calls on the background one, so they share the pause. */
   readonly queues: ReactQueues;
   /** The chat is on screen: the priority pull owns it, the scheduled sync leaves it alone. */
@@ -40,14 +44,20 @@ export interface ReactPuller {
 
 export interface ReactPullDeps {
   api: ReactPullApi;
-  store: Pick<ReactionCache, 'applyReactState' | 'markReactStale' | 'staleReacts' | 'knownRevs'>;
+  store: Pick<ReactionCache, 'applyReactState' | 'markReactStale' | 'staleReacts' | 'knownRevs' | 'allKnownReactRevs'>;
   setTimer(fn: () => void, ms: number): () => void;
+  now(): number;
   me(): string;
   /** What a pull applied, and which messages carry the SIGNAL's big effect (`${conv}:${serverId}`). Called only when something applied. */
   applied(applied: AppliedReact[], effects: Map<string, 'big'>): void;
+  /**
+   * R4, the draw: the states of an answer that are newer than what this device holds, handed over the moment the answer arrives
+   * and not after its save. The save runs beside the draw; the window keeps the state until the store shows the same or a newer rev.
+   */
+  early?(conv: number, msgs: PulledMsg[]): void;
   /** Messages of this chat were marked stale (the badge may have moved): the list reads its counts again. */
   marked?(conv: number): void;
-  /** A pull or a write failed (the ids are stale again, so the next view or SIGNAL pulls them). */
+  /** A pull or its store write failed. */
   failed?(conv: number, err: unknown): void;
 }
 
@@ -60,9 +70,18 @@ interface Chat {
   view: Set<number>;
   /** The Page showed this chat: its stale messages are pulled too, even when nothing is in view. */
   viewing: boolean;
-  timer: (() => void) | null;
-  /** The debounce ran out or the view asked: the next free moment pulls. */
+  catchUp: boolean;
+  /** The next pull is waiting for the microtask that gathers the signals of this tick. */
+  kicked: boolean;
+  /** Something is owed: the next free moment pulls. */
   due: boolean;
+  /** The timer of the retry after a failed pull, and how many pulls in a row failed (the backoff step). */
+  retry: (() => void) | null;
+  fails: number;
+  nextStart: number;
+  throttle: (() => void) | null;
+  resume: (() => void) | null;
+  queued: Promise<void> | null;
   flight: Promise<void> | null;
   /** SIGNALs that came while this chat was not open and a pull was in flight: marked again after it applies. */
   late: Map<number, { rev: number; by: string }>;
@@ -79,12 +98,13 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   let open = new Set<number>();
   let active: number | null = null;
   let lastView: ReactView = { active: null, open: [], visible: {} };
+  const now = deps.now;
   const queues = createReactQueues({ setTimer: deps.setTimer });
 
   const chatOf = (conv: number): Chat => {
     let c = chats.get(conv);
     if (!c) {
-      c = { dirty: new Map(), view: new Set(), viewing: false, timer: null, due: false, flight: null, late: new Map() };
+      c = { dirty: new Map(), view: new Set(), viewing: false, catchUp: false, kicked: false, due: false, retry: null, fails: 0, nextStart: -Infinity, throttle: null, resume: null, queued: null, flight: null, late: new Map() };
       chats.set(conv, c);
     }
     return c;
@@ -105,6 +125,25 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     }
   }
 
+  /** The pull got an answer (or had nothing to ask): the failures before it are over. */
+  function answered(c: Chat): void {
+    c.fails = 0;
+    c.retry?.();
+    c.retry = null;
+  }
+
+  /** A failed pull of a chat on screen asks again after 1 s, 2 s, 4 s ... (REACT_BACKOFF_MAX_MS at most); the stale marks name what it asks. */
+  function retryLater(conv: number, c: Chat): void {
+    c.fails += 1;
+    if (!open.has(conv) || c.retry) return;
+    const wait = Math.min(REACT_PULL_RETRY_MS * 2 ** (c.fails - 1), REACT_BACKOFF_MAX_MS);
+    c.retry = deps.setTimer(() => {
+      c.retry = null;
+      if (!open.has(conv)) return;
+      kick(conv);
+    }, wait);
+  }
+
   /** One chat's pull: everything it is owed, one call per 200 messages. */
   async function pull(conv: number): Promise<void> {
     const c = chatOf(conv);
@@ -112,43 +151,93 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     const dirty = new Map(c.dirty);
     const wantView = new Set(c.view);
     const viewing = c.viewing;
+    const catchUp = c.catchUp;
     c.dirty.clear();
     c.view.clear();
     c.viewing = false;
+    c.catchUp = false;
     c.late.clear();
-    const effects = new Map<string, 'big'>();
     try {
       // The messages in view bring the chat's stale ones along (R2: open chat / scroll).
       const ids = new Set<number>([...dirty.keys(), ...wantView]);
       if (viewing) for (const s of await deps.store.staleReacts(conv)) ids.add(s.serverId);
-      const known = await deps.store.knownRevs(conv, [...ids]);
+      const allKnown = catchUp ? await deps.store.allKnownReactRevs?.(conv) : undefined;
+      const known = allKnown ?? await deps.store.knownRevs(conv, [...ids]);
       // A SIGNAL for a rev this device already holds (its own ACK, an earlier pull) needs no call.
       const msgs = known.filter((k) => {
         const d = dirty.get(k.msg);
         return wantView.has(k.msg) || !d || d.rev > k.rev;
       });
-      if (msgs.length === 0) return;
-      const applied: AppliedReact[] = [];
+      if (msgs.length === 0) {
+        answered(c);
+        return;
+      }
       for (const part of chunk(msgs, REACT_PULL_MAX_MSGS)) {
-        const res = await deps.api.pull({ ...(viewing && { queue: 'priority' as const }), chats: [{ conv, ...(active === conv && { active: true }), msgs: part }] });
-        const answer = res.chats.find((x) => x.conv === conv);
-        // FORBIDDEN (I left the chat) or nothing for it: there is nothing to apply, and nothing to keep stale either.
-        if (!answer || !('msgs' in answer)) continue;
-        applied.push(...await deps.store.applyReactState(conv, answer.msgs, {
-          ...(answer.latest_on_mine && { latestOnMine: answer.latest_on_mine }),
-          checked: part.map((k) => k.msg),
-        }));
+        let after: number | undefined;
+        let anchor: string | undefined;
+        do {
+          const wait = c.nextStart - now();
+          if (wait > 0) await new Promise<void>((resolve) => {
+            c.resume = resolve;
+            c.throttle = deps.setTimer(resolve, wait);
+          });
+          c.throttle = null;
+          c.resume = null;
+          if (!open.has(conv)) {
+            await markStale(conv, [...dirty].map(([msg, d]) => ({ msg, rev: d.rev, by: d.by })), me);
+            return;
+          }
+          c.nextStart = now() + REACT_PULL_MIN_INTERVAL_MS;
+          const res = await deps.api.pull({
+            ...(viewing && { queue: 'priority' as const }),
+            chats: [{ conv, ...(active === conv && { active: true }), msgs: part, ...(after !== undefined && { after, anchor: anchor! }) }],
+          });
+          const answer = res.chats.find((x) => x.conv === conv);
+          if (!answer) throw new Error('reaction pull omitted its chat');
+          if (!('msgs' in answer)) break;
+          const next = answer.next_after;
+          if (next !== undefined && next <= (after ?? 0)) throw new Error('reaction pull cursor did not advance');
+          const checked = part.filter(({ msg }) => msg > (after ?? 0) && (next === undefined || msg <= next)).map(({ msg }) => msg);
+          if (deps.early) {
+            // A message this device does not store is not drawn, and a rev it already holds is not news: the store's rule, in memory.
+            const held = new Map(known.map((k) => [k.msg, k.rev]));
+            const newer = answer.msgs.filter((m) => m.rev > (held.get(m.msg) ?? Number.POSITIVE_INFINITY));
+            if (newer.length > 0) deps.early(conv, newer);
+          }
+          const applied = await deps.store.applyReactState(conv, answer.msgs, {
+            ...(answer.latest_on_mine && { latestOnMine: answer.latest_on_mine }),
+            checked,
+          });
+          const effects = new Map<string, 'big'>();
+          const rendered = applied.map((a) => {
+            const d = dirty.get(a.serverId);
+            if (!d || a.rev < d.rev) return { ...a, added: [] };
+            if (d.effect === 'big') effects.set(`${a.conv}:${a.serverId}`, 'big');
+            return a;
+          });
+          if (rendered.length > 0) deps.applied(rendered, effects);
+          for (const msg of checked) {
+            wantView.delete(msg);
+            dirty.delete(msg);
+          }
+          anchor ??= res.synced_at;
+          after = next;
+        } while (after !== undefined);
       }
-      // D4: the effect rides with the dirty id and plays once the pull has applied that rev.
-      for (const a of applied) {
-        const d = dirty.get(a.serverId);
-        if (d?.effect === 'big' && a.rev >= d.rev) effects.set(`${a.conv}:${a.serverId}`, 'big');
-      }
-      if (applied.length > 0) deps.applied(applied, effects);
+      answered(c);
     } catch (err) {
-      // Not lost: these messages are stale, and the next view or SIGNAL pulls them.
       deps.failed?.(conv, err);
-      await markStale(conv, [...new Set([...dirty.keys(), ...wantView])].map((msg) => ({ msg, rev: Number.MAX_SAFE_INTEGER, by: dirty.get(msg)?.by ?? me })), me);
+      if (open.has(conv)) {
+        for (const [msg, d] of dirty) {
+          const pending = c.dirty.get(msg);
+          if (!pending || d.rev > pending.rev) c.dirty.set(msg, d);
+        }
+        for (const msg of wantView) c.view.add(msg);
+        c.viewing ||= viewing;
+        c.catchUp ||= catchUp;
+        retryLater(conv, c);
+      }
+      await markStale(conv, [...new Set([...dirty.keys(), ...wantView])].map((msg) => ({ msg, rev: dirty.get(msg)?.rev ?? Number.MAX_SAFE_INTEGER, by: dirty.get(msg)?.by ?? me })), me);
     }
     // Signals that came while this chat was closed and the pull was applying: the apply cleared their stale mark.
     const late = [...c.late].map(([msg, v]) => ({ msg, ...v }));
@@ -161,6 +250,21 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     const c = chatOf(conv);
     if (c.flight) return c.flight;
     if (!c.due || !open.has(conv)) return Promise.resolve();
+    if (c.retry) return Promise.resolve();
+    const wait = c.nextStart - now();
+    if (wait > 0) {
+      c.queued ??= new Promise<void>((resolve) => {
+        const wake = () => {
+          c.throttle = null;
+          c.resume = null;
+          c.queued = null;
+          resolve(run(conv));
+        };
+        c.resume = wake;
+        c.throttle = deps.setTimer(wake, wait);
+      });
+      return c.queued;
+    }
     c.due = false;
     const flight = queues.priority(() => pull(conv)).finally(() => {
       c.flight = null;
@@ -170,34 +274,40 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     return flight;
   }
 
-  /** R2: the first dirty id starts the timer; whatever collects until it runs goes into one pull. */
-  function arm(conv: number): void {
+  /** R2: something is owed. The pull starts in the next microtask, so every signal of this tick is in it; a pull already in flight picks the rest up after. */
+  function kick(conv: number): void {
     const c = chatOf(conv);
-    if (c.timer) return;
-    c.timer = deps.setTimer(() => {
-      c.timer = null;
-      c.due = true;
+    c.due = true;
+    if (c.kicked) return;
+    c.kicked = true;
+    queueMicrotask(() => {
+      c.kicked = false;
       void run(conv);
-    }, REACT_PULL_DEBOUNCE_MS);
+    });
   }
 
   /** A chat that closed: what it collected is stale now, nothing is pulled for it. */
   function close(conv: number, me: string): void {
     const c = chats.get(conv);
     if (!c) return;
-    c.timer?.();
-    c.timer = null;
+    c.retry?.();
+    c.retry = null;
     c.due = false;
+    c.throttle?.();
+    c.throttle = null;
+    c.resume?.();
+    c.fails = 0;
     const items = [...c.dirty].map(([msg, d]) => ({ msg, rev: d.rev, by: d.by }));
     c.dirty.clear();
     c.view.clear();
     c.viewing = false;
+    c.catchUp = false;
     // A pull in flight applies on; its answer may clear what is marked here, so the marks are repeated when it ends.
     if (c.flight) for (const i of items) c.late.set(i.msg, { rev: i.rev, by: i.by });
     void markStale(conv, items, me);
   }
 
-  function viewAll(v: ReactView): Promise<void> {
+  function viewAll(v: ReactView, catchUp = false): Promise<void> {
     const me = deps.me();
     const next = new Set([...v.open, ...(v.active === null ? [] : [v.active])]);
     for (const conv of open) if (!next.has(conv)) close(conv, me);
@@ -214,7 +324,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       // A chat with nothing in view still owes its stale messages.
       c.viewing = true;
       c.due = true;
-      flights.push(run(conv));
+      c.catchUp ||= catchUp;
+      const current = c.flight;
+      flights.push(catchUp && current ? current.then(() => run(conv)) : run(conv));
     }
     return Promise.all(flights).then(() => undefined);
   }
@@ -235,13 +347,18 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         // The newest rev wins, with its own effect (a merged SIGNAL keeps the last effect per message).
         if (!held || i.rev >= held.rev) c.dirty.set(i.msg, { rev: i.rev, effect: i.effect, by: i.by });
       }
-      arm(s.conv);
+      kick(s.conv);
     },
     view(v) {
       void viewAll(v);
     },
     pullPriority() {
-      return viewAll(lastView);
+      return viewAll(lastView, deps.store.allKnownReactRevs !== undefined);
+    },
+    stop() {
+      const previous = open;
+      open = new Set();
+      for (const conv of previous) close(conv, deps.me());
     },
     queues,
     isOpen: (conv) => open.has(conv),

@@ -2,7 +2,8 @@ import type { Logger } from '../platform/logger';
 import { createChatClientCore, type ChatClient, type ClientOptions, type ConnState } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createEngine, type Engine } from './adapters/server/engine';
-import type { AppliedReact, ReactRecord, ReactView } from '../shared/domain/chat-domain';
+import type { AppliedReact, ReactEvent, ReactRecord, ReactView } from '../shared/domain/chat-domain';
+import { reactViewRows, storedRowsOf } from '../shared/domain/react-state';
 import { wireReactCatalogue, type ReactCatalogueWiring } from './react-catalogue';
 import type { FromChat } from './adapters/port/port-protocol';
 import { SessionFailure, SessionOpenUnavailable } from './application/session';
@@ -61,7 +62,7 @@ export interface AttachmentWiring<S extends SourceRegistry = SourceRegistry> {
   mediaBase(raw: string | undefined): string | null;
 }
 
-const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed' | 'applyReactState' | 'markReactStale' | 'staleReacts' | 'knownRevs'> =>
+const isReactionCache = (x: unknown): x is Pick<ReactionCache, 'markReactionPlayed' | 'applyReactState' | 'markReactStale' | 'staleReacts' | 'knownRevs' | 'allKnownReactRevs'> =>
   typeof x === 'object' && x !== null && 'markReactionPlayed' in x && 'applyReactState' in x && 'markReactStale' in x && 'staleReacts' in x && 'knownRevs' in x;
 
 /** What a session's store must do: the outbox/view saves and the v1 sync tables (account_store, conv_state, conv_receipts). */
@@ -273,13 +274,31 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       return base === null ? null : createReactPullClient({ base, ...who, token: deps.getToken });
     });
     const reactPullNow: ReactPullApi = { pull: (req) => (reactPullApi ? reactPullApi.pull(req) : Promise.reject(new ReactsError('unavailable', null))) };
-    // What a pull applied: the Page plays it, and the window re-reads the chats whose counts changed once the writes are durable.
-    const postApplied = (applied: AppliedReact[], effects: Map<string, 'big'>) => {
-      if (!isCurrent()) return;
-      deps.post({ type: 'reactEvent', event: { type: 'reactsApplied', applied: applied.map((a) => ({ conv: a.conv, serverId: a.serverId, rev: a.rev, added: a.added, ...(effects.has(`${a.conv}:${a.serverId}`) && { effect: 'big' as const }) })) } });
+    // The source of a reaction state does not matter to the window: whenever the store took a newer one (a pull, an ACK), the window
+    // re-reads those chats once the write is durable.
+    const postReactionChange = (event: ReactEvent, convs: Iterable<number>) => {
+      const unique = new Set(convs);
       void store.flush().then((durable) => {
-        if (durable !== false && isCurrent()) for (const conv of new Set(applied.map((a) => a.conv))) deps.post({ type: 'changed', convId: conv });
+        if (durable === false || !isCurrent()) return;
+        deps.post({ type: 'reactEvent', event });
+        for (const conv of unique) deps.post({ type: 'changed', convId: conv });
       }).catch(() => undefined);
+    };
+    const postApplied = (applied: AppliedReact[], effects: Map<string, 'big'>) => {
+      postReactionChange({
+        type: 'reactsApplied',
+        applied: applied.map((a) => ({
+          conv: a.conv, serverId: a.serverId, rev: a.rev, added: a.added,
+          ...(effects.has(`${a.conv}:${a.serverId}`) && { effect: 'big' as const }),
+        })),
+      }, applied.map((a) => a.conv));
+    };
+    const postReactEvent = (event: ReactEvent) => {
+      if (event.type === 'ack' && event.ack.status === 'OK') {
+        postReactionChange(event, event.ack.msgs.length ? [event.ack.conv] : []);
+      } else {
+        deps.post({ type: 'reactEvent', event });
+      }
     };
     const puller: ReactPuller | null = isReactionCache(persistence)
       ? createReactPuller({
@@ -290,10 +309,19 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
             markReactStale: (conv, items) => persistence.markReactStale(conv, items),
             staleReacts: (conv) => persistence.staleReacts(conv),
             knownRevs: (conv, ids) => persistence.knownRevs(conv, ids),
+            ...(persistence.allKnownReactRevs && { allKnownReactRevs: persistence.allKnownReactRevs.bind(persistence) }),
           },
           setTimer: schedule,
+          now,
           me: () => user,
           applied: postApplied,
+          // R4: the window draws the pulled state now; the write, the animation and the re-read follow once it is durable.
+          // `who` only comes on my own messages, so the state decides whether the named rows are kept.
+          early: (conv, msgs) => {
+            if (!isCurrent()) return;
+            const drawn = msgs.map((m) => ({ msg: m.msg, rev: m.rev, rows: reactViewRows(storedRowsOf(user, m, true)) }));
+            deps.post({ type: 'reactEvent', event: { type: 'reactsPulled', conv, msgs: drawn } });
+          },
           // A stale mark can raise the chat's reaction badge: the window reads the list again once the write is durable.
           marked: (conv) => {
             void store.flush().then((durable) => {
@@ -346,9 +374,9 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         received: (updates) => reactWiring?.updates(updates),
         // v10: an ACK's counts go through the same store rule as a pull's; a store with no reactions keeps nothing.
         ...(isReactionCache(persistence) && { applyReactState: applyState }),
-        // v10: REACT_SIGNAL goes to the receiver (dirty set, one debounced pull, or react_stale).
+        // v10: REACT_SIGNAL goes to the receiver (dirty set, throttled pull, or react_stale).
         reactSignal: (signal) => puller?.signal(signal, user),
-        react: (event) => deps.post({ type: 'reactEvent', event }),
+        react: postReactEvent,
         // G3: the device session ended (HTTP 401 on getDifference): queues stopped, rows kept, the host shows the login.
         sessionEnded: () => signOut(),
         // D2: the snapshot is saved and a new loop runs from its pts. The cleared chats reload 50 per page when opened
@@ -497,7 +525,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         reactSync?.start();
         void postEngineReady();
       },
-      halt: () => { reactLifetime.abort(); reactSync?.stop(); uploads.stop(); s.client.stop(); },
+      halt: () => { reactLifetime.abort(); puller?.stop(); reactSync?.stop(); uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
       front: () => engine.front(),
       history: (convId, older, beforeSeq) => (older ? history.older(convId, beforeSeq) : history.open(convId)),

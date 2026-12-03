@@ -1,12 +1,13 @@
 package reaction
 
 // MsgState is one message's reaction state as the ACK and a pull show it: its reaction_rev, the total
-// count per emoji (every member's taps added up) and the emojis the asker has on it, sorted. Counts
-// and Mine are never nil.
+// count per emoji (every member's taps added up), the emojis the asker has on it, sorted, and the
+// asker's own taps per emoji. Counts, Mine and MineCounts are never nil.
 type MsgState struct {
-	Msg, Rev int64
-	Counts   map[string]int
-	Mine     []string
+	Msg, Rev   int64
+	Counts     map[string]int
+	Mine       []string
+	MineCounts map[string]int
 }
 
 // Rejected is an op that could not apply, with the code of the refusal.
