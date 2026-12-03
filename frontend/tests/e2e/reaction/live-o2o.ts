@@ -4,7 +4,7 @@ import { chromium, expect, type Browser, type BrowserContext, type Page, type Ro
 import { startWebServer } from '../../../scripts/web/server';
 import { parseServerList } from '../../../scripts/web/relay';
 import { FrameDecoder, FrameType, encodeFrame, type Frame } from '../../../src/chat/adapters/server/frame';
-import { signInWeb, webOptions } from '../../helpers/web-accounts';
+import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
 import { installProbes } from './probes';
 import { webClientDir } from './okr-b';
 import { fakeServer } from '../../helpers/fake-cs';
@@ -244,7 +244,7 @@ export async function openO2oDevice(world: World, user: string, rail: string | R
   await installProbes(context);
   await installPlayLog(context);
   const page = await context.newPage();
-  await page.goto(bridge.url);
+  await page.goto(observedPageUrl(bridge.url));
   await signInWeb(page, user, world.kind === 'live' ? world.env.password : undefined);
   const status = page.getByTestId('web-status');
   await expect(status).toHaveAttribute('data-state', 'online', { timeout: 30_000 });

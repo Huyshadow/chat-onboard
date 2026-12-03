@@ -1,6 +1,8 @@
 import type { Page } from '@playwright/test';
 import { parseServerList } from '../../scripts/web/relay';
 import type { startWebServer } from '../../scripts/web/server';
+import { observeFromEnv } from '../../src/shared/observe/event';
+import { observeOriginOf } from '../../src/shared/observe/sink';
 import { AuthError, type AuthClient, type TokenSet } from '../../src/chat/adapters/auth/auth-client';
 
 /** Set by the live runner, which signs in to a real `chat auth`; without it the specs use the fake accounts below. */
@@ -37,14 +39,29 @@ export function fakeAccounts(): AuthClient {
 export function webOptions(server: string, assetsDir: string, mediaUrl?: string | null): Parameters<typeof startWebServer>[0] {
   const live = LIVE_PASSWORD !== undefined && LIVE_AUTH_URL !== undefined && server === LIVE_SERVER;
   const base = mediaUrl ?? (live ? process.env.DESKFLOW_MEDIA_SERVER : undefined);
+  const observeOrigin = observeOriginOf(observeFromEnv(process.env));
   return {
     assetsDir, chatServers: parseServerList(server), port: 0,
+    // The collector's origin joins the page's connect-src when the runner observes (CHAT_OBSERVE=1).
+    ...(observeOrigin && { observeOrigin }),
     // The core's public HTTP base (a fake CS's `httpUrl`, or the live core as scripts/web/main.ts reads it):
     // /api/difference, /api/history and /api/media go there.
     ...(base && { mediaUrl: base }),
     authUrl: live ? LIVE_AUTH_URL : 'http://127.0.0.1:1',
     ...(live ? {} : { createAuth: () => fakeAccounts() }),
   };
+}
+
+/** `url` with `?observe=1&run_id=…&observe_url=…` when the runner turned observing on (CHAT_OBSERVE=1, see scripts/okr/common.sh), else as is.
+ * The page's reaction events then reach the collector under the run's id, which is how scripts/okr/ledger.mjs finds them. */
+export function observedPageUrl(url: string): string {
+  const on = observeFromEnv(process.env);
+  if (!on) return url;
+  const u = new URL(url);
+  u.searchParams.set('observe', '1');
+  if (on.runId) u.searchParams.set('run_id', on.runId);
+  if (on.url) u.searchParams.set('observe_url', on.url);
+  return u.href;
 }
 
 export async function signInWeb(page: Page, login: string, password = E2E_PASSWORD) {

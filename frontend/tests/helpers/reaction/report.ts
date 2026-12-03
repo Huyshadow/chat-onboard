@@ -1,7 +1,8 @@
 // Standalone: no relative imports, erasable TypeScript only (runs with node --experimental-strip-types).
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export type Row = 'animation' | 'spam' | 'sync' | 'o2o' | 'dal';
 export type CheckStatus = 'pass' | 'fail' | 'deferred';
@@ -24,6 +25,17 @@ export interface RowSummary {
   row: Row;
   status: CheckStatus | 'missing';
   details: string;
+}
+
+/** What scripts/okr/ledger.mjs `reconcile` returns (restated here: this file imports nothing relative, because Playwright loads it as CommonJS). */
+export interface LedgerSummary {
+  taps: number;
+  applied: number;
+  lost: string[];
+  doubled: string[];
+  neverConverged: Array<[number, number]>;
+  convergeP: { p50: number | null; p95: number | null; p99: number | null };
+  backendLines: number;
 }
 
 const ROW_ORDER: Row[] = ['animation', 'spam', 'sync', 'o2o', 'dal'];
@@ -65,20 +77,63 @@ export function summarize(checks: Check[], expected: Record<Row, string[]>): Row
   });
 }
 
-export function renderMarkdown(rows: RowSummary[]): string {
+/** `lost 0 · doubled 0 · never converged 0`: the line a runner prints after the KR table. */
+export function ledgerLine(l: LedgerSummary): string {
+  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length}`;
+}
+
+const SHOWN_IDS = 5;
+/** Ids behind a count, cut at five so a bad run is a row, not a page. */
+const withIds = (n: number, ids: string[]): string => (n === 0 ? '0' : `${n} (${ids.slice(0, SHOWN_IDS).join(', ')}${n > SHOWN_IDS ? `, +${n - SHOWN_IDS}` : ''})`);
+const ms = (v: number | null): string => (v === null ? '-' : v === Infinity ? 'never' : String(v));
+
+/** The ledger rows of a run (taps followed to rows and to every device's paint), then the one-line summary. */
+export function renderLedger(l: LedgerSummary): string {
+  const lines = [
+    '| Ledger | Count |',
+    '| --- | --- |',
+    `| taps | ${l.taps} |`,
+    `| applied | ${l.applied} |`,
+    `| lost | ${withIds(l.lost.length, l.lost)} |`,
+    `| doubled | ${withIds(l.doubled.length, l.doubled)} |`,
+    `| never converged | ${withIds(l.neverConverged.length, l.neverConverged.map(([m, r]) => `${m}@${r}`))} |`,
+    `| converge p50 / p95 / p99 | ${ms(l.convergeP.p50)} / ${ms(l.convergeP.p95)} / ${ms(l.convergeP.p99)} ms |`,
+  ];
+  if (l.backendLines === 0) lines.push('', 'no backend log lines were read: `applied` counts the ACKs, and a commit no core wrote cannot show as lost');
+  return `${lines.join('\n')}\n\n${ledgerLine(l)}\n`;
+}
+
+export function renderMarkdown(rows: RowSummary[], ledger?: LedgerSummary): string {
   const lines = ['| KR1 line | Status | Details |', '| --- | --- | --- |'];
   for (const r of rows) lines.push(`| ${r.row} | ${r.status} | ${r.details.replace(/\|/g, '\\|')} |`);
-  return `${lines.join('\n')}\n`;
+  return `${lines.join('\n')}\n${ledger ? `\n${renderLedger(ledger)}` : ''}`;
 }
 
-export function writeReport(outDir: string, rows: RowSummary[], checks: Check[]): void {
+export function writeReport(outDir: string, rows: RowSummary[], checks: Check[], ledger?: LedgerSummary): void {
   mkdirSync(outDir, { recursive: true });
-  const report = { generatedAt: new Date().toISOString(), rows, checks };
+  // Infinity (a never-converged sample in a percentile) is not JSON: it is written as "never".
+  const json = ledger && { ...ledger, convergeP: Object.fromEntries(Object.entries(ledger.convergeP).map(([k, v]) => [k, v === Infinity ? 'never' : v])) };
+  const report = { generatedAt: new Date().toISOString(), rows, checks, ...(json && { ledger: json }) };
   writeFileSync(join(outDir, 'kr1-report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  writeFileSync(join(outDir, 'kr1-report.md'), renderMarkdown(rows));
+  writeFileSync(join(outDir, 'kr1-report.md'), renderMarkdown(rows, ledger));
 }
 
-function main(): void {
+/** The ledger of the run: scripts/okr/ledger.mjs over the run's event stream. Loaded here, not at the top, so a spec that only
+ * imports recordCheck does not pull it in. Undefined when there is no run id or nothing was recorded for it. */
+async function runLedger(): Promise<LedgerSummary | undefined> {
+  const mod = (await import(pathToFileURL(resolve(dirname(process.argv[1] ?? ''), '../../../scripts/okr/ledger.mjs')).href)) as {
+    currentRunId(): string | undefined;
+    loadEvents(runId: string): { events: Record<string, unknown>[]; files: string[] };
+    reconcile(events: Record<string, unknown>[]): LedgerSummary;
+  };
+  const id = mod.currentRunId();
+  if (!id) return undefined;
+  const { events, files } = mod.loadEvents(id);
+  if (files.length === 0) return undefined;
+  return mod.reconcile(events);
+}
+
+async function main(): Promise<void> {
   // Run by hand with no runner env: read the latest run through the .run/kr1 symlink, do not start a new empty run.
   const dir = process.env.KR1_DIR || process.env.OKR_RUN_ID ? reportDir() : '.run/kr1';
   let files: string[] = [];
@@ -90,13 +145,17 @@ function main(): void {
   const checks = files.map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as Check);
   const expected = JSON.parse(readFileSync(join(dirname(process.argv[1] ?? ''), 'kr1-checks.json'), 'utf8')) as Record<Row, string[]>;
   const rows = summarize(checks, expected);
-  process.stdout.write(renderMarkdown(rows));
+  const ledger = await runLedger().catch((e: unknown) => {
+    process.stderr.write(`ledger: ${e instanceof Error ? e.message : String(e)}\n`);
+    return undefined;
+  });
+  process.stdout.write(renderMarkdown(rows, ledger));
   const outIdx = process.argv.indexOf('--out');
   const outDir = outIdx >= 0 ? process.argv[outIdx + 1] : undefined;
   if (outIdx >= 0 && !outDir) throw new Error('--out requires a directory');
-  if (outDir) writeReport(outDir, rows, checks);
+  if (outDir) writeReport(outDir, rows, checks, ledger);
   process.exit(rows.every((r) => r.status === 'pass' || r.status === 'deferred') ? 0 : 1);
 }
 
 // No import.meta: Playwright loads this file as CommonJS when a spec imports recordCheck.
-if (basename(process.argv[1] ?? '') === 'report.ts') main();
+if (basename(process.argv[1] ?? '') === 'report.ts') void main();

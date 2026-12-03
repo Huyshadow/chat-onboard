@@ -248,6 +248,8 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       const o = ops.get(p.clientReactId)!;
       enter(o, 'A3');
       finish(o, 'A4');
+      // Never sent, by design: the OKR ledger reads this as "folded into a later op", not as a lost tap.
+      observe.emit('react.merged_away', { conv_id: p.conv, op_id: p.clientReactId });
     }
     if (dropped.length > 0) d.overlayChanged(c.conv);
     if (kept.length === 0) return;

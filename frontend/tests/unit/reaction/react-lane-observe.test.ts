@@ -62,6 +62,17 @@ describe('lane events', () => {
     expect(acked).toMatchObject({ op_ids: ['r1', 'r2', 'r3'], status: 'OK', revs: [[100, 4]], server_ts: 1_800_000_000_123, conv_id: 1 });
   });
 
+  it('an op the merge drops before the flush is a react.merged_away, so the ledger does not count it lost', () => {
+    const t = rig();
+    t.lane.tap(add(100));
+    t.clock.advance(30);
+    t.lane.tap({ conv: 1, serverId: 100, op: 'clear' });
+    t.clock.advance(REACT_FLUSH_MS);
+    // +👍 then clear: the + is folded into the clear (react-merge-ops), so only r2 leaves.
+    expect(t.events.filter((e) => e.event === 'react.sent')[0]).toMatchObject({ op_ids: ['r2'] });
+    expect(t.events.filter((e) => e.event === 'react.merged_away')).toEqual([{ event: 'react.merged_away', conv_id: 1, op_id: 'r1' }]);
+  });
+
   it('a tap after the batch left is its own head, not coalesced', () => {
     const t = rig();
     t.lane.tap(add(100));

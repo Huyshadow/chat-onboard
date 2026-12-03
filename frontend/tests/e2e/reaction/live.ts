@@ -8,7 +8,7 @@ import { parseServerList } from '../../../scripts/web/relay';
 import { FrameDecoder, FrameType, encodeFrame, type Frame } from '../../../src/chat/adapters/server/frame';
 import { recordSeries } from '../../helpers/reaction/series';
 import { fpsWindows, percentile } from '../../helpers/reaction/stats';
-import { signInWeb, webOptions } from '../../helpers/web-accounts';
+import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
 import { installProbes, readProbes, type Probes } from './probes';
 
 // Shared helpers of the live OKR specs (live-*.spec.ts): a real chat stack from `scripts/test-live.sh ui` (own database, own ports),
@@ -343,7 +343,7 @@ export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, t
     } catch { /* a trace that cannot be read is not worth failing a run for */ }
   });
   context.on('requestfailed', (req) => { if (req.url().endsWith('/api/reacts/pull')) pulls.push({ at: Date.now(), status: 0, asked: [], answered: [], bytes: 0 }); });
-  await page.goto(web.bridgeUrl);
+  await page.goto(observedPageUrl(web.bridgeUrl));
   await signInWeb(page, user, live.password);
   await expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
   const rail = typeof title === 'string' ? new RegExp(`^${title}\\b`) : title;

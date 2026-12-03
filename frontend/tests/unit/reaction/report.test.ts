@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { recordCheck, renderMarkdown, summarize, writeReport, type Check, type Row } from '../../helpers/reaction/report';
+import { ledgerLine, recordCheck, renderLedger, renderMarkdown, summarize, writeReport, type Check, type LedgerSummary, type Row } from '../../helpers/reaction/report';
 
 const expected: Record<Row, string[]> = {
   animation: ['a', 'b'],
@@ -85,5 +85,42 @@ describe('report', () => {
     expect(json.rows).toEqual(rows);
     expect(json.checks).toEqual(checks);
     expect(readFileSync(join(out, 'kr1-report.md'), 'utf8')).toBe(renderMarkdown(rows));
+  });
+
+  describe('ledger rows', () => {
+    const ledger: LedgerSummary = {
+      taps: 12, applied: 11, lost: ['op-9'], doubled: [], neverConverged: [[7, 4], [8, 2]],
+      convergeP: { p50: 120, p95: Infinity, p99: Infinity }, backendLines: 4,
+    };
+
+    it('prints the ledger line the runner shows after the KR table', () => {
+      expect(ledgerLine(ledger)).toBe('lost 1 · doubled 0 · never converged 2');
+    });
+
+    it('renders a row per count, the lost ids and the convergence percentiles', () => {
+      const md = renderLedger(ledger);
+      expect(md).toContain('| taps | 12 |');
+      expect(md).toContain('| applied | 11 |');
+      expect(md).toContain('| lost | 1 (op-9) |');
+      expect(md).toContain('| doubled | 0 |');
+      expect(md).toContain('| never converged | 2 (7@4, 8@2) |');
+      expect(md).toContain('| converge p50 / p95 / p99 | 120 / never / never ms |');
+      expect(md.trimEnd().split('\n').at(-1)).toBe('lost 1 · doubled 0 · never converged 2');
+    });
+
+    it('says so when the backend logs were not read', () => {
+      expect(renderLedger({ ...ledger, backendLines: 0 })).toContain('no backend log lines');
+    });
+
+    it('renderMarkdown puts the ledger after the KR table, and writeReport saves it', () => {
+      const rows = summarize([], expected);
+      const md = renderMarkdown(rows, ledger);
+      expect(md.indexOf('| dal |')).toBeLessThan(md.indexOf('| Ledger |'));
+      expect(renderMarkdown(rows)).not.toContain('Ledger');
+      const out = join(dir, 'out');
+      writeReport(out, rows, [], ledger);
+      expect(readFileSync(join(out, 'kr1-report.md'), 'utf8')).toBe(md);
+      expect(JSON.parse(readFileSync(join(out, 'kr1-report.json'), 'utf8')).ledger).toMatchObject({ taps: 12, lost: ['op-9'] });
+    });
   });
 });

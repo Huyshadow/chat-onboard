@@ -61,5 +61,18 @@ okr_build() {
 okr_live() {
   bash scripts/test-live.sh up
   [[ ${OKR_KEEP_STACK:-0} == 1 ]] || trap 'bash "$APP/scripts/test-live.sh" down; okr_observe_stop' EXIT
-  bash scripts/test-live.sh ui "$@"
+  local rc=0
+  bash scripts/test-live.sh ui "$@" || rc=$?
+  okr_keep_backend_logs
+  return "$rc"
+}
+# The next live KR's stack truncates .run/live/ui-*.log, so a copy of each goes to the run's folder: scripts/okr/ledger.mjs reads
+# the CS's react.batch and the core's react.applied lines of the whole run from there.
+okr_keep_backend_logs() {
+  local dir=".run/okr-runs/$OKR_RUN_ID/backend" f
+  mkdir -p "$dir"
+  for f in ui-cs ui-core; do
+    [[ -f ".run/live/$f.log" ]] && cp ".run/live/$f.log" "$dir/$(date +%H%M%S)-$f.log"
+  done
+  return 0
 }
