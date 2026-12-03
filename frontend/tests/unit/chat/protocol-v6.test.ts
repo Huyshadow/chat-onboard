@@ -21,7 +21,7 @@ describe('protocol v6 frames', () => {
   it('numbers MSG_BATCH 25 and SYNC_NEEDED 26, as the server does', () => {
     expect(FrameType.MsgBatch).toBe(25);
     expect(FrameType.SyncNeeded).toBe(26);
-    expect(PROTOCOL_VERSION).toBe(10);
+    expect(PROTOCOL_VERSION).toBe(11);
   });
 
   it('MSG_BATCH → msgBatch with the queue\'s Update shape', () => {
@@ -91,10 +91,10 @@ describe('protocol v6 frames', () => {
   });
 });
 
-describe('v10 REACT frames', () => {
+describe('v11 REACT frames', () => {
   const ops = [
     { client_react_id: 'r1', msg: 3, op: 'add' as const, emoji: 'heart', effect: 'big' as const },
-    { client_react_id: 'r2', msg: 3, op: 'clear' as const },
+    { client_react_id: 'r2', msg: 3, op: 'clear' as const, emoji: 'heart', amount: 3 },
   ];
 
   it('numbers REACT 30, REACT_ACK_BATCH 31 and REACT_SIGNAL 33; 32 (REACT_READ) is reserved', () => {
@@ -121,31 +121,34 @@ describe('v10 REACT frames', () => {
     expect(sent).toEqual([[FrameType.React, { conv: 1, ops }]]);
   });
 
-  it('REACT_ACK_BATCH OK becomes a reactAck with the counts, mine and the rejected ops unchanged', () => {
+  it('REACT_ACK_BATCH OK becomes a reactAck with a seq per op (camelCase) and the rejected ops unchanged; it has no counts', () => {
     const wire = {
       conv: 1, ids: ['r1', 'r2'], status: 'OK',
-      msgs: [{ msg: 3, rev: 7, counts: { heart: 2 }, mine: ['heart'] }],
+      seqs: [{ client_react_id: 'r1', seq: 98 }],
       rejected: [{ client_react_id: 'r2', code: 'unknown_message' }],
     };
-    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, wire))).toEqual({ type: 'reactAck', ack: wire });
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, wire))).toEqual({
+      type: 'reactAck', ack: { conv: 1, ids: ['r1', 'r2'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 98 }], rejected: wire.rejected },
+    });
   });
 
   it('REACT_ACK_BATCH parses with and without the optional server_ts, and with a field it does not know', () => {
-    const base = { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 3, rev: 5, counts: {}, mine: [] }] };
+    const base = { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ client_react_id: 'r1', seq: 5 }] };
+    const out = { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 5 }] };
     // newer server, this client: server_ts is kept (the harness reads it).
-    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { ...base, server_ts: 1764633600000 }))).toEqual({ type: 'reactAck', ack: { ...base, server_ts: 1764633600000 } });
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { ...base, server_ts: 1764633600000 }))).toEqual({ type: 'reactAck', ack: { ...out, server_ts: 1764633600000 } });
     // older server: no server_ts at all.
-    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, base))).toEqual({ type: 'reactAck', ack: base });
-    // a field of a still newer server is ignored, not fatal: the schema is not strict.
-    expect(parseInbound(FrameType.ReactAckBatch, { ...base, server_ts: 1, from_the_future: true })).not.toBe('invalid');
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, base))).toEqual({ type: 'reactAck', ack: out });
+    // a field of a still newer server is ignored, not fatal: the schema is not strict (and an old `msgs` is just ignored).
+    expect(parseInbound(FrameType.ReactAckBatch, { ...base, server_ts: 1, from_the_future: true, msgs: [] })).not.toBe('invalid');
   });
 
-  it('a Go nil slice / map is read as empty', () => {
-    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 3, rev: 0, counts: null, mine: null }] }))).toEqual({
-      type: 'reactAck', ack: { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 3, rev: 0, counts: {}, mine: [] }] },
+  it('a Go nil slice (omitted or null seqs) is read as empty', () => {
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'OK', seqs: null }))).toEqual({
+      type: 'reactAck', ack: { conv: 1, ids: ['r1'], status: 'OK', seqs: [] },
     });
-    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'OK', msgs: null }))).toEqual({
-      type: 'reactAck', ack: { conv: 1, ids: ['r1'], status: 'OK', msgs: [] },
+    expect(eventFromFrame(...frame(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'OK' }))).toEqual({
+      type: 'reactAck', ack: { conv: 1, ids: ['r1'], status: 'OK', seqs: [] },
     });
   });
 
@@ -158,27 +161,27 @@ describe('v10 REACT frames', () => {
     });
     expect(parseInbound(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'RATE_LIMITED' })).toBe('invalid');
     expect(parseInbound(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'nope' })).toBe('invalid');
-    expect(parseInbound(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 0, rev: 1, counts: {}, mine: [] }] })).toBe('invalid');
+    expect(parseInbound(FrameType.ReactAckBatch, { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ client_react_id: 'r1', seq: 0 }] })).toBe('invalid');
   });
 
   it('REACT_SIGNAL becomes a reactSignal; an unknown effect reads as a click', () => {
-    const wire = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 3, by: 'alice', effect: 'big' }, { msg: 6, rev: 1, by: 'bob', effect: 'weird' }] };
+    const wire = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 98, by: 'alice', effect: 'big' }, { msg: 6, seq: 99, by: 'bob', effect: 'weird' }] };
     expect(eventFromFrame(...frame(FrameType.ReactSignal, wire))).toEqual({
-      type: 'reactSignal', signal: { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 3, by: 'alice', effect: 'big' }, { msg: 6, rev: 1, by: 'bob' }] },
+      type: 'reactSignal', signal: { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 98, by: 'alice', effect: 'big' }, { msg: 6, seq: 99, by: 'bob' }] },
     });
-    expect(parseInbound(FrameType.ReactSignal, { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 0, by: 'alice' }] })).toBe('invalid');
+    expect(parseInbound(FrameType.ReactSignal, { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 0, by: 'alice' }] })).toBe('invalid');
   });
 
   it('REACT_SIGNAL items parse with and without the optional commit_ms, and with a field it does not know', () => {
-    const withMs = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 3, by: 'alice', commit_ms: 1764633600000 }] };
+    const withMs = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 98, by: 'alice', commit_ms: 1764633600000 }] };
     expect(eventFromFrame(...frame(FrameType.ReactSignal, withMs))).toEqual({ type: 'reactSignal', signal: withMs });
-    const without = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, rev: 3, by: 'alice' }] };
+    const without = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 98, by: 'alice' }] };
     expect(eventFromFrame(...frame(FrameType.ReactSignal, without))).toEqual({ type: 'reactSignal', signal: without });
-    expect(parseInbound(FrameType.ReactSignal, { ...without, msgs: [{ msg: 5, rev: 3, by: 'alice', from_the_future: 1 }] })).not.toBe('invalid');
+    expect(parseInbound(FrameType.ReactSignal, { ...without, msgs: [{ msg: 5, seq: 98, by: 'alice', from_the_future: 1 }] })).not.toBe('invalid');
   });
 });
 
-describe('HELLO v10 handshake', () => {
+describe('HELLO v11 handshake', () => {
   afterEach(() => vi.useRealTimers());
 
   function fixture(pts: () => number) {
@@ -204,19 +207,19 @@ describe('HELLO v10 handshake', () => {
 
   const hello = (written: Uint8Array[]) => new FrameDecoder().push(written[0]!)[0];
 
-  it('says HELLO with v10 and the client pts read at each dial', async () => {
+  it('says HELLO with v11 and the client pts read at each dial', async () => {
     let pts = 41;
     const t = fixture(() => pts);
     try {
       await t.settle();
       t.sockets[0]!.socket.emit('connect');
-      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 10, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
+      expect(hello(t.sockets[0]!.written)).toEqual({ type: FrameType.Hello, payload: { v: 11, user: 'bob', device: 'pc', token: 'tok', pts: 41 } });
       t.sockets[0]!.socket.emit('data', encodeFrame(FrameType.HelloOK, { node: 'cs-1', server_ts: 1 }));
       pts = 57;
       t.sockets[0]!.socket.emit('close');
       for (let i = 0; i < 100 && t.sockets.length < 2; i++) await vi.advanceTimersByTimeAsync(100);
       t.sockets[1]!.socket.emit('connect');
-      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 10, pts: 57 });
+      expect(hello(t.sockets[1]!.written)?.payload).toMatchObject({ v: 11, pts: 57 });
     } finally {
       t.client.stop();
     }
