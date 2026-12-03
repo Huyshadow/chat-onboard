@@ -241,7 +241,7 @@ export function ReactionsDialog({ reacts, viewer, onClear, onClose }: { reacts: 
                     <span className="chat-reactions-taps">
                       {list.sort((a, b) => (rank.get(a.key) ?? 0) - (rank.get(b.key) ?? 0)).map((x) => (
                         <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`} data-mine={clearable || undefined}>
-                          <ReactIcon reactKey={x.key} size={18} /><span className="chat-reactions-times">×{capCount(x.count)}</span>
+                          <ReactIcon reactKey={x.key} size={16} /><span className="chat-reactions-times">×{capCount(x.count)}</span>
                           {clearable && (
                             <button type="button" className="chat-reactions-clear" aria-label={`Remove my ${labelOf(x.key)}`} title={`Remove my ${labelOf(x.key)}`} onClick={() => onClear(x.key)}>
                               <svg aria-hidden="true" viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
