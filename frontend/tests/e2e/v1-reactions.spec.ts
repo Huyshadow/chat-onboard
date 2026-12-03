@@ -6,13 +6,13 @@ import { fakeServer } from '../helpers/fake-cs';
 import { signInWeb, webOptions } from '../helpers/web-accounts';
 import { launchApp, signInDesktop } from './helpers';
 
-// Reactions under protocol v10 (spec §6.5, F7, D1): a tap shows at once, is kept in the Page's pending_reacts, and goes out in a
+// Reactions under protocol v11, the react log (spec §6.5, F7, D1): a tap shows at once, is kept in the Page's pending_reacts, and goes out in a
 // REACT batch every 300 ms (no cap, 1 batch in flight per chat) with a client_react_id that every resend reuses.
-// The ACK carries the message's counts and rev; the others get a REACT_SIGNAL and pull. The +1 overlay goes once the page has read
-// the new rev. Every flow runs on the desktop (Electron chat process + SQLite,
+// The ACK carries the log seq of each op and no counts; the others get a REACT_SIGNAL and pull the chat's log (and so does the sender,
+// for its own rows). The +1 overlay goes once the page has read the message at that seq. Every flow runs on the desktop (Electron chat process + SQLite,
 // the Page's localStorage) and on the web (the page's Worker + IndexedDB, the page's localStorage).
 //
-// The chat server is the in-repo fake CS at protocol v10 with its HTTP API on. Its test-only hooks stand in for the network:
+// The chat server is the in-repo fake CS at protocol v11 with its HTTP API on. Its test-only hooks stand in for the network:
 // `offline`/`online`, `swallowAcks` (the ack of a batch is lost after the batch is applied), `dropNextBatch` (a push is
 // lost, so only getDifference can bring it) and `recall` (the message is gone: every tap on it is rejected).
 
@@ -189,7 +189,7 @@ for (const platform of ['desktop', 'web'] as const) {
         await expect.poll(() => s.fake.reactBatches.length, { timeout: 40_000 }).toBeGreaterThanOrEqual(2);
         const [first, second] = s.fake.reactBatches;
         expect(second).toEqual(first);
-        // The resend's ACK names the original rev; its react event was lost on the way and the ACK saves nothing (D1), so the
+        // The resend's ACK names the original seq; its react event was lost on the way and the ACK saves nothing (D1), so the
         // +1 stays, once (never +2), until the event is saved. The fake has no G8 sweeper: the next push leaves a pts hole,
         // and getDifference brings the missing react update with it.
         await expect(total(message(bob.page, TARGET))).toHaveText('1');

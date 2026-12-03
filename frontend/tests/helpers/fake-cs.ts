@@ -116,8 +116,8 @@ export function fakeServer(
   const logStart = new Map<number, number>();
   const reactVerdicts = new Map<string, ReactVerdict>();
   const recalled = new Set<string>();
-  /** GET /reacts/log calls as they arrived: who asked, for which chat, from where, how many rows the page could hold. */
-  const reactLogCalls: { user: string; device: string; conv: number; since: number; limit: number }[] = [];
+  /** GET /reacts/log calls as they arrived: who asked, for which chat, from where, how many rows the page could hold and how many it had. */
+  const reactLogCalls: { user: string; device: string; conv: number; since: number; limit: number; rows: number }[] = [];
   /** A user's taps of one emoji on a message: its adds minus its clears, in the log. */
   const tapsOf = (conv: number, msg: number, user: string, key: string): number =>
     (reactLog.get(conv) ?? []).filter((r) => r.msg === msg && r.user === user && r.key === key).reduce((n, r) => n + (r.op === 'add' ? 1 : -r.amount), 0);
@@ -333,9 +333,12 @@ export function fakeServer(
       const since = Number(url.searchParams.get('since') ?? 0);
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 500)));
       if (!Number.isSafeInteger(conv) || conv < 1 || !Number.isSafeInteger(since) || since < 0) return json(res, 400, { error: 'bad_request' });
-      reactLogCalls.push({ user, device, conv, since, limit });
+      const call = { user, device, conv, since, limit, rows: 0 };
+      reactLogCalls.push(call);
       if (failNext.delete('reactlog')) return json(res, 503, { error: 'retry' });
-      return json(res, 200, logPage(conv, since, limit));
+      const page = logPage(conv, since, limit);
+      call.rows = 'rows' in page ? (page.rows?.length ?? 0) : 0;
+      return json(res, 200, page);
     }
     if (req.method === 'GET' && url.pathname === '/difference') {
       if (!user || !device) return json(res, 401, { error: 'no identity' });
@@ -589,19 +592,8 @@ export function fakeServer(
     get reactBatches() {
       return received.filter((f) => f.type === FrameType.React).map((f) => (f.payload.ops as { client_react_id: string }[]).map((i) => i.client_react_id));
     },
-    /** The GET /reacts/log calls as they arrived: who asked, for which chat, from which seq, with what page limit. */
+    /** The GET /reacts/log calls as they arrived: who asked, for which chat, from which seq, with what page limit and how many rows answered. */
     get reactLogCalls() { return reactLogCalls; },
-    /**
-     * The GET /reacts/log calls in the shape the e2e specs written for POST /reacts/pull read (`body.chats`, `msgs`, `queue`): one
-     * entry per call, with no message list (a log call asks for a chat, not for messages). Those specs and the live stack's
-     * `/reacts/pull` truth probes (tests/e2e/reaction/live*.ts) still have to be moved to the log; this only keeps them compiling.
-     */
-    get reactPulls() {
-      return reactLogCalls.map((c) => ({
-        user: c.user, device: c.device,
-        body: { queue: undefined as string | undefined, mode: undefined as string | undefined, chats: [{ conv: c.conv, msgs: [] as { msg: number; rev: number }[] }] },
-      }));
-    },
     /** The rows of a chat's react log, as the server holds them (oldest first). */
     reactLogRows(conv: number) { return [...(reactLog.get(conv) ?? [])]; },
     /** Test hook: the rows of the chat's log up to `upTo` are pruned; a `since` below the first kept row then answers RESYNC_REQUIRED. */

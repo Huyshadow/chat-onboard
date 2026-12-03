@@ -9,7 +9,7 @@ import {
 
 // OKR criterion 3 (multi-device): four web devices, four different people in one group, tap at once for 10 s on three shared
 // messages (mostly one more of a random react, now and then "Remove my reactions"), through the real bar. A ledger of each person's
-// intended net reactions is what the server's /reacts/pull and every device's screen must equal once things are quiet (sim-convergence).
+// intended net reactions is what the server's react log (folded) and every device's screen must equal once things are quiet (sim-convergence).
 // Then the people take turns tapping a fourth message and the other screens are watched for the new count (p95-convergence, >= 60 samples).
 // Run: bash scripts/test-live.sh ui tests/e2e/reaction/live-sync.spec.ts  (HEADED=1 opens visible windows)
 
@@ -151,20 +151,20 @@ test.describe('live OKR 3: reactions across devices', () => {
         }
       }
       const screenMs = Date.now() - screenStarted;
-      // Why a screen stayed behind: per stale device and message, what it was TOLD (SIGNAL revs), what it ASKED (pulls naming the message,
-      // their status) and what the answers HELD. The newest rev anyone was told of is the rev the screen should have reached.
+      // Why a screen stayed behind: per stale device and message, what it was TOLD (SIGNAL seqs), what its log pulls ANSWERED (pulls whose rows name the
+      // message, their status). The newest seq anyone was told of is the seq the screen should have reached.
       for (const s of screens) {
         const [who, slotName] = s.split(' ');
         const d = devices.find((x) => short(x.user) === who);
         const slot = Number(slotName?.replace('msg', '')) - 1;
         if (!d || !(slot >= 0)) continue;
         const m = shared[slot]!;
-        // One timeline of this device and message, ms against the end of the taps: SIG<rev> = told, ACK<rev> = its own write answered
-        // (with how many reacts it left mine), PULL<rev> = a pull that named it answered (asked = it was named, answered rev as held).
+        // One timeline of this device and message, ms against the end of the taps: SIG<seq> = told, ACK<seq> = its own write answered
+        // (its seq), PULL<seq> = a log pull whose rows named it (the newest seq it carried for it).
         const events: { at: number; text: string }[] = [
           ...proxy.signals.filter((g) => g.user === d.user).flatMap((g) => g.msgs.filter((x) => x.msg === m).map((x) => ({ at: g.at, text: `SIG${x.rev}` }))),
-          ...proxy.answers.filter((a) => a.user === d.user).flatMap((a) => (a.msgs ?? []).filter((x) => x.msg === m).map((x) => ({ at: a.at, text: `ACK${x.rev}(mine ${x.mine.length})` }))),
-          ...d.pulls.filter((p) => p.asked.includes(m) || p.status !== 200).map((p) => ({ at: p.at, text: p.status !== 200 ? `PULL-${p.status}` : `PULL${p.answered.find((x) => x.msg === m)?.rev ?? 'none'}` })),
+          ...proxy.answers.filter((a) => a.user === d.user).flatMap((a) => (a.msgs ?? []).filter((x) => x.msg === m).map((x) => ({ at: a.at, text: `ACK${x.rev}` }))),
+          ...d.pulls.filter((p) => p.answered.some((x) => x.msg === m) || p.status !== 200).map((p) => ({ at: p.at, text: p.status !== 200 ? `PULL-${p.status}` : `PULL${p.answered.find((x) => x.msg === m)?.rev ?? 'none'}` })),
         ].sort((a, b) => a.at - b.at);
         const newestAnyone = Math.max(0, ...proxy.signals.flatMap((g) => g.msgs.filter((x) => x.msg === m).map((x) => x.rev)), ...proxy.answers.flatMap((a) => (a.msgs ?? []).filter((x) => x.msg === m).map((x) => x.rev)));
         const stored = await readStoredReacts(d.page, m, d.user);

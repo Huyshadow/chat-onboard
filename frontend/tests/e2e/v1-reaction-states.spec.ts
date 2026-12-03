@@ -7,14 +7,14 @@ import { fakeZlM3 } from '../helpers/fake-zl-m3';
 import { signInWeb, webOptions } from '../helpers/web-accounts';
 import { launchApp, signInDesktop } from './helpers';
 
-// Reaction states under protocol v10 (SIGNAL + pull) and custom reacts (§6.5, §8.14), as a person sees them. Alice wrote the message,
+// Reaction states under protocol v11 (SIGNAL + react log pull) and custom reacts (§6.5, §8.14), as a person sees them. Alice wrote the message,
 // bob reacts to it. Every flow runs on the desktop (Electron chat process + SQLite) and on the web (the page's Worker + IndexedDB).
 //
 // What a test can see: the rail's reaction badge (`react-badge`: my messages changed while their chat was closed), the plays on the
-// pill (a tap's play host mounting, one per play), and the POST /reacts/pull calls the fake chat server received (who asked, which
-// queue, which messages). There is no read marker any more: opening the chat pulls the stale messages and the badge goes. The
-// fake CS is at protocol v10: REACT is answered with REACT_ACK_BATCH, the other sockets get REACT_SIGNAL, and its HTTP API holds
-// the react catalogue and POST /reacts/pull.
+// pill (a tap's play host mounting, one per play), and the GET /reacts/log calls the fake chat server received (who asked, for which
+// chat, from which seq, how many rows). There is no read marker any more: opening the chat pulls the log and the badge goes. The
+// fake CS is at protocol v11: REACT is answered with REACT_ACK_BATCH, the other sockets get REACT_SIGNAL, and its HTTP API holds
+// the react catalogue and GET /reacts/log.
 
 type Platform = 'desktop' | 'web';
 
@@ -116,8 +116,8 @@ async function tapHeart(page: Page, msg: Locator, times = 1) {
   await expect(page.getByRole('menu', { name: 'Pick a reaction' })).toBeHidden();
 }
 
-/** Pulls the fake chat server got from one user, in order. */
-const pullsOf = (s: Stack, user: string) => s.fake.reactPulls.filter((p) => p.user === user);
+/** The GET /reacts/log pulls the fake chat server got from one user, in order (`conv`, `since`, `rows` it answered). */
+const pullsOf = (s: Stack, user: string) => s.fake.reactLogCalls.filter((p) => p.user === user);
 
 for (const platform of ['desktop', 'web'] as const) {
   test.describe(`v1/5 reaction states on the ${platform}`, () => {
@@ -134,16 +134,17 @@ for (const platform of ['desktop', 'web'] as const) {
         // One message changed, so +1 on the badge (not +10), and nothing is pulled or played for a chat nobody looks at.
         await expect(badge(alice.page)).toHaveText('1', { timeout: 15_000 });
         await pause(1_500);
-        expect(pullsOf(s, 'alice').filter((p) => p.body.chats.some((c) => c.conv === 1))).toHaveLength(0);
+        expect(pullsOf(s, 'alice').filter((p) => p.conv === 1)).toHaveLength(0);
         expect(await plays(alice.page)).toBe(0);
-        // Opening it pulls the stale message on the priority queue: the count shows, the badge goes, the tap plays once.
+        // Opening it pulls the chat's log: the count shows, the badge goes, the tap plays once.
         await conversation(alice.page, 1).click();
         await expect(total(message(alice.page, TARGET))).toHaveText('10', { timeout: 15_000 });
         await expect(badge(alice.page)).toHaveCount(0, { timeout: 15_000 });
         await expect.poll(() => plays(alice.page)).toBe(1);
-        const opened = pullsOf(s, 'alice').filter((p) => p.body.chats.some((c) => c.conv === 1));
+        const opened = pullsOf(s, 'alice').filter((p) => p.conv === 1);
         expect(opened.length).toBeGreaterThan(0);
-        expect(opened[0]!.body.queue).toBe('priority');
+        // The first pull of the chat brings the log rows the closed chat missed (the 10 taps).
+        expect(opened.some((p) => p.rows >= 10)).toBe(true);
         await pause(1_500);
         expect(await plays(alice.page)).toBe(1);
       } finally {
@@ -151,7 +152,7 @@ for (const platform of ['desktop', 'web'] as const) {
       }
     });
 
-    test('taps while the chat is open: the SIGNALs become one pull of the dirty message, no badge, one play', async () => {
+    test('taps while the chat is open: the SIGNALs become pulls of the chat log, no badge, one play', async () => {
       test.setTimeout(150_000);
       const s = await stack();
       try {
@@ -162,9 +163,11 @@ for (const platform of ['desktop', 'web'] as const) {
         await expect(total(message(alice.page, TARGET))).toHaveText('10', { timeout: 15_000 });
         await expect(badge(alice.page)).toHaveCount(0);
         await expect.poll(() => plays(alice.page)).toBe(1);
-        const pulled = pullsOf(s, 'alice').slice(before).flatMap((p) => p.body.chats).filter((c) => c.conv === 1);
+        const pulled = pullsOf(s, 'alice').slice(before).filter((p) => p.conv === 1);
         expect(pulled.length).toBeGreaterThan(0);
-        expect(pulled.every((c) => (c.msgs ?? []).every((m) => m.msg === 1))).toBe(true);
+        // Every row the pulls brought is a tap on the one message: the chat's log has nothing else in it.
+        expect(pulled.reduce((n, p) => n + p.rows, 0)).toBeGreaterThanOrEqual(10);
+        expect(new Set(s.fake.reactLogRows(1).map((r) => r.msg))).toEqual(new Set([1]));
         // The server sees no read marker from anyone: REACT_READ is gone.
         expect(s.fake.received.some((f) => f.type === 32)).toBe(false);
       } finally {

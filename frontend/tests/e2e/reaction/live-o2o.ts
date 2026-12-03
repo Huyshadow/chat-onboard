@@ -16,9 +16,9 @@ import { addUsers, createGroup, liveEnv, login, messageRows, openBar, pullTruth,
 //    emulation does not touch an open WebSocket, so `context.setOffline` alone leaves the page online);
 //  - a play log: which message's row mounted a play host, and when;
 //  - waiting for the chips of a conversation to show given counts, timed inside the page.
-// The same code runs on a fake protocol-v10 chat server (OKR_O2O_FAKE=1, for developing the specs; nothing is recorded then).
+// The same code runs on a fake protocol-v11 chat server (OKR_O2O_FAKE=1, for developing the specs; nothing is recorded then).
 
-/** Where the specs run: the live runner's stack, or the protocol-v10 fake (tests/helpers/fake-cs.ts) when developing them. */
+/** Where the specs run: the live runner's stack, or the protocol-v11 fake (tests/helpers/fake-cs.ts) when developing them. */
 export interface World {
   kind: 'live' | 'fake';
   env: LiveEnv;
@@ -27,20 +27,20 @@ export interface World {
   /** A group of `owner` and `members`; returns its conversation id and the title the rail shows. */
   group(owner: string, members: string[], title: string): Promise<{ conv: number; rail: string | RegExp }>;
   token(user: string, device: string): Promise<string>;
-  /** The core's public HTTP base the web bridge relays /api/difference and /api/reacts/pull to (the fake's own on the fake). */
+  /** The core's public HTTP base the web bridge relays /api/difference and /api/reacts/log to (the fake's own on the fake). */
   mediaUrl?: string;
   close?(): Promise<void>;
-  /** The size in bytes of the core's answer to a pull of these messages from rev 0, as `user` gets it (the answer of the author's own messages lists who reacted). */
-  pullBytes(user: string, conv: number, msgs: number[]): Promise<number>;
-  /** The fake's own record of the POST /reacts/pull calls (the fake only). */
-  pulls?(): { user: string; device: string; msgs: number; queue?: string; mode?: string }[];
+  /** The size in bytes of the core's answer to the first page of the chat's react log from seq 0 (500 rows at most), as `user` gets it. */
+  pullBytes(user: string, conv: number): Promise<number>;
+  /** The fake's own record of the GET /reacts/log calls (the fake only). */
+  pulls?(): { user: string; device: string; conv: number; since: number; limit: number }[];
   /** What the server holds for these messages, seen by `user`. */
   truth(user: string, conv: number, msgs: number[]): Promise<Map<number, TruthMsg>>;
 }
 
 // ---- the wire: one device on the chat server's TCP port ----
 
-/** A device that speaks protocol v10 to the CS: HELLO, SEND_BATCH, REACT. The frames it is pushed are dropped unread. */
+/** A device that speaks protocol v11 to the CS: HELLO, SEND_BATCH, REACT. The frames it is pushed are dropped unread. */
 export class O2oWire {
   private readonly decoder = new FrameDecoder();
   private readonly acks = new Map<string, (item: AckItem) => void>();
@@ -115,12 +115,9 @@ export function liveWorld(env: LiveEnv): World {
     group: async (owner, members, title) => ({ conv: await createGroup(env, owner, members, title), rail: title }),
     token: (user, device) => login(env, user, device),
     truth: (user, conv, msgs) => pullTruth(env, user, conv, msgs),
-    pullBytes: async (user, conv, msgs) => {
+    pullBytes: async (user, conv) => {
       const token = await login(env, user, 'bytes');
-      const res = await fetch(`${env.coreUrl}/reacts/pull`, {
-        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ queue: 'priority', chats: [{ conv, msgs: msgs.map((msg) => ({ msg, rev: 0 })) }] }),
-      });
+      const res = await fetch(`${env.coreUrl}/reacts/log?conv=${conv}&since=0&limit=500`, { headers: { authorization: `Bearer ${token}` } });
       return (await res.text()).length;
     },
   };
@@ -382,7 +379,7 @@ export const playsOn = (log: PlayEvent[], body: string) => log.filter((p) => p.k
 
 // ---- the fake world (developing the specs without the live stack) ----
 
-/** A protocol-v10 fake chat server with one conversation (id 1). Used with OKR_O2O_FAKE=1; nothing it measures is recorded. */
+/** A protocol-v11 fake chat server with one conversation (id 1). Used with OKR_O2O_FAKE=1; nothing it measures is recorded. */
 export async function fakeWorld(): Promise<World> {
   const history = new Map([[1, [] as { seq: number; body: string; sender: string }[]]]);
   const fake = fakeServer('cs-okr-o2o', history, { http: true, fanout: true });
@@ -400,9 +397,9 @@ export async function fakeWorld(): Promise<World> {
       for (const row of r.rows) { counts[row.key] = (counts[row.key] ?? 0) + row.count; if (row.user === user) mine.push(row.key); }
       return [m, { rev: r.rev, counts, mine: mine.sort() }];
     })),
-    pulls: () => fake.reactPulls.map((p) => ({ user: p.user, device: p.device, msgs: p.body.chats.reduce((n, c) => n + (c.msgs?.length ?? 0), 0), ...(p.body.queue && { queue: p.body.queue }), ...(p.body.mode && { mode: p.body.mode }) })),
-    pullBytes: async (user, conv, msgs) => {
-      const res = await fetch(`${fake.httpUrl}/reacts/pull`, { method: 'POST', headers: { 'x-chat-user': user, 'x-chat-device': 'bytes' }, body: JSON.stringify({ chats: [{ conv, msgs: msgs.map((msg) => ({ msg, rev: 0 })) }] }) });
+    pulls: () => fake.reactLogCalls.map((c) => ({ ...c })),
+    pullBytes: async (user, conv) => {
+      const res = await fetch(`${fake.httpUrl}/reacts/log?conv=${conv}&since=0&limit=500`, { headers: { 'x-chat-user': user, 'x-chat-device': 'bytes' } });
       return (await res.text()).length;
     },
     close: () => fake.close(),

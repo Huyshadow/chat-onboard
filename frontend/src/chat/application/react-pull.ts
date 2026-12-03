@@ -117,6 +117,9 @@ const ACK_RETRY_MAX = 6;
 
 export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   const chats = new Map<number, Chat>();
+  // The chats this session has caught up at least once: their next rows are news (they may animate). A chat with a cursor of 0 that
+  // was never caught up here is a first look at its log: whatever it holds is history and never animates.
+  const caughtUpOnce = new Set<number>();
   let open = new Set<number>();
   let lastView: ReactView = { active: null, open: [], visible: {} };
   const now = deps.now;
@@ -181,8 +184,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     const seen = new Map<number, number>();
     const me = deps.me();
     let since = await deps.store.reactLastSeq(conv);
-    // A pull from a cursor of 0 (first open, or a rewound cursor) replays rows this device has never drawn: they never animate.
-    let play = since > 0;
+    // A first pull from a cursor of 0 reads rows this device has never drawn: they never animate. After a first catch-up (even of an empty
+    // log) or from a later cursor, rows are news.
+    let play = since > 0 || caughtUpOnce.has(conv);
     let resynced = -1;
     for (;;) {
       if (o.gate && !(await o.gate())) return { status: 'aborted', cursor: since, seen };
@@ -218,6 +222,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         if (page.status === 'OK' && page.more) throw new Error('reaction log page is empty but not the last');
         // Nothing new. A scheduled sync still stamps the chat as synced (one small write); a pull for the screen does not write at all.
         if (o.stamp) await deps.store.applyReactLog(conv, [], since, { syncedAt: now() });
+        caughtUpOnce.add(conv);
         return { status: 'ok', cursor: since, seen };
       }
       // The rows are in seq order and strictly after `since`; anything else is a broken server, and the cursor must never go backwards.
@@ -244,7 +249,10 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       }
       o.onApplied?.(applied);
       since = last;
-      if (final) return { status: 'ok', cursor: since, seen };
+      if (final) {
+        caughtUpOnce.add(conv);
+        return { status: 'ok', cursor: since, seen };
+      }
     }
   }
 
