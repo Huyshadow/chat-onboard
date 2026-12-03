@@ -38,6 +38,17 @@ describe('reconcile', () => {
     expect(l.applied).toBe(0);
   });
 
+  it('counts a committed no-op clear and requires a commit for the exact v11 op sequence', () => {
+    const l = reconcile([
+      tap('clear', 7), tap('missing', 7),
+      { ...acked(['clear', 'missing'], [[7, 4], [7, 5]]), seqs: [['clear', 4], ['missing', 5]] },
+      batch('t1', ['clear', 'missing']), applied('t1', ''),
+      parseSlogLine('time=t level=DEBUG msg=react.logged conv=1 msg=7 seq=4 op=clear amount=0')!,
+    ]);
+    expect(l.applied).toBe(1);
+    expect(l.lost).toEqual(['missing']);
+  });
+
   it('does not call an op lost for a rejected op the ACK left out of its revs', () => {
     const l = reconcile([tap('op1', 7), tap('op2', 8), acked(['op1', 'op2'], [[7, 4]]), batch('t1', ['op1', 'op2']), applied('t1', '7:4')]);
     expect(l.lost).toEqual([]);
@@ -134,6 +145,10 @@ describe('reconcile', () => {
 });
 
 describe('parseSlogLine', () => {
+  it('keeps the event name and the message id from a react.logged line', () => {
+    expect(parseSlogLine('time=t level=DEBUG msg=react.logged conv=1 msg=7 seq=1234567890123456 op=clear amount=0'))
+      .toMatchObject({ event: 'react.logged', msg_id: 7, seq: 1234567890123456 });
+  });
   it('keeps the replayed op ids as text, +N included', () => {
     expect(parseSlogLine('time=t level=DEBUG msg=react.applied trace_id=ab12 conv=1 batch_n=2 status=OK msgs=7:5 replayed=1234,+3 db_ms=2'))
       .toMatchObject({ event: 'react.applied', replayed: '1234,+3' });

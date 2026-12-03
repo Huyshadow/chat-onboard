@@ -14,12 +14,12 @@ if (v && idb) {
   const files = v.testResults.length;
   const vPass = v.numPassedTests, vFail = v.numFailedTests, vSkip = v.numPendingTests + (v.numTodoTests ?? 0), vTotal = v.numTotalTests;
   const iPass = idb.stats.expected, iFail = idb.stats.unexpected, iSkip = idb.stats.skipped;
-  // The browser spec asserts all 47 chat-persistence cases ran on Chromium IndexedDB; one passing test means 47/47.
+  // A passing browser spec confirms every persistence case ran on Chromium IndexedDB.
   const ok = vFail === 0 && vSkip === 0 && vPass === vTotal && vTotal > 0 && iFail === 0 && iSkip === 0 && iPass === 1;
   recordCheck({
     row: 'dal', name: 'conformance', tier: 'vitest',
     measured: `pnpm vitest run tests/contract: ${files} files, ${vPass}/${vTotal} tests passed, ${vFail} failed, ${vSkip} skipped (the chat-persistence cases run on SQLite, fake-indexeddb and the desktop DAL link); `
-      + `pnpm test:idb-browser: ${iPass} test passed, ${iFail} failed, ${iSkip} skipped (it asserts all 47 chat-persistence cases pass on real Chromium IndexedDB)`,
+      + `pnpm test:idb-browser: ${iPass} test passed, ${iFail} failed, ${iSkip} skipped (all persistence cases on real Chromium IndexedDB)`,
     threshold: 'every case passes on every adapter (SQLite, IndexedDB), no skips',
     status: ok ? 'pass' : 'fail',
   });

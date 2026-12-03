@@ -2,8 +2,10 @@
 //   tap       react.tap {op_id, msg_id}                       (client)
 //   merged    react.merged_away {op_id}                        (client: the lane folded the op into a later one before sending, so it has no ACK)
 //   ACK       react.acked {op_ids, status, revs: [msg, rev][]} (client, from the CS's REACT_ACK_BATCH)
+//             v11 also sends seqs: [op_id, seq][] for exact per-op attribution.
 //   commit    react.applied {trace_id, msgs: "msg:rev,...", replayed}  (core log line; its trace_id joins the CS's react.batch {trace_id, ops};
 //             `replayed` names the ops that line only answered from an earlier commit, at the message's current rev)
+//   row      react.logged {msg_id, seq}                      (core after commit, including no-op clears)
 //   SIGNAL    react.signal_recv {msg_id, rev}                  (each other device)
 //   paint     react.converged {msg_id, rev, converge_ms}       (the same device), or react.signal_skipped {reason} when no pull was owed:
 //             rev_held (it already had the rev), throttled (folded into a newer SIGNAL), chat_closed, not_held
@@ -57,10 +59,16 @@ export function reconcile(events) {
       case 'react.merged_away':
         if (typeof e.op_id === 'string') mergedAway.add(e.op_id);
         break;
-      case 'react.acked':
+      case 'react.acked': {
         if (!ok(e)) break;
-        for (const op of opsOf(e.op_ids)) acks.set(op, [...(acks.get(op) ?? []), ...pairsOf(e.revs)]);
+        const revs = pairsOf(e.revs);
+        const seqs = Array.isArray(e.seqs) ? new Map(e.seqs.filter(Array.isArray)) : null;
+        for (const op of opsOf(e.op_ids)) {
+          const own = seqs ? revs.filter(([, seq]) => seq === seqs.get(op)) : revs;
+          acks.set(op, [...(acks.get(op) ?? []), ...own]);
+        }
         break;
+      }
       case 'react.batch': {
         const t = String(e.trace_id ?? '');
         if (!t) break;
@@ -80,6 +88,11 @@ export function reconcile(events) {
           byMsg.set(m, (byMsg.get(m) ?? new Set()).add(r));
         }
         commits.set(t, byMsg);
+        break;
+      }
+      case 'react.logged': {
+        const msg = num(e.msg_id), seq = num(e.seq);
+        if (msg !== undefined && seq !== undefined) committed.add(`${msg}:${seq}`);
         break;
       }
       case 'react.signal_recv': {
@@ -173,9 +186,13 @@ export function parseSlogLine(line) {
   const out = {};
   for (const m of line.matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\S*)/g)) {
     let v = m[2];
+    if (m[1] === 'msg' && out.msg === 'react.logged') {
+      out.msg_id = Number(v);
+      continue;
+    }
     if (v.startsWith('"')) {
       try { v = JSON.parse(v); } catch { v = v.slice(1, -1); }
-    } else if (!TEXT_KEYS.has(m[1]) && /^-?\d{1,15}$/.test(v)) v = Number(v);
+    } else if (!TEXT_KEYS.has(m[1]) && /^-?\d+$/.test(v) && Number.isSafeInteger(Number(v))) v = Number(v);
     out[m[1]] = v;
   }
   if (typeof out.msg !== 'string' || !out.msg.startsWith('react.')) return undefined;
