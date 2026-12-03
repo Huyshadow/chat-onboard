@@ -137,7 +137,7 @@ func TestApplyBatchOverBudgetKnownIDsAnswered(t *testing.T) {
 	}
 	rec := &recorder{}
 	res, err := NewService(Deps{Store: st, Fanout: rec}).ApplyBatch(context.Background(), alice, 7, []reaction.Item{item("a", 1)}, time.Second)
-	if err != nil || res.Status != StatusOK || len(res.Ops) != 1 || res.Ops[0] != (reaction.OpResult{ClientReactID: "a", Seq: 42, Status: reaction.StatusOK}) {
+	if err != nil || res.Status != StatusOK || len(res.Ops) != 1 || res.Ops[0] != (reaction.OpResult{ClientReactID: "a", Seq: 42, Status: reaction.StatusOK, Outcome: reaction.OutcomeReplayed}) {
 		t.Fatalf("result = %+v, %v; want OK with the stored seq 42", res, err)
 	}
 	if len(res.Replayed) != 1 || res.Replayed[0] != "a" {
@@ -233,5 +233,33 @@ func TestApplyBatchStampsCommitTime(t *testing.T) {
 	}
 	if res.ServerTs < res.Signals[0].CommitMs || res.ServerTs == 0 {
 		t.Errorf("ServerTs = %d, want a clock read at or after the commit (%d)", res.ServerTs, res.Signals[0].CommitMs)
+	}
+}
+
+// TestApplyBatchReportsOpOutcomes (react observability): per op in batch order, what the op did. The
+// store decides applied, noop and rejected for the messages it writes; replayed is decided here when
+// every op of a message was answered before (the message is not touched). Nothing reaches the wire.
+func TestApplyBatchReportsOpOutcomes(t *testing.T) {
+	st := &fakeStore{
+		priors: map[string]reaction.Prior{"c": {Item: item("c", 3), Conv: 7, Status: reaction.StatusOK, Seq: 40, Count: 1}},
+		outcomes: map[int64]reaction.MsgOutcome{
+			1: {Ops: []reaction.OpResult{{ClientReactID: "a", Seq: 41, Status: reaction.StatusOK, Outcome: reaction.OutcomeApplied},
+				{ClientReactID: "b", Seq: 42, Status: reaction.StatusOK, Outcome: reaction.OutcomeApplied}}},
+			2: {Ops: []reaction.OpResult{{ClientReactID: "d", Seq: 43, Status: reaction.StatusOK, Outcome: reaction.OutcomeNoop}}},
+		},
+	}
+	res, err := NewService(Deps{Store: st}).ApplyBatch(context.Background(), alice, 7,
+		[]reaction.Item{item("a", 1), item("d", 2), item("c", 3), item("b", 1)}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a:applied", "d:noop", "c:replayed", "b:applied"}
+	if len(res.Ops) != len(want) {
+		t.Fatalf("Ops = %+v, want %v", res.Ops, want)
+	}
+	for i, w := range want {
+		if got := res.Ops[i].ClientReactID + ":" + res.Ops[i].Outcome; got != w {
+			t.Errorf("Ops[%d] = %s, want %s", i, got, w)
+		}
 	}
 }

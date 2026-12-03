@@ -73,7 +73,7 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 	case errors.Is(err, chat.ErrUserDisabled), errors.Is(err, chat.ErrDeviceRevoked):
 		o := reaction.MsgOutcome{}
 		for _, it := range items {
-			o.Ops = append(o.Ops, reaction.OpResult{ClientReactID: it.ClientReactID, Status: reaction.StatusRejected, Code: reaction.CodeForbidden})
+			o.Ops = append(o.Ops, reaction.OpResult{ClientReactID: it.ClientReactID, Status: reaction.StatusRejected, Code: reaction.CodeForbidden, Outcome: reaction.OutcomeRejected})
 		}
 		return o, nil
 	case err != nil:
@@ -136,7 +136,7 @@ func (f *Frames) ApplyMessage(ctx context.Context, a reaction.Actor, conv, serve
 		_, st.KnownReact = ids[it.ReactKey]
 		st.Count = held[it.ReactKey] + f.tapsBefore
 		d := reaction.Decide(st, it)
-		res := reaction.OpResult{ClientReactID: it.ClientReactID, Status: d.Status, Code: d.Code, Seq: d.Seq}
+		res := reaction.OpResult{ClientReactID: it.ClientReactID, Status: d.Status, Code: d.Code, Seq: d.Seq, Outcome: reaction.OutcomeOf(d)}
 		switch {
 		case d.Replay, d.Code == reaction.CodeIDReused:
 			// A repeated answer is already a row (its seq is Decide's); a reused id belongs to the first op.

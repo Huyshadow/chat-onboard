@@ -176,3 +176,27 @@ func TestReactBatchLineCoreDownIsInfo(t *testing.T) {
 		t.Errorf("record = %v, want INFO RETRY, no bucket", rec)
 	}
 }
+
+// TestReactBatchLineLogsOverBudget (react observability): the react.batch line carries `over_budget_ms`, the very
+// value the CS forwards to the core (0 for a batch within budget): the bucket's wait when the device or the account
+// was over, which is what tells a reader that the core's RATE_LIMITED was decided here, not by the core.
+func TestReactBatchLineLogsOverBudget(t *testing.T) {
+	rc := newReactCore(t)
+	addr := startStubCS(t, rc.srv.URL, func(c *Config) { c.ReactRate, c.ReactBurst = 0.01, 1 })
+	c := dial(t, addr, "alice", "phone")
+	buf := captureLogs(t)
+	c.reactBatch(1, reactOps("w", 1)) // within the one-op burst
+	if rec := reactLine(t, buf); rec["over_budget_ms"] != float64(0) {
+		t.Errorf("within budget: over_budget_ms = %v, want 0", rec["over_budget_ms"])
+	}
+	buf = captureLogs(t)
+	c.reactBatch(1, reactOps("x", 3)) // over: the CS asks the core to decide
+	rec := reactLine(t, buf)
+	seen := rc.seen()
+	if len(seen) != 2 || seen[1].OverBudgetMs < 1 {
+		t.Fatalf("core saw %+v, want the second batch over budget", seen)
+	}
+	if rec["over_budget_ms"] != float64(seen[1].OverBudgetMs) {
+		t.Errorf("over_budget_ms = %v, want the %d the core received", rec["over_budget_ms"], seen[1].OverBudgetMs)
+	}
+}

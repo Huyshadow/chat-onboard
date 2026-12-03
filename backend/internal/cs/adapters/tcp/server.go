@@ -135,6 +135,16 @@ func New(cfg Config) *Server {
 	return &Server{cfg: cfg, sessions: map[sessionKey]*session{}, signals: newSignalThrottle(signalWindow, signalBigGroup, time.Now)}
 }
 
+// Limits is the per-device rate limits this CS enforces, after defaults (a negative rate means that
+// pair is off). The CS logs them once at start as limit.config lines, so a change in refusals can be
+// tied to a change of limits.
+func (s *Server) Limits() map[string]float64 {
+	return map[string]float64{
+		"send_rate": s.cfg.SendRate, "send_burst": float64(s.cfg.SendBurst),
+		"react_rate": s.cfg.ReactRate, "react_burst": float64(s.cfg.ReactBurst),
+	}
+}
+
 // Serve subscribes to this node's delivery channel, then accepts sockets until ctx ends.
 // Subscribing FIRST matters: a client that connects and registers before we listen could
 // have messages published to a channel nobody reads yet.
@@ -680,7 +690,7 @@ func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
 			sess.enqueue(proto.Error, proto.ErrorMsg{Code: ce.Code})
 			answered("error", 0, "")
 		default:
-			sess.enqueue(proto.ReactAckBatch, proto.ReactAckBatchMsg{Conv: in.Conv, IDs: reactOpIDs(in), Status: proto.ReactStatusRetry})
+			sess.enqueueReactAck(proto.ReactAckBatchMsg{Conv: in.Conv, IDs: reactOpIDs(in), Status: proto.ReactStatusRetry})
 			answered(proto.ReactStatusRetry, 0, "")
 		}
 		return
@@ -695,7 +705,7 @@ func (s *Server) reactBatch(ctx context.Context, sess *session, body []byte) {
 	if reply.IDs == nil {
 		reply.IDs = reactOpIDs(in)
 	}
-	sess.enqueue(proto.ReactAckBatch, reply)
+	sess.enqueueReactAck(reply)
 	answered(reply.Status, reply.RetryAfterMs, limitedBy)
 }
 
@@ -706,7 +716,9 @@ const maxLoggedOps = 20
 // and the observation collector parse them. trace_id is the id the core received in the traceparent header,
 // so `grep <trace-id>` finds this line and the core's react.applied for the same batch. A batch that was
 // not OK (RATE_LIMITED, RETRY, error) is info; an OK one is debug (CHAT_LOG=debug). It names ops by
-// client_react_id only: no user, no emoji, no text.
+// client_react_id only: no user, no emoji, no text. over_budget_ms is the wait the CS forwarded to the core
+// (0 when the batch was within both buckets): >0 means the CS found the batch over budget and the core's
+// RATE_LIMITED, if any, answers that.
 func logReactBatch(ctx context.Context, in proto.ReactBatchMsg, status, bucket string, retryAfterMs, coreMs int64, total time.Duration) {
 	level := slog.LevelDebug
 	if status != proto.ReactStatusOK {
@@ -718,13 +730,14 @@ func logReactBatch(ctx context.Context, in proto.ReactBatchMsg, status, bucket s
 	}
 	slog.Log(ctx, level, "react.batch", "trace_id", trace.ID(trace.From(ctx)), "conv", in.Conv,
 		"ops", strings.Join(ids, ","), "batch_n", len(in.Ops), "status", status, "bucket", bucket,
-		"retry_after_ms", retryAfterMs, "core_ms", coreMs, "total_ms", total.Milliseconds())
+		"retry_after_ms", retryAfterMs, "core_ms", coreMs, "total_ms", total.Milliseconds(),
+		"over_budget_ms", in.OverBudgetMs)
 }
 
 // reactRateLimited answers a whole REACT RATE_LIMITED from the CS (the core could not be asked).
 func (s *Server) reactRateLimited(sess *session, in proto.ReactBatchMsg, wait time.Duration) {
 	metrics.RateLimited.Add(1)
-	sess.enqueue(proto.ReactAckBatch, proto.ReactAckBatchMsg{Conv: in.Conv, IDs: reactOpIDs(in),
+	sess.enqueueReactAck(proto.ReactAckBatchMsg{Conv: in.Conv, IDs: reactOpIDs(in),
 		Status: proto.ReactStatusRateLimited, RetryAfterMs: max(1, wait.Milliseconds())})
 }
 

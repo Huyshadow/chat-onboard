@@ -277,6 +277,9 @@ func TestReactAckCarriesSeqAndSignalsOthers(t *testing.T) {
 	if a.ServerTs < before || a.ServerTs > after {
 		t.Fatalf("REACT_ACK_BATCH server_ts = %d, want the core's commit clock in [%d, %d]", a.ServerTs, before, after)
 	}
+	if a.AckEnqueuedMs < a.ServerTs || a.AckEnqueuedMs > after {
+		t.Fatalf("ack_enqueued_ms = %d, want the CS clock at or after server_ts (%d) and before %d", a.AckEnqueuedMs, a.ServerTs, after)
+	}
 	if a.Status != proto.ReactStatusOK || len(a.IDs) != 1 || a.IDs[0] != "t-1" || len(a.Seqs) != 1 || a.Seqs[0].ClientReactID != "t-1" ||
 		a.Seqs[0].Seq <= 0 || len(a.Rejected) != 0 {
 		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with a sequence for t-1, nothing rejected", a)
@@ -288,6 +291,10 @@ func TestReactAckCarriesSeqAndSignalsOthers(t *testing.T) {
 		// commit_ms is the core's clock after the commit (between the tap and its ACK); every other field is exact.
 		if len(got.Msgs) == 1 && (got.Msgs[0].CommitMs < before || got.Msgs[0].CommitMs > after) {
 			t.Fatalf("%s signal commit_ms = %d, want in [%d, %d]", who, got.Msgs[0].CommitMs, before, after)
+		}
+		// The CS stamps the frame: queued after the commit, written after it was queued.
+		if len(got.Msgs) == 1 && got.EnqueuedMs < got.Msgs[0].CommitMs || got.WrittenMs < got.EnqueuedMs || got.WrittenMs > time.Now().UnixMilli() {
+			t.Fatalf("%s signal enqueued_ms/written_ms = %d/%d, want commit_ms %d <= enqueued <= written <= now", who, got.EnqueuedMs, got.WrittenMs, got.Msgs[0].CommitMs)
 		}
 		if len(got.Msgs) == 1 {
 			got.Msgs[0].CommitMs = 0
@@ -328,5 +335,40 @@ func TestReactAccountLimitAcrossDevices(t *testing.T) {
 	bob := dial(t, addr, "bob", "pc")
 	if a := bob.reactBatch(1, reactOps("bob", 12)); a.Status != proto.ReactStatusOK {
 		t.Fatalf("bob: %+v, want OK (his own window)", a)
+	}
+}
+
+// TestReactAckStampsEnqueuedMs (react observability): every REACT_ACK_BATCH the CS queues carries
+// ack_enqueued_ms, its own clock at that moment: an OK from the core, a RATE_LIMITED, and the RETRY the CS
+// answers itself when the core cannot be reached. The core's server_ts stays the core's.
+func TestReactAckStampsEnqueuedMs(t *testing.T) {
+	rc := newReactCore(t)
+	addr := startStubCS(t, rc.srv.URL, func(c *Config) { c.ReactRate, c.ReactBurst = 0.01, 1 })
+	c := dial(t, addr, "alice", "phone")
+	before := time.Now().UnixMilli()
+	ok := c.reactBatch(1, reactOps("s", 1))
+	limited := c.reactBatch(1, reactOps("l", 3))
+	after := time.Now().UnixMilli()
+	if ok.Status != proto.ReactStatusOK || limited.Status != proto.ReactStatusRateLimited {
+		t.Fatalf("acks = %+v, %+v, want OK then RATE_LIMITED", ok, limited)
+	}
+	for name, a := range map[string]proto.ReactAckBatchMsg{"OK": ok, "RATE_LIMITED": limited} {
+		if a.AckEnqueuedMs < before || a.AckEnqueuedMs > after {
+			t.Errorf("%s ack_enqueued_ms = %d, want in [%d, %d]", name, a.AckEnqueuedMs, before, after)
+		}
+	}
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/react_batch" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent) // HELLO still works: only the react call fails
+	}))
+	t.Cleanup(down.Close)
+	c2 := dial(t, startStubCS(t, down.URL, func(c *Config) { c.ReactRate = -1 }), "alice", "phone")
+	before = time.Now().UnixMilli()
+	retry := c2.reactBatch(1, reactOps("d", 1))
+	if retry.Status != proto.ReactStatusRetry || retry.AckEnqueuedMs < before {
+		t.Errorf("RETRY ack = %+v, want ack_enqueued_ms >= %d", retry, before)
 	}
 }

@@ -120,7 +120,7 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 		if allSeen(grp, priors) {
 			for _, it := range grp {
 				d := reaction.Decide(reaction.ItemState{Prior: ptr(priors[it.ClientReactID]), Conv: conv}, it)
-				answers[it.ClientReactID] = reaction.OpResult{ClientReactID: it.ClientReactID, Seq: d.Seq, Status: d.Status, Code: d.Code}
+				answers[it.ClientReactID] = reaction.OpResult{ClientReactID: it.ClientReactID, Seq: d.Seq, Status: d.Status, Code: d.Code, Outcome: reaction.OutcomeOf(d)}
 			}
 			continue
 		}

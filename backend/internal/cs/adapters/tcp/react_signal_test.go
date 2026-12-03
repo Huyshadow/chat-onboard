@@ -1,6 +1,8 @@
 package tcp
 
 import (
+	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -170,5 +172,36 @@ func TestSignalThrottleLogsCoalescedSignals(t *testing.T) {
 	}
 	if lines := strings.Count(buf.String(), `"msg":"react.signal_coalesced"`); lines != 1 {
 		t.Fatalf("coalesced log lines = %d, want 1", lines)
+	}
+}
+
+// TestSignalStampsEnqueuedAndWritten (react observability): a REACT_SIGNAL leaves with enqueued_ms (the CS clock
+// when it was queued) and written_ms (read just before the writer wrote it). The frame waits in the outbox
+// (no writer yet), so the two differ by about that wait, which is the number a slow socket adds. Both are
+// additive: the items and every other field are untouched.
+func TestSignalStampsEnqueuedAndWritten(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer peer.Close()
+	s := newSession(conn, "bob", "pc", proto.ProtocolVersion, 0)
+	defer s.close()
+	before := time.Now().UnixMilli()
+	sendSignal(s, sig(7, proto.ReactSignalItem{Msg: 1, Seq: 2, By: "alice", CommitMs: 5}))
+	time.Sleep(40 * time.Millisecond) // the frame waits in the outbox: nobody is writing yet
+	go s.writeLoop()
+	peer.SetReadDeadline(time.Now().Add(3 * time.Second))
+	typ, body, err := proto.ReadFrame(peer)
+	after := time.Now().UnixMilli()
+	if err != nil || typ != proto.ReactSignal {
+		t.Fatalf("read = %v, %v, want a REACT_SIGNAL", typ, err)
+	}
+	var got proto.ReactSignalMsg
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.EnqueuedMs < before || got.WrittenMs > after || got.WrittenMs-got.EnqueuedMs < 35 {
+		t.Fatalf("enqueued_ms/written_ms = %d/%d in [%d, %d], want the writer's stamp >= 35 ms after the queue's", got.EnqueuedMs, got.WrittenMs, before, after)
+	}
+	if want := (proto.ReactSignalItem{Msg: 1, Seq: 2, By: "alice", CommitMs: 5}); got.Conv != 7 || len(got.Msgs) != 1 || got.Msgs[0] != want {
+		t.Fatalf("signal = %+v, want conv 7 and the item %+v unchanged", got, want)
 	}
 }

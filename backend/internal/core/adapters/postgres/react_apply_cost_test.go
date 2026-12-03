@@ -53,7 +53,10 @@ func TestApplyMessageSameIDClearAllTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Ops[0].Seq != fx.seqOfRow("c") || out.Ops[1] != out.Ops[0] {
+	// The second is answered from the first: same seq and status, its outcome is a replay.
+	replay := out.Ops[0]
+	replay.Outcome = reaction.OutcomeReplayed
+	if out.Ops[0].Seq != fx.seqOfRow("c") || out.Ops[0].Outcome != reaction.OutcomeApplied || out.Ops[1] != replay {
 		t.Fatalf("ops = %+v, want the clear and its replay at seq %d", out.Ops, fx.seqOfRow("c"))
 	}
 	if got := fx.n(`SELECT count(*) FROM react_ops WHERE op = 'clear'`); got != 2 { // one row per emoji held

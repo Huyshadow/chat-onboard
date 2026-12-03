@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,6 +66,12 @@ func (rt *Handler) handleReactBatch(w http.ResponseWriter, r *http.Request) {
 // as msg:seq (also carried in SIGNAL), rejection and signal counts, and commit and processing times.
 // `replayed` lists the ops answered from an earlier commit (client_react_ids, cut at 20 then +N).
 // A batch that was not OK is info, an OK one is debug (CHAT_LOG=debug). No user, emoji, or text.
+//
+// Two keys say what each op did (reaction observability catalogue): `effect` is client_react_id:outcome
+// per op in batch order (applied, noop for a clear with nothing to remove, replayed, rejected: the
+// outcome of the op, not the long-press animation the SIGNAL carries), cut at 20 then +N, and
+// `rejected_codes` counts the refusals by code (id_reused:2,unknown_react:1, sorted by code). A reader
+// can then tell a doubled reaction from a replayed one without the database.
 func logReactApplied(ctx context.Context, in proto.ReactBatchMsg, res appreaction.BatchResult, dbMs int64) {
 	level := slog.LevelDebug
 	if res.Status != appreaction.StatusOK {
@@ -84,9 +91,29 @@ func logReactApplied(ctx context.Context, in proto.ReactBatchMsg, res appreactio
 	if more > 0 {
 		replayedField += fmt.Sprintf(",+%d", more)
 	}
+	effects := make([]string, 0, len(res.Ops))
+	for _, o := range res.Ops {
+		effects = append(effects, o.ClientReactID+":"+o.Outcome)
+	}
+	if len(effects) > 20 {
+		effects = append(effects[:20:20], fmt.Sprintf("+%d", len(res.Ops)-20))
+	}
+	codes := map[string]int{}
+	for _, r := range res.Rejected {
+		codes[r.Code]++
+	}
+	codeList := make([]string, 0, len(codes))
+	for c := range codes {
+		codeList = append(codeList, c)
+	}
+	slices.Sort(codeList)
+	for i, c := range codeList {
+		codeList[i] = fmt.Sprintf("%s:%d", c, codes[c])
+	}
 	slog.Log(ctx, level, "react.applied", "trace_id", trace.ID(trace.From(ctx)), "conv", in.Conv,
 		"batch_n", len(in.Ops), "status", res.Status, "msgs", strings.Join(msgs, ","), "rejected", len(res.Rejected),
-		"signals_enqueued", len(res.Signals), "server_ts", res.ServerTs, "db_ms", dbMs, "replayed", replayedField)
+		"signals_enqueued", len(res.Signals), "server_ts", res.ServerTs, "db_ms", dbMs, "replayed", replayedField,
+		"effect", strings.Join(effects, ","), "rejected_codes", strings.Join(codeList, ","))
 }
 
 // reactOpsToDomain maps the wire ops to domain items; false when an op is neither add nor clear.

@@ -97,8 +97,10 @@ func (t *signalThrottle) flush(sess *session, conv int64) {
 }
 
 // sendSignal queues one REACT_SIGNAL best-effort and counts it: sent when queued, dropped when the
-// socket's outbox is full (react_signals_sent / react_signals_dropped).
+// socket's outbox is full (react_signals_sent / react_signals_dropped). The frame leaves with enqueued_ms
+// (the CS clock now); the writer adds written_ms (see session.writeOut).
 func sendSignal(sess *session, sig proto.ReactSignalMsg) {
+	sig.EnqueuedMs = time.Now().UnixMilli()
 	if sess.enqueueDroppable(proto.ReactSignal, sig) {
 		metrics.ReactSignalsSent.Add(1)
 	} else {

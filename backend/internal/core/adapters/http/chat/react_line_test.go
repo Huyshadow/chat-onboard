@@ -240,3 +240,44 @@ func TestReactLogLine(t *testing.T) {
 		t.Errorf("bad read line = %v, want INFO bad_request with 0 rows", rec)
 	}
 }
+
+// TestReactAppliedLineSaysWhatEachOpDid (react observability): next to the keys that were there, the line
+// carries `effect` (client_react_id:what it did, one of applied / noop / replayed / rejected: the outcome,
+// not the animation) and `rejected_codes` (code:count). A resend of the same ops writes nothing: every op
+// is replayed and no message is signalled.
+func TestReactAppliedLineSaysWhatEachOpDid(t *testing.T) {
+	e := newEnv(t)
+	core, _ := e.startCore(t, "core-1")
+	var ack proto.AckBatchMsg
+	post(t, core.URL, "/send_batch", "alice", "phone", proto.SendBatchMsg{ConvID: 1, Items: textItems("rl-6")}, &ack)
+	sid := ack.Items[0].ServerID
+	ops := []proto.ReactOp{
+		{ClientReactID: "rl-e1", Msg: sid, Op: "add", Emoji: "like"},
+		{ClientReactID: "rl-e2", Msg: sid, Op: "clear", Emoji: "wow"}, // nothing of wow to clear
+		{ClientReactID: "rl-e3", Msg: sid, Op: "add", Emoji: "no_such_react"},
+		{ClientReactID: "rl-e4", Msg: sid, Op: "add", Emoji: "no_such_react"}}
+
+	first := captureLogs(t)
+	post(t, core.URL, "/react_batch", "bob", "pc", proto.ReactBatchMsg{Conv: 1, Ops: ops}, nil)
+	rec := logLine(t, first, "react.applied")
+	if want := "rl-e1:applied,rl-e2:noop,rl-e3:rejected,rl-e4:rejected"; rec["effect"] != want {
+		t.Errorf("effect = %v, want %q", rec["effect"], want)
+	}
+	if rec["rejected_codes"] != "unknown_react:2" || rec["rejected"] != float64(2) {
+		t.Errorf("rejected_codes/rejected = %v/%v, want unknown_react:2/2", rec["rejected_codes"], rec["rejected"])
+	}
+	// The keys that were there keep their meaning.
+	if msgs, _ := rec["msgs"].(string); !strings.HasPrefix(msgs, fmt.Sprintf("%d:", sid)) || strings.Contains(msgs, ",") || rec["replayed"] != "" {
+		t.Errorf("msgs/replayed = %v/%q, want one %d:seq/empty", rec["msgs"], rec["replayed"], sid)
+	}
+
+	second := captureLogs(t)
+	post(t, core.URL, "/react_batch", "bob", "pc", proto.ReactBatchMsg{Conv: 1, Ops: ops[:2]}, nil)
+	rec = logLine(t, second, "react.applied")
+	if rec["msgs"] != "" {
+		t.Errorf("resend msgs = %v, want empty (nothing changed, no signal)", rec["msgs"])
+	}
+	if rec["effect"] != "rl-e1:replayed,rl-e2:replayed" || rec["rejected_codes"] != "" {
+		t.Errorf("resend effect/rejected_codes = %v/%q, want both replayed and no codes", rec["effect"], rec["rejected_codes"])
+	}
+}

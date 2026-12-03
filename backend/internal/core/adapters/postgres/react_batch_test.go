@@ -269,7 +269,7 @@ func TestApplyBatchRejectedListed(t *testing.T) {
 	if len(res.Rejected) != 1 || res.Rejected[0] != (reaction.Rejected{ClientReactID: "x", Code: reaction.CodeUnknownReact}) {
 		t.Fatalf("rejected = %+v", res.Rejected)
 	}
-	if len(res.Ops) != 2 || res.Ops[0] != (reaction.OpResult{ClientReactID: "x", Status: reaction.StatusRejected, Code: reaction.CodeUnknownReact}) ||
+	if len(res.Ops) != 2 || res.Ops[0] != (reaction.OpResult{ClientReactID: "x", Status: reaction.StatusRejected, Code: reaction.CodeUnknownReact, Outcome: reaction.OutcomeRejected}) ||
 		res.Ops[1].Status != reaction.StatusOK || res.Ops[1].Seq != fx.seqOfRow("ok") {
 		t.Fatalf("ops = %+v, want the rejection with no seq, then ok with its row's seq", res.Ops)
 	}
@@ -517,5 +517,35 @@ func TestReactConcurrentTwoMembers(t *testing.T) {
 	}
 	if got := fx.n(`SELECT count(*) FROM react_ops WHERE conv_id = $1 AND server_id = 1 AND status = 'ok'`, reactConv); got != 3 {
 		t.Fatalf("rows = %d, want 3", got)
+	}
+}
+
+// TestApplyBatchReportsOutcomes (react observability): the store says what each op did: applied, noop for a
+// clear with nothing to remove, replayed for a seen id, rejected (an unknown react, or an id reused for
+// other content).
+func TestApplyBatchReportsOutcomes(t *testing.T) {
+	f, _ := reactSetup(t)
+	apply(t, f, reactAlice, tap("a0", 2, "like"))
+
+	outcomes := func(res appreaction.BatchResult) string {
+		var out []string
+		for _, o := range res.Ops {
+			out = append(out, o.ClientReactID+":"+o.Outcome)
+		}
+		return strings.Join(out, ",")
+	}
+	res := apply(t, f, reactAlice, tap("a1", 1, "like"), clearKey("a2", 1, "wow"), tap("a3", 1, "no_such_react"))
+	if got, want := outcomes(res), "a1:applied,a2:noop,a3:rejected"; got != want {
+		t.Fatalf("outcomes = %s, want %s", got, want)
+	}
+	// A resend of a0 (message 2) next to one new op on message 1: a0 replays.
+	res = apply(t, f, reactAlice, tap("a0", 2, "like"), tap("a4", 1, "like"))
+	if got, want := outcomes(res), "a0:replayed,a4:applied"; got != want {
+		t.Fatalf("outcomes = %s, want %s", got, want)
+	}
+	// An id reused for other content is refused, not replayed.
+	res = apply(t, f, reactAlice, tap("a0", 2, "heart"))
+	if got, want := outcomes(res), "a0:rejected"; got != want {
+		t.Fatalf("outcomes = %s, want %s", got, want)
 	}
 }
