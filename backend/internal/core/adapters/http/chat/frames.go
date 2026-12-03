@@ -63,7 +63,9 @@ func (rt *Handler) handleReactBatch(w http.ResponseWriter, r *http.Request) {
 // logReactApplied writes the react.applied summary line of one batch (keys fixed: Loki queries and the
 // observation collector parse them): its size, the status, each message's new rev as msg:rev (the join key
 // with the ACK, the SIGNAL item and the pull), how many ops were rejected, how many signal items went to the
-// scheduler, the commit time the ACK carries and the time spent in the use case. A batch that was not OK is
+// scheduler, the commit time the ACK carries and the time spent in the use case. `replayed` lists the ops
+// (client_react_ids, cut at 20 then +N) that were answered from an earlier commit: a resend gets the message's
+// current rev, which another device may have moved on, so its msg:rev is not a commit of that op. A batch that was not OK is
 // info, an OK one is debug (CHAT_LOG=debug). No user, no emoji, no text.
 func logReactApplied(ctx context.Context, in proto.ReactBatchMsg, res appreaction.BatchResult, dbMs int64) {
 	level := slog.LevelDebug
@@ -74,9 +76,18 @@ func logReactApplied(ctx context.Context, in proto.ReactBatchMsg, res appreactio
 	for i, m := range res.Msgs {
 		msgs[i] = fmt.Sprintf("%d:%d", m.Msg, m.Rev)
 	}
+	replayed := res.Replayed
+	more := 0
+	if len(replayed) > 20 {
+		replayed, more = replayed[:20], len(replayed)-20
+	}
+	replayedField := strings.Join(replayed, ",")
+	if more > 0 {
+		replayedField += fmt.Sprintf(",+%d", more)
+	}
 	slog.Log(ctx, level, "react.applied", "trace_id", trace.ID(trace.From(ctx)), "conv", in.Conv,
 		"batch_n", len(in.Ops), "status", res.Status, "msgs", strings.Join(msgs, ","), "rejected", len(res.Rejected),
-		"signals_enqueued", len(res.Signals), "server_ts", res.ServerTs, "db_ms", dbMs)
+		"signals_enqueued", len(res.Signals), "server_ts", res.ServerTs, "db_ms", dbMs, "replayed", replayedField)
 }
 
 // reactOpsToDomain maps the wire ops to domain items; false when an op is neither add nor clear.

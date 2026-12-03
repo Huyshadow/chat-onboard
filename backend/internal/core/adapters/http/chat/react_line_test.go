@@ -124,6 +124,46 @@ func TestReactAppliedLine(t *testing.T) {
 	}
 }
 
+// TestReactAppliedLineNamesReplayedOps: a resend of an applied op is answered from the message's CURRENT state, so when another
+// device changed the message in between, the resend's line names a higher rev than the commit did. The line names the ops it
+// only replayed (`replayed`), so a reader joining ops to commits can tell a replay from a second commit.
+func TestReactAppliedLineNamesReplayedOps(t *testing.T) {
+	e := newEnv(t)
+	core, _ := e.startCore(t, "core-1")
+	var ack proto.AckBatchMsg
+	post(t, core.URL, "/send_batch", "alice", "phone", proto.SendBatchMsg{ConvID: 1, Items: textItems("rl-4")}, &ack)
+	sid := ack.Items[0].ServerID
+
+	first := captureLogs(t)
+	var rack proto.ReactAckBatchMsg
+	postWithTrace(t, core.URL, "/react_batch", "bob", "pc", trace.New(), proto.ReactBatchMsg{Conv: 1, Ops: []proto.ReactOp{
+		{ClientReactID: "rl-r4", Msg: sid, Op: "add", Emoji: "like"}}}, &rack)
+	if rack.Status != proto.ReactStatusOK || len(rack.Msgs) != 1 {
+		t.Fatalf("first ACK = %+v", rack)
+	}
+	if rec := logLine(t, first, "react.applied"); rec["replayed"] != "" {
+		t.Errorf("first commit: replayed = %q, want empty", rec["replayed"])
+	}
+
+	// Another device changes the message, then bob's ACK-less resend arrives.
+	post(t, core.URL, "/react_batch", "alice", "phone", proto.ReactBatchMsg{Conv: 1, Ops: []proto.ReactOp{
+		{ClientReactID: "rl-r5", Msg: sid, Op: "add", Emoji: "heart"}}}, &rack)
+	second := captureLogs(t)
+	var resend proto.ReactAckBatchMsg
+	postWithTrace(t, core.URL, "/react_batch", "bob", "pc", trace.New(), proto.ReactBatchMsg{Conv: 1, Ops: []proto.ReactOp{
+		{ClientReactID: "rl-r4", Msg: sid, Op: "add", Emoji: "like"}}}, &resend)
+	if resend.Status != proto.ReactStatusOK || len(resend.Msgs) != 1 || resend.Msgs[0].Rev <= 1 {
+		t.Fatalf("resend ACK = %+v, want the message's later rev", resend)
+	}
+	rec := logLine(t, second, "react.applied")
+	if rec["replayed"] != "rl-r4" || rec["signals_enqueued"] != float64(0) {
+		t.Errorf("resend: replayed/signals_enqueued = %v/%v, want rl-r4/0", rec["replayed"], rec["signals_enqueued"])
+	}
+	if want := fmt.Sprintf("%d:%d", sid, resend.Msgs[0].Rev); rec["msgs"] != want {
+		t.Errorf("msgs = %v, want %q (the current rev)", rec["msgs"], want)
+	}
+}
+
 // TestReactAppliedLineNotOKIsInfo: a batch answered RATE_LIMITED is not routine, so its line is info and
 // has no msgs (nothing was decided).
 func TestReactAppliedLineNotOKIsInfo(t *testing.T) {

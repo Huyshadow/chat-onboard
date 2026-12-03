@@ -48,6 +48,9 @@ type BatchResult struct {
 	Signals    []chat.ReactSignalItem
 	// ServerTs is the core's clock (Unix ms) after the last transaction of an OK batch: the ACK's server_ts.
 	ServerTs int64
+	// Replayed lists the client_react_ids of ops answered before (a resend): their ACK carries the message's CURRENT
+	// rev, which may be later than the rev the op committed at. For observation only; the wire ACK does not carry it.
+	Replayed []string
 }
 
 // ApplyBatch decides a REACT batch, one transaction per message, and answers with each message's
@@ -99,6 +102,11 @@ func (s *Service) ApplyBatch(ctx context.Context, a reaction.Actor, conv int64, 
 	}
 
 	res := BatchResult{Status: StatusOK}
+	for _, id := range ids {
+		if _, seen := priors[id]; seen {
+			res.Replayed = append(res.Replayed, id)
+		}
+	}
 	outcomes := make(map[int64]reaction.MsgOutcome, len(order))
 	var replayOnly []int64 // messages whose ops were all answered before: read their current state at once
 	var failure error
