@@ -16,7 +16,7 @@ const STEP_MS = 1000 / TAPS_PER_SEC;
 const BAR_TAPS = 200;
 const REQ_MAX = 2;
 const FPS_MIN = 50;
-const WAIVER = 'waived by user 1 Dec (300 ms flush)';
+const WAIVER = 'waived by user 1 Dec (flush was 300 ms then; now 500 ms)';
 
 const live = liveEnv();
 
@@ -115,7 +115,7 @@ test.describe('live OKR 2: reaction spam', () => {
       const mode = process.env.HEADED === '1' ? 'headed' : 'headless';
       const rate = clicks / (spamMs / 1000);
 
-      // req-per-sec: the OKR says <= 2 requests a second. The sender's 300 ms flush makes ~3 a second; the user accepted that on 1 Dec,
+      // req-per-sec: the OKR says <= 2 requests a second. The sender's flush (300 ms when waived on 1 Dec, 500 ms now) makes ~2-3 a second; the user accepted that on 1 Dec,
       // so the failure is recorded as it is and annotated, and this spec does not turn red for it.
       const reqStatus = perSec <= REQ_MAX ? 'pass' : 'fail';
       recordCheck({
