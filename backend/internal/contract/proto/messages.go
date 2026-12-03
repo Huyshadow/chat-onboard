@@ -206,19 +206,6 @@ type Message struct {
 	// conversation: a Sender Key message only the members' devices can open. Body is "" then.
 	// base64 in JSON.
 	Sealed []byte `json:"sealed,omitempty"`
-
-	// The message's reacts: every member's count per react and the revision they are at. History
-	// and too_far rows carry them (F8); a client replaces its copy only when ReactionRevision is
-	// newer.
-	Reactions        []MessageReactMsg `json:"reactions,omitempty"`
-	ReactionRevision int64             `json:"reaction_revision,string,omitempty"`
-}
-
-// MessageReactMsg is one member's count of one react on a message.
-type MessageReactMsg struct {
-	User     string `json:"user_id"`
-	ReactKey string `json:"react_key"`
-	Count    int64  `json:"count,string"`
 }
 
 // ReadMsg (READ, v7) says "I have read conv up to server_id up_to". A cursor, not a list of

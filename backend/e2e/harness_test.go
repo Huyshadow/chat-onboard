@@ -256,7 +256,7 @@ func newCluster(t *testing.T) *cluster {
 	stopAll()
 	ctx := context.Background()
 	for _, q := range []string{
-		"TRUNCATE observation_events, conv_event_counter, message_reactions, messages, outbox, media, media_chunks, media_jobs, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
+		"TRUNCATE observation_events, conv_event_counter, messages, outbox, media, media_chunks, media_jobs, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
 		"UPDATE partition_epoch SET epoch = 0",
 		// Logins are claimed per test: alice and bob exist as login-less seed users, and
 		// `chat user add` fails on one that already has a login.

@@ -31,9 +31,13 @@ func customReact(t *testing.T, st fixture, owner, key string, v int, status stri
 // reactOn puts user's reaction with react (id, key) on message seq of conv.
 func reactOn(t *testing.T, st fixture, conv, seq int64, user, id, key string) {
 	t.Helper()
+	if _, err := st.pgx.Exec(context.Background(), `INSERT INTO devices (user_id, device_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, user, "catalogue-test"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.pgx.Exec(context.Background(),
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count) VALUES ($1, $2, $3, $4, $5, 1)`,
-		conv, seq, user, key, id); err != nil {
+		`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, react_key, op, status, count)
+		 VALUES ($1, 'catalogue-test', $2, $3, $4, $5, 'add', 'ok', 1)`,
+		user, uuid.NewString(), conv, seq, key); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -202,7 +206,6 @@ func reactKey2(t *testing.T, st fixture, suffix string) string {
 	t.Helper()
 	key := "t4-" + strings.ToLower(strings.TrimPrefix(t.Name(), "Test")) + "-" + suffix
 	wipe := func() {
-		st.pgx.Exec(context.Background(), `DELETE FROM message_reactions WHERE react_key = $1`, key)
 		st.pgx.Exec(context.Background(), `DELETE FROM reacts WHERE react_key = $1`, key)
 	}
 	wipe()

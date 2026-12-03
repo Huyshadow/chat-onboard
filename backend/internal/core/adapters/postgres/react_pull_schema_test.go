@@ -10,8 +10,8 @@ import (
 )
 
 // TestReactPullSchema: migration 002 takes reactions off the pts log. After the whole schema runs
-// (a) user_updates refuses the react kinds, (b) react_ops no longer has effect, (c) the index
-// latest_on_mine reads exists, and (d) running the schema twice changes nothing.
+// (a) user_updates refuses the react kinds, (b) react_ops has no effect column, (c) the old totals
+// index is gone, and (d) running the schema twice changes nothing.
 func TestReactPullSchema(t *testing.T) {
 	ctx := context.Background()
 	conn := applyIn(t, schemaFor(t), migrations.SQL)
@@ -31,9 +31,8 @@ func TestReactPullSchema(t *testing.T) {
 		t.Errorf("react_ops.effect columns = %d (err %v), want 0", n, err)
 	}
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_indexes
-		WHERE schemaname = current_schema() AND indexname = 'message_reactions_by_user_time'
-		  AND indexdef LIKE '%(conv_id, message_seq, updated_at)'`).Scan(&n); err != nil || n != 1 {
-		t.Errorf("index message_reactions_by_user_time = %d (err %v), want 1", n, err)
+		WHERE schemaname = current_schema() AND indexname = 'message_reactions_by_user_time'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("index message_reactions_by_user_time = %d (err %v), want 0", n, err)
 	}
 
 	before := constraintSnapshot(t, conn)

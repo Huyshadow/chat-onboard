@@ -15,17 +15,29 @@ var _ appreaction.CatalogueStore = (*Pool)(nil)
 
 // newestReactColumns picks each react's newest version (its rev) among the rows the WHERE keeps;
 // change is that version's created_at in microseconds, the catalogue cursor (every catalogue
-// change, delete included, adds a version). reactVisibleToUser is the §8.14 rule for user $1: a
-// react used on a message in one of the user's active conversations (builtins and the owner are
-// checked beside it).
+// change, delete included, adds a version). reactVisibleToUser is the §8.14 rule: an uncleared add
+// on an unrecalled message in one of the caller's active conversations (builtins and the owner are
+// checked beside it). Clear rows remain in the log after pruning, so visibility is derived directly
+// from the latest per-user operation rather than materialized reaction state.
 const (
-	reactVisibleToUser = `EXISTS (SELECT 1 FROM conv_members c
-	                               JOIN message_reactions mr ON mr.conv_id = c.conv_id AND mr.react_key = r.react_key
-	                              WHERE c.user_id = $1 AND c.left_at IS NULL)`
 	newestReactColumns = `DISTINCT ON (r.react_key) r.react_id::text, r.react_key, r.display_name, COALESCE(r.owner_id, ''),
 	        r.asset_version, r.status <> 'published', r.renderer, r.static_path, COALESCE(r.animation_path, ''),
 	        r.content_sha256, (extract(epoch FROM r.created_at) * 1000000)::bigint AS change`
 )
+
+func reactVisibleToUser(userParam string) string {
+	return `EXISTS (SELECT 1 FROM react_ops a
+	                JOIN conv_members c ON c.conv_id = a.conv_id
+	                JOIN messages m ON m.conv_id = a.conv_id AND m.server_id = a.server_id
+	               WHERE c.user_id = ` + userParam + ` AND c.left_at IS NULL
+	                 AND m.recalled_at IS NULL
+	                 AND a.react_key = r.react_key AND a.op = 'add' AND a.status = 'ok'
+	                 AND a.id > COALESCE((SELECT max(x.id) FROM react_ops x
+	                                       WHERE x.conv_id = a.conv_id AND x.server_id = a.server_id
+	                                         AND x.user_id = a.user_id AND x.op = 'clear'
+	                                         AND x.status = 'ok'
+	                                         AND (x.react_key = a.react_key OR x.react_key IS NULL)), 0))`
+}
 
 func scanReact(row pgx.Row) (appreaction.React, error) {
 	var x appreaction.React
@@ -44,7 +56,7 @@ func (p *Pool) Catalogue(ctx context.Context, user string, sinceRev int64, keys 
 		SELECT * FROM (
 		  SELECT `+newestReactColumns+`
 		    FROM reacts r
-		   WHERE r.owner_id IS NULL OR r.owner_id = $1 OR (r.react_key = ANY($3) AND `+reactVisibleToUser+`)
+		   WHERE r.owner_id IS NULL OR r.owner_id = $1 OR (r.react_key = ANY($3) AND `+reactVisibleToUser("$1")+`)
 		   ORDER BY r.react_key, r.asset_version DESC) newest
 		 WHERE change > $2
 		 ORDER BY react_key`, user, sinceRev, keys)
@@ -73,7 +85,7 @@ func (p *Pool) ReactByKey(ctx context.Context, user, key string) (appreaction.Re
 	x, err := scanReact(p.pgx.QueryRow(ctx, `
 		SELECT `+newestReactColumns+`
 		  FROM reacts r
-		 WHERE r.react_key = $2 AND (r.owner_id IS NULL OR r.owner_id = $1 OR `+reactVisibleToUser+`)
+		 WHERE r.react_key = $2 AND (r.owner_id IS NULL OR r.owner_id = $1 OR `+reactVisibleToUser("$1")+`)
 		 ORDER BY r.react_key, r.asset_version DESC`, user, key))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return appreaction.React{}, appreaction.ErrNoReact

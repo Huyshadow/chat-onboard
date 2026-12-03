@@ -19,6 +19,7 @@ import (
 	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/conversation"
+	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/huydang/backend/internal/testenv"
 	"github.com/jackc/pgx/v5"
 )
@@ -343,10 +344,11 @@ func TestMediaReadableByChatMemberOfReactUser(t *testing.T) {
 		Partition: conversation.PartitionOf(1), SenderUser: "alice", SenderDevice: "phone", ClientMsgID: "r-1", Body: "hi"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sqlConn(t).Exec(context.Background(), `
-		INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
-		VALUES (1, 1, 'alice', $1, $2::uuid, 1)`, r.ReactKey, r.React.ReactID); err != nil {
-		t.Fatal(err)
+	actor := reaction.Actor{User: "alice", Device: "phone"}
+	item := reaction.Item{ClientReactID: "use-custom-react", ServerID: 1, ReactKey: r.ReactKey, Op: reaction.OpAdd}
+	outcome, err := postgres.NewFrames(e.st).ApplyMessage(context.Background(), actor, 1, item.ServerID, []reaction.Item{item})
+	if err != nil || len(outcome.Ops) != 1 || outcome.Ops[0].Seq <= 0 {
+		t.Fatalf("add custom reaction: %+v, %v", outcome, err)
 	}
 	for _, path := range []string{"/media/" + id, "/" + still} {
 		if resp, _ := e.do("bob", http.MethodGet, path, nil, nil); resp.StatusCode != http.StatusOK {

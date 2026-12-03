@@ -25,21 +25,17 @@ func regclass(t *testing.T, q interface {
 	return reg != nil
 }
 
-// reactOp inserts one react_ops row of alice/phone. rev 0 and a code make a rejected row.
-func reactOp(t *testing.T, st fixture, id string, conv, serverID, rev int64, status, code string) error {
+// reactOp inserts one react_ops row of alice/phone with a known log ID.
+func reactOp(t *testing.T, st fixture, clientID string, conv, serverID, logID int64, status, code string) error {
 	t.Helper()
-	var revArg any
-	if rev > 0 {
-		revArg = rev
-	}
 	var codeArg any
 	if code != "" {
 		codeArg = code
 	}
 	_, err := st.pgx.Exec(context.Background(),
-		`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, rev, react_key, op, status, code, count, created_at)
+		`INSERT INTO react_ops (user_id, device_id, client_react_id, conv_id, server_id, id, react_key, op, status, code, count, created_at)
 		 VALUES ('alice', 'phone', $1, $2, $3, $4, 'heart', 'add', $5, $6, 1, clock_timestamp())`,
-		id, conv, serverID, revArg, status, codeArg)
+		clientID, conv, serverID, logID, status, codeArg)
 	return err
 }
 
@@ -144,32 +140,25 @@ func TestDupAnswerHasNoEventSeq(t *testing.T) {
 	}
 }
 
-// TestHistoryRowsWithoutEventSeq: history rows keep their reactions and reaction_revision (F8)
-// and carry no event_seq.
+// TestHistoryRowsWithoutEventSeq: history rows carry message state without reaction totals or
+// an event_seq; the append-only react log is read through its separate endpoint.
 func TestHistoryRowsWithoutEventSeq(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	if _, _, err := st.Append(ctx, msg(1, 1, "hist-1")); err != nil {
 		t.Fatal(err)
 	}
-	exec(t, `UPDATE messages SET reaction_revision = 3 WHERE conv_id = 1 AND server_id = 1`)
-	exec(t, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
-	         VALUES (1, 1, 'bob', 'heart', '00000000-0000-7000-8000-000000000002', 2)`)
 	rows, err := st.History(ctx, 1, 0, 10)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("history = %+v, %v", rows, err)
-	}
-	if rows[0].ReactionRevision != 3 || len(rows[0].Reactions) != 1 || rows[0].Reactions[0].Count != 2 {
-		t.Fatalf("history row = rev %d reactions %+v, want rev 3 and bob's 2 hearts", rows[0].ReactionRevision, rows[0].Reactions)
 	}
 	if _, has := reflect.TypeOf(rows[0]).FieldByName("EventSeq"); has {
 		t.Fatal("a history row still has an EventSeq")
 	}
 }
 
-// TestReactOpsKeepsRejectedWithCode: react_ops holds every decided op. An applied one has a rev (or,
-// since migration 004, none: a react-log row), a rejected one a code and never a rev, and the schema
-// refuses that mix. A rev is used once per message and an id once per device.
+// TestReactOpsKeepsRejectedWithCode: applied and rejected ops have distinct log IDs. A rejected
+// op keeps its code, and a client reaction ID can be used only once per device.
 func TestReactOpsKeepsRejectedWithCode(t *testing.T) {
 	st := open(t)
 	if _, _, err := st.Append(context.Background(), msg(1, 1, "ops-1")); err != nil {
@@ -178,21 +167,16 @@ func TestReactOpsKeepsRejectedWithCode(t *testing.T) {
 	if err := reactOp(t, st, "r-ok", 1, 1, 1, "ok", ""); err != nil {
 		t.Fatalf("applied op: %v", err)
 	}
-	if err := reactOp(t, st, "r-no1", 1, 1, 0, "rejected", "unknown_message"); err != nil {
+	if err := reactOp(t, st, "r-no1", 1, 1, 2, "rejected", "unknown_message"); err != nil {
 		t.Fatalf("rejected op: %v", err)
 	}
-	if err := reactOp(t, st, "r-no2", 1, 1, 0, "rejected", "limit"); err != nil {
-		t.Fatalf("a second rejected op on the same message (both rev NULL): %v", err)
-	}
-	// Migration 004 (react log): an ok op may carry no rev; it replaces the rule that forced one.
-	if err := reactOp(t, st, "r-ok-log", 1, 1, 0, "ok", ""); err != nil {
-		t.Fatalf("an ok op with no rev after migration 004: %v", err)
+	if err := reactOp(t, st, "r-no2", 1, 1, 3, "rejected", "limit"); err != nil {
+		t.Fatalf("a second rejected op on the same message: %v", err)
 	}
 	for why, fn := range map[string]func() error{
-		"a rejected op with a rev":    func() error { return reactOp(t, st, "x2", 1, 1, 9, "rejected", "limit") },
-		"a rev used twice":            func() error { return reactOp(t, st, "x3", 1, 1, 1, "ok", "") },
-		"the same id again":           func() error { return reactOp(t, st, "r-ok", 1, 1, 2, "ok", "") },
-		"a status that is not listed": func() error { return reactOp(t, st, "x4", 1, 1, 0, "maybe", "") },
+		"a log ID used twice":         func() error { return reactOp(t, st, "x3", 1, 1, 1, "ok", "") },
+		"the same client ID again":    func() error { return reactOp(t, st, "r-ok", 1, 1, 9, "ok", "") },
+		"a status that is not listed": func() error { return reactOp(t, st, "x4", 1, 1, 9, "maybe", "") },
 	} {
 		if err := fn(); err == nil {
 			t.Errorf("%s was accepted, want it refused", why)
@@ -220,14 +204,13 @@ func TestConvEventsViewListsMessagesRecallsAndReacts(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	for _, op := range []struct {
-		id         string
-		rev        int64
-		status     string
-		code       string
-		serverID   int64
-		wantClient string
-	}{{"t-1", 1, "ok", "", 2, "t-1"}, {"t-2", 0, "rejected", "unknown_message", 9, "t-2"}, {"t-3", 2, "ok", "", 2, "t-3"}} {
-		if err := reactOp(t, st, op.id, 1, op.serverID, op.rev, op.status, op.code); err != nil {
+		id       string
+		logID    int64
+		status   string
+		code     string
+		serverID int64
+	}{{"t-1", 1, "ok", "", 2}, {"t-2", 2, "rejected", "unknown_message", 9}, {"t-3", 3, "ok", "", 2}} {
+		if err := reactOp(t, st, op.id, 1, op.serverID, op.logID, op.status, op.code); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -237,7 +220,7 @@ func TestConvEventsViewListsMessagesRecallsAndReacts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows, err := st.pgx.Query(ctx, `SELECT kind, server_id, COALESCE(rev, 0), actor_user, actor_device, client_id,
+	rows, err := st.pgx.Query(ctx, `SELECT kind, server_id, COALESCE(id, 0), actor_user, actor_device, client_id,
 	                                      COALESCE(react_key, ''), COALESCE(op, ''), status, COALESCE(code, '')
 	                                 FROM conv_events WHERE conv_id = 1 ORDER BY at`)
 	if err != nil {
@@ -245,13 +228,13 @@ func TestConvEventsViewListsMessagesRecallsAndReacts(t *testing.T) {
 	}
 	type ev struct {
 		Kind                      string
-		ServerID, Rev             int64
+		ServerID, LogID           int64
 		User, Device, Client, Key string
 		Op, Status, Code          string
 	}
 	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ev, error) {
 		var e ev
-		err := r.Scan(&e.Kind, &e.ServerID, &e.Rev, &e.User, &e.Device, &e.Client, &e.Key, &e.Op, &e.Status, &e.Code)
+		err := r.Scan(&e.Kind, &e.ServerID, &e.LogID, &e.User, &e.Device, &e.Client, &e.Key, &e.Op, &e.Status, &e.Code)
 		return e, err
 	})
 	if err != nil {
@@ -262,8 +245,8 @@ func TestConvEventsViewListsMessagesRecallsAndReacts(t *testing.T) {
 		{"message", 2, 0, "alice", "phone", "ev-2", "", "", "ok", ""},
 		{"recall", 3, 0, "alice", "phone", "ev-3", "", "", "ok", ""},
 		{"react", 2, 1, "alice", "phone", "t-1", "heart", "add", "ok", ""},
-		{"react", 9, 0, "alice", "phone", "t-2", "heart", "add", "rejected", "unknown_message"},
-		{"react", 2, 2, "alice", "phone", "t-3", "heart", "add", "ok", ""},
+		{"react", 9, 2, "alice", "phone", "t-2", "heart", "add", "rejected", "unknown_message"},
+		{"react", 2, 3, "alice", "phone", "t-3", "heart", "add", "ok", ""},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("conv_events has %d rows, want %d: %+v", len(got), len(want), got)
