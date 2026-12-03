@@ -543,7 +543,10 @@
       if (i > 0) {
         var gap = t !== null && prev !== null && cls !== 'skip' ? t - prev : null;
         var slow = gap !== null && gap > SLOW_MS;
-        h.push('<span class="gap ' + (gap !== null ? (slow ? 'slow' : 'done') : '') + '">' + (gap !== null ? '<em>' + ms(gap) + '</em>' : '') + '</span>');
+        // ACK and SIGNAL leave the server after the same commit, so another device's SIGNAL can land a few ms before this
+        // device's ACK: a negative gap is that overlap, not time running backwards.
+        var text = gap === null ? '' : gap < 0 ? '<em title="' + s[1] + ' came ' + ms(-gap) + ' before ' + STAGES[i - 1][1] + ' (both follow the same commit)">≈ 0</em>' : '<em>' + ms(gap) + '</em>';
+        h.push('<span class="gap ' + (gap !== null ? (slow ? 'slow' : 'done') : '') + '">' + text + '</span>');
       }
       var label = s[1];
       if (k === 'paint' && r.owed > 1) label += ' ' + r.painted + '/' + r.owed;
