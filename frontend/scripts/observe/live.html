@@ -195,12 +195,44 @@
   .spark .ar { fill: var(--brand-soft); stroke: none; }
   .tile.warn .spark .ln { stroke: var(--warn); } .tile.bad .spark .ln { stroke: var(--bad); }
   .tile .range { font: 400 11px/14px var(--font-cond); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-  .sysl { max-height: 280px; overflow: auto; }
-  .sysl .ev.bad .n { color: var(--bad-ink); } .sysl .ev.warn .n { color: var(--warn); }
-  .sysl .none { padding: var(--u3) var(--u4); color: var(--ink-2); font: 400 13px/18px var(--font-sans); }
-  .counts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--u3); padding: var(--u2) var(--u4) var(--u3); font: 400 13px/24px var(--font-cond); }
-  .counts span:nth-child(odd) { color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .counts span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
+  /* Events received: one group per family, a bar per event scaled to the busiest event of its family */
+  .card-h .total { margin-left: auto; color: var(--ink-2); font: 400 12px/16px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .fam { padding: var(--u2) var(--u4) var(--u3); border-bottom: 1px solid var(--divider); }
+  .fam:last-child { border-bottom: 0; }
+  .fam-h { display: flex; align-items: baseline; gap: var(--u2); margin-bottom: var(--u1); }
+  .fam-h b { font: 500 12px/16px var(--font-sans); letter-spacing: .02em; text-transform: uppercase; color: var(--ink-2); }
+  .fam-h span { margin-left: auto; font: 500 12px/16px var(--font-cond); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .cnt { display: grid; grid-template-columns: minmax(0, 1fr) 52px; align-items: center; gap: var(--u3); height: 26px; }
+  .cnt .nm { position: relative; min-width: 0; height: 22px; display: flex; align-items: center; padding: 0 var(--u2); border-radius: 6px; overflow: hidden; }
+  .cnt .nm i { position: absolute; inset: 0 auto 0 0; background: var(--brand-soft); border-radius: 6px; }
+  .cnt .nm span { position: relative; font: 400 12px/16px var(--font-mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cnt .nm span em { font-style: normal; color: var(--ink-3); }
+  .cnt b { text-align: right; font: 500 13px/16px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .cnt.bad .nm i { background: var(--bad-bg); } .cnt.bad b, .cnt.bad .nm span { color: var(--bad-ink); }
+  .cnt.warn .nm i { background: var(--warn-bg); }
+
+  /* Transport and errors: a summary strip, then a two-line feed */
+  .sys-sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--divider); }
+  .sys-sum div { padding: var(--u2) var(--u2) var(--u2) var(--u3); display: grid; gap: 0; border-right: 1px solid var(--divider); border-bottom: 1px solid var(--divider); min-width: 0; }
+  .sys-sum div:nth-child(4n) { border-right: 0; }
+  .sys-sum div:nth-last-child(-n+4) { border-bottom: 0; }
+  .sys-sum b { font: 500 18px/22px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .sys-sum small { color: var(--ink-2); font: 400 11px/14px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sys-sum .zero b { color: var(--ink-3); font-weight: 400; }
+  .sys-sum .bad b { color: var(--bad-ink); } .sys-sum .warn b::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); margin-left: 5px; vertical-align: 4px; }
+  .sysl { max-height: 360px; overflow: auto; }
+  .si { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 2px var(--u2); padding: var(--u2) var(--u4); border-bottom: 1px solid var(--divider); }
+  .si:last-child { border-bottom: 0; }
+  .si .i { width: 16px; height: 16px; margin-top: 2px; color: var(--ink-3); }
+  .si.ok .i { color: var(--ok); } .si.warn .i { color: var(--warn); } .si.bad .i { color: var(--bad); } .si.info .i { color: var(--brand-ink); }
+  .si.bad { background: var(--bad-bg); }
+  .si .l { font: 500 13px/20px var(--font-sans); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .si .l small { margin-left: var(--u2); padding: 1px 6px; border-radius: var(--r-full); background: var(--surface-2); color: var(--ink-2); font: 400 11px/16px var(--font-mono); }
+  .si .t { color: var(--ink-3); font: 400 12px/20px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .si .f { grid-column: 2 / -1; color: var(--ink-2); font: 400 11px/16px var(--font-mono); overflow-wrap: anywhere; }
+  .si .f b { font-weight: 400; color: var(--ink); }
+  .sys-none { display: flex; align-items: center; gap: var(--u2); padding: var(--u4); color: var(--ink-2); font: 400 13px/18px var(--font-sans); }
+  .sys-none .i { width: 18px; height: 18px; color: var(--ok); }
   .foot { color: var(--ink-3); font: 400 12px/16px var(--font-sans); }
 
   @media (max-width: 760px) {
@@ -265,11 +297,12 @@
         <div class="tiles" id="queues"></div>
       </section>
       <section class="card" aria-labelledby="c-h">
-        <div class="card-h"><h2 id="c-h">Events received</h2></div>
-        <div class="counts" id="counts"></div>
+        <div class="card-h"><h2 id="c-h">Events received</h2><span class="total" id="counts-total"></span></div>
+        <div id="counts"></div>
       </section>
       <section class="card" aria-labelledby="s-h">
-        <div class="card-h"><h2 id="s-h">Transport and errors</h2><span class="sub">errors, connection, offline, replay, resyncs, divergences, long tasks</span></div>
+        <div class="card-h"><h2 id="s-h">Transport and errors</h2><span class="total">newest first</span></div>
+        <div class="sys-sum" id="sys-sum"></div>
         <div class="sysl" id="sys"></div>
       </section>
       <p class="foot">Lost, doubled and not-converged are estimated live from client events. The OKR ledger (<code>scripts/okr/ledger.mjs</code>) also reads the core logs and has the final word.</p>
@@ -303,6 +336,24 @@
   var SYS_EVENTS = { 'error': 1, 'ws.connect': 1, 'ws.disconnect': 1, 'offline.enter': 1, 'offline.exit': 1, 'replay': 1, 'react.resync_required': 1, 'react.diverged': 1, 'longtask': 1 };
   var SYS_BAD = { 'error': 1, 'react.diverged': 1 }, SYS_WARN = { 'react.resync_required': 1, 'offline.enter': 1, 'ws.disconnect': 1, 'longtask': 1 };
   var SYS_MAX = 200;
+  // "Events received" groups: where on the path an event sits. An event not listed goes to Other.
+  var FAMILIES = [
+    ['Send', ['react.tap', 'react.coalesced', 'react.merged_away', 'react.sent', 'react.acked', 'react.refused', 'react.latency', 'resend']],
+    ['Sync', ['react.signal_recv', 'react.signal_skipped', 'react.pull_start', 'react.pull_end', 'react.verify', 'react.converged', 'react.diverged', 'react.resync_required', 'react.restore', 'react.clear_mismatch', 'apply.batch', 'ui.recv']],
+    ['Animation', ['anim.start', 'anim.end', 'worker.render']],
+    ['UI', ['ui.click', 'ui.open_conv', 'ui.send']],
+    ['Transport', ['ws.connect', 'ws.disconnect', 'offline.enter', 'offline.exit', 'replay']],
+    ['Health', ['perf.sample', 'longtask', 'error']]
+  ];
+  var FAMILY_OF = {}; FAMILIES.forEach(function (f) { f[1].forEach(function (n) { FAMILY_OF[n] = f[0]; }); });
+  // "Transport and errors": a plain label and a level per event; the summary strip shows these, in this order.
+  var SYS_INFO = {
+    'ws.connect': ['Connected', 'ok'], 'ws.disconnect': ['Disconnected', 'warn'], 'offline.enter': ['Went offline', 'warn'],
+    'offline.exit': ['Back online', 'ok'], 'replay': ['Replayed queue', 'info'], 'longtask': ['Long task', 'warn'],
+    'react.resync_required': ['Resync required', 'warn'], 'error': ['Error', 'bad'], 'react.diverged': ['Diverged', 'bad']
+  };
+  var SYS_SUMMARY = [['ws.connect', 'Connects'], ['ws.disconnect', 'Drops'], ['offline.enter', 'Offline'], ['replay', 'Replays'],
+    ['longtask', 'Long tasks'], ['react.resync_required', 'Resyncs'], ['error', 'Errors'], ['react.diverged', 'Diverged']];
   var counts = {};
   var filter = 'all', expanded = new Set(), paused = false, mode = 'connecting';
   var deviceSel = document.getElementById('device'), runSel = document.getElementById('run');
@@ -627,16 +678,41 @@
       tile(s, 'rq_pending', 'React pending', '', '', 0) + tile(s, 'rq_inflight', 'React in flight', '', '', 0) +
       tile(s, 'sq_pending', 'Send pending', '', full ? 'bad' : '', 0, has(c.sq_cap) ? '<em>/ ' + c.sq_cap + '</em>' : '') + tile(s, 'sq_inflight', 'Send in flight', '', '', 0) +
       tile(s, 'dal_depth', 'DAL writes waiting', '', '', 0) + tile(s, 'dal_oldest_ms', 'DAL oldest wait', 'ms', has(c.dal_oldest_ms) && c.dal_oldest_ms > 200 ? 'warn' : '', 0);
-    var names = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); });
-    $('counts').innerHTML = names.length ? names.map(function (k) { return '<span title="' + esc(k) + '">' + esc(k) + '</span><span>' + counts[k] + '</span>'; }).join('') : '<span>No events yet</span><span></span>';
+    renderCounts();
+  }
+
+  function renderCounts() {
+    var groups = {}, all = 0;
+    Object.keys(counts).forEach(function (k) { var f = FAMILY_OF[k] || 'Other'; (groups[f] || (groups[f] = [])).push(k); all += counts[k]; });
+    $('counts-total').textContent = all ? all.toLocaleString() + ' total' : '';
+    var order = FAMILIES.map(function (f) { return f[0]; }).concat(['Other']).filter(function (f) { return groups[f]; });
+    if (!order.length) { $('counts').innerHTML = '<div class="empty">No events yet.</div>'; return; }
+    $('counts').innerHTML = order.map(function (f) {
+      var names = groups[f].sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); });
+      var top = counts[names[0]], sum = names.reduce(function (s, k) { return s + counts[k]; }, 0);
+      return '<div class="fam"><div class="fam-h"><b>' + f + '</b><span>' + sum.toLocaleString() + '</span></div>' + names.map(function (k) {
+        var dot = k.indexOf('.'), name = dot > 0 ? '<em>' + esc(k.slice(0, dot + 1)) + '</em>' + esc(k.slice(dot + 1)) : esc(k);
+        var cls = SYS_BAD[k] ? ' bad' : SYS_WARN[k] ? ' warn' : '';
+        return '<div class="cnt' + cls + '" title="' + esc(k) + ': ' + counts[k] + '"><span class="nm"><i style="width:' + Math.max(2, Math.round(counts[k] / top * 100)) + '%"></i><span>' + name + '</span></span><b>' + counts[k].toLocaleString() + '</b></div>';
+      }).join('') + '</div>';
+    }).join('');
   }
 
   function renderSys(dev, run) {
     var shown = sys.filter(function (e) { return (!dev || e.dev === dev) && (!run || e.run === run); }).slice(-30).reverse();
+    // The strip counts every such event received since the page opened (all devices and runs); the feed follows the filters.
+    $('sys-sum').innerHTML = SYS_SUMMARY.map(function (s) {
+      var n = counts[s[0]] || 0, lvl = SYS_INFO[s[0]][1];
+      var cls = n === 0 ? 'zero' : lvl === 'bad' ? 'bad' : lvl === 'warn' ? 'warn' : '';
+      return '<div class="' + cls + '" title="' + esc(s[0]) + '"><b>' + n.toLocaleString() + '</b><small>' + s[1] + '</small></div>';
+    }).join('');
     $('sys').innerHTML = shown.length ? shown.map(function (e) {
-      var cls = SYS_BAD[e.ev.event] ? ' bad' : SYS_WARN[e.ev.event] ? ' warn' : '';
-      return '<div class="ev' + cls + '"><span class="t">' + clock(e.t) + '</span><span class="d" title="' + esc(e.dev) + '">' + esc(shortDev(e.dev)) + '</span><span class="n">' + esc(e.ev.event) + '</span><span class="f">' + fields(e.ev) + '</span></div>';
-    }).join('') : '<div class="none">None so far.</div>';
+      var info = SYS_INFO[e.ev.event] || [e.ev.event, 'info'], lvl = info[1];
+      var ic = lvl === 'ok' ? 'ok' : lvl === 'bad' ? 'bad' : lvl === 'warn' ? 'warn' : 'info';
+      var f = fields(e.ev);
+      return '<div class="si ' + lvl + '">' + icon(ic) + '<span class="l" title="' + esc(e.ev.event) + '">' + esc(info[0]) + '<small title="' + esc(e.dev) + '">' + esc(shortDev(e.dev)) + '</small></span>' +
+        '<span class="t">' + clock(e.t) + '</span>' + (f ? '<span class="f">' + f + '</span>' : '') + '</div>';
+    }).join('') : '<div class="sys-none">' + icon('ok') + 'Nothing unusual yet: no errors, disconnects or divergences.</div>';
   }
 
   function render() {
