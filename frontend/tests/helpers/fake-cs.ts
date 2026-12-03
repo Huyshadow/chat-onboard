@@ -493,7 +493,9 @@ export function fakeServer(
           });
           if (!swallowFor.has(actor.user)) reply(FrameType.ReactAckBatch, { conv, ids, status: 'OK', msgs, ...(rejected.length > 0 && { rejected }) });
           if (opts.fanout && touched.size > 0) {
-            const signal = { type: 'REACT_SIGNAL', conv, msgs: [...touched].map(([msg, t]) => ({ msg, rev: t.rev, by: actor.user, ...(t.effect && { effect: t.effect }) })) };
+            // commit_ms: this fake commits in memory, so "after the commit" is now (the core stamps it after COMMIT).
+            const commitMs = Date.now();
+            const signal = { type: 'REACT_SIGNAL', conv, msgs: [...touched].map(([msg, t]) => ({ msg, rev: t.rev, by: actor.user, ...(t.effect && { effect: t.effect }), commit_ms: commitMs })) };
             for (const peer of sockets) if (peer !== sock && who.has(peer)) pushTo(peer, encodeFrame(FrameType.ReactSignal, signal));
           }
           continue;
