@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createHttpSink, DEFAULT_OBSERVE_URL, OBSERVE_BATCH_MAX, OBSERVE_BUFFER_CAP } from '../../../src/shared/observe/sink';
+import { createHttpSink, DEFAULT_OBSERVE_URL, OBSERVE_BATCH_MAX, OBSERVE_BUFFER_CAP, OBSERVE_MAX_ATTEMPTS } from '../../../src/shared/observe/sink';
 import { makeEvent, observeFromEnv, observeFromSearch } from '../../../src/shared/observe/event';
 
 const event = (n = 0) => makeEvent('ui.click', { target: `t${n}` }, {});
@@ -135,5 +135,140 @@ describe('observe http sink', () => {
     // A url that is not http(s) is ignored: the sink never posts to a scheme the harness did not mean.
     expect(observeFromSearch('?observe=1&observe_url=javascript%3Aalert(1)')).toEqual({});
     expect(observeFromEnv({})).toBeUndefined();
+  });
+});
+
+describe('observe http sink: a collector that stays away', () => {
+  it('stops after OBSERVE_MAX_ATTEMPTS tries of a batch, drops it, and says so once', async () => {
+    const warns: { event: string; fields?: object }[] = [];
+    let calls = 0;
+    const counting = createHttpSink({
+      url: 'http://127.0.0.1:7090',
+      fetch: (async () => { calls += 1; throw new TypeError('fetch failed'); }) as typeof fetch,
+      setTimer: () => 0, clearTimer: () => undefined,
+      warn: (e, fields) => warns.push({ event: e, ...(fields && { fields }) }),
+    });
+    counting.push(event(1)); counting.push(event(2));
+    for (let i = 0; i < OBSERVE_MAX_ATTEMPTS + 3; i++) await counting.flush();
+    expect(calls).toBe(OBSERVE_MAX_ATTEMPTS);
+    expect(counting.buffered()).toBe(0);
+    expect(warns.map((w) => w.event)).toEqual(['observe.sink_down', 'observe.sink_dropped']);
+    expect(warns[1]!.fields).toMatchObject({ dropped: 2, attempts: OBSERVE_MAX_ATTEMPTS });
+  });
+
+  it('after giving up it tries a later event again, and a success ends the outage (a new outage warns again)', async () => {
+    const warns: string[] = [];
+    let up = false;
+    const posted: string[] = [];
+    const sink = createHttpSink({
+      url: 'http://127.0.0.1:7090',
+      fetch: (async (_u: string, init?: RequestInit) => { if (!up) throw new TypeError('fetch failed'); posted.push(String(init?.body)); return new Response(null, { status: 204 }); }) as typeof fetch,
+      setTimer: () => 0, clearTimer: () => undefined, warn: (e) => warns.push(e),
+    });
+    sink.push(event(1));
+    for (let i = 0; i < OBSERVE_MAX_ATTEMPTS; i++) await sink.flush();
+    expect(sink.buffered()).toBe(0);
+    up = true;
+    sink.push(event(2)); await sink.flush();
+    expect(posted).toHaveLength(1);
+    up = false;
+    sink.push(event(3));
+    for (let i = 0; i < OBSERVE_MAX_ATTEMPTS; i++) await sink.flush();
+    expect(warns).toEqual(['observe.sink_down', 'observe.sink_dropped', 'observe.sink_down', 'observe.sink_dropped']);
+  });
+
+  it.each([400, 404, 413])('a permanent %i drops the batch at once, without a retry, and warns once', async (status) => {
+    const warns: { event: string; fields?: object }[] = [];
+    let calls = 0;
+    const sink = createHttpSink({
+      url: 'http://127.0.0.1:7090',
+      fetch: (async () => { calls += 1; return new Response('no', { status }); }) as typeof fetch,
+      setTimer: () => 0, clearTimer: () => undefined, warn: (e, fields) => warns.push({ event: e, ...(fields && { fields }) }),
+    });
+    sink.push(event(1)); await sink.flush();
+    sink.push(event(2)); await sink.flush();
+    expect(calls).toBe(2); // one try per batch
+    expect(sink.buffered()).toBe(0);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toMatchObject({ event: 'observe.sink_rejected', fields: { status } });
+  });
+
+  it.each([408, 429, 500, 503])('a %i is not permanent: the batch stays for a retry', async (status) => {
+    const sink = createHttpSink({
+      url: 'http://127.0.0.1:7090', fetch: (async () => new Response('x', { status })) as typeof fetch,
+      setTimer: () => 0, clearTimer: () => undefined, warn: () => undefined,
+    });
+    sink.push(event(1)); await sink.flush();
+    expect(sink.buffered()).toBe(1);
+  });
+});
+
+describe('observe http sink: one drain at a time', () => {
+  it('a flush called while an earlier chained drain is still running waits for it', async () => {
+    let active = 0;
+    let maxActive = 0;
+    let calls = 0;
+    const gates: ((r: Response | Error) => void)[] = [];
+    const sink = createHttpSink({
+      url: 'http://127.0.0.1:7090',
+      fetch: (() => new Promise<Response>((resolve, reject) => {
+        calls += 1; active += 1; maxActive = Math.max(maxActive, active);
+        gates.push((r) => { active -= 1; if (r instanceof Error) reject(r); else resolve(r); });
+      })) as typeof fetch,
+      setTimer: () => 0, clearTimer: () => undefined, warn: () => undefined,
+    });
+    sink.push(event(1));
+    const p1 = sink.flush(); // fetch 1 is in flight
+    await flushed();
+    const p2 = sink.flush(); // chained behind it
+    gates.shift()!(new TypeError('fetch failed')); // fetch 1 fails: the first drain ends with the event still buffered
+    await flushed();
+    expect(calls).toBe(2); // the second drain is now in flight
+    sink.push(event(2));
+    const p3 = sink.flush(); // must wait for the second drain, not start a third
+    await flushed();
+    expect(calls).toBe(2);
+    expect(maxActive).toBe(1);
+    // Answer everything that is still in flight, one at a time.
+    for (let i = 0; i < 5; i++) { gates.shift()?.(new Response(null, { status: 204 })); await flushed(); }
+    await Promise.all([p1, p2, p3]);
+    expect(maxActive).toBe(1);
+    expect(sink.buffered()).toBe(0);
+  });
+});
+
+describe('observe http sink: leaving the page', () => {
+  it('flushNow hands the buffered events to the beacon in one body and empties the buffer', () => {
+    const sent: { url: string; body: string }[] = [];
+    const sink = createHttpSink({
+      url: 'http://127.0.0.1:7090', beacon: (url, body) => (sent.push({ url, body }), true),
+      fetch: (async () => { throw new Error('no network call'); }) as typeof fetch, setTimer: () => 0, clearTimer: () => undefined, warn: () => undefined,
+    });
+    sink.push(event(1)); sink.push(event(2));
+    sink.flushNow();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe('http://127.0.0.1:7090/events');
+    expect(sent[0]!.body.trim().split('\n').map((l) => JSON.parse(l).target)).toEqual(['t1', 't2']);
+    expect(sink.buffered()).toBe(0);
+    sink.flushNow();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('a beacon the browser refuses falls back to a keepalive fetch; a body over the beacon size goes in parts', async () => {
+    const beacons: string[] = [];
+    const keepalive: { keepalive?: boolean; body: string }[] = [];
+    const sink = createHttpSink({
+      url: 'http://127.0.0.1:7090', beacon: (_u, body) => { beacons.push(body); return beacons.length > 1; },
+      fetch: (async (_u: string, init?: RequestInit) => { keepalive.push({ keepalive: init?.keepalive, body: String(init?.body) }); return new Response(null, { status: 204 }); }) as typeof fetch,
+      setTimer: () => 0, clearTimer: () => undefined, warn: () => undefined,
+    });
+    const big = (n: number) => makeEvent('ui.click', { target: 'x'.repeat(30_000), n }, {});
+    for (let i = 0; i < 4; i++) sink.push(big(i));
+    sink.flushNow();
+    await flushed();
+    expect(beacons.length).toBeGreaterThan(1);
+    expect(keepalive).toEqual([{ keepalive: true, body: beacons[0]! }]);
+    expect(beacons.every((b) => b.length <= 64_000)).toBe(true);
+    expect(sink.buffered()).toBe(0);
   });
 });
