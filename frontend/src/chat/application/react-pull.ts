@@ -168,6 +168,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       if (viewing) for (const s of await deps.store.staleReacts(conv)) ids.add(s.serverId);
       const allKnown = catchUp ? await deps.store.allKnownReactRevs?.(conv) : undefined;
       const known = allKnown ?? await deps.store.knownRevs(conv, [...ids]);
+      // A SIGNAL for a message this device does not store has nothing to refresh: no pull is owed for it.
+      const stored = new Set(known.map((k) => k.msg));
+      for (const [msg, d] of dirty) if (!stored.has(msg)) observe.emit('react.signal_skipped', { conv_id: conv, msg_id: msg, rev: d.rev, reason: 'not_held' });
       // A SIGNAL for a rev this device already holds (its own ACK, an earlier pull) needs no call.
       const msgs = known.filter((k) => {
         const d = dirty.get(k.msg);
@@ -192,6 +195,8 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
           c.throttle = null;
           c.resume = null;
           if (!open.has(conv)) {
+            // The chat left the screen while this pull waited: what it still owed is stale now, and no paint follows.
+            for (const [msg, d] of dirty) observe.emit('react.signal_skipped', { conv_id: conv, msg_id: msg, rev: d.rev, reason: 'chat_closed' });
             await markStale(conv, [...dirty].map(([msg, d]) => ({ msg, rev: d.rev, by: d.by })), me);
             return;
           }
@@ -332,6 +337,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     c.resume?.();
     c.fails = 0;
     const items = [...c.dirty].map(([msg, d]) => ({ msg, rev: d.rev, by: d.by }));
+    for (const i of items) observe.emit('react.signal_skipped', { conv_id: conv, msg_id: i.msg, rev: i.rev, reason: 'chat_closed' });
     c.dirty.clear();
     c.view.clear();
     c.viewing = false;
@@ -370,6 +376,8 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       const items = s.msgs.map((m) => ({ msg: m.msg, rev: m.rev, by: m.by, effect: m.effect, commit: m.commit_ms }));
       for (const i of items) observe.emit('react.signal_recv', { conv_id: s.conv, msg_id: i.msg, rev: i.rev, commit_ms: i.commit });
       if (!open.has(s.conv)) {
+        // Not on screen: the SIGNAL only marks the message stale, so no paint of this rev is owed.
+        for (const i of items) observe.emit('react.signal_skipped', { conv_id: s.conv, msg_id: i.msg, rev: i.rev, reason: 'chat_closed' });
         // R1: not on screen. If a pull of this chat is applying, its answer may clear the mark: it is repeated after.
         const c = chats.get(s.conv);
         if (c?.flight) for (const i of items) c.late.set(i.msg, { rev: i.rev, by: i.by });
