@@ -6,8 +6,8 @@ import type { SyncStorage } from './sync-storage';
 export const HISTORY_PAGE = 50;
 
 /**
- * A history page as the HTTP adapter hands it over (adapters/server/difference-api.ts). Each row carries its full reaction
- * set and `reactionRev` (F8, §8.8); `saveHistory` replaces the stored set with it when newer.
+ * A history page as the HTTP adapter hands it over (adapters/server/difference-api.ts). A row carries no reactions since v11: the
+ * store starts a new row at the chat's react cursor and the counts are already in message_reacts (the log folds unknown messages too).
  */
 export interface HistoryPageIn {
   /** Oldest first. */
@@ -26,8 +26,6 @@ export interface HistorySyncDeps {
   api(): HistoryPort | null;
   /** Only once the page is saved: the window re-reads the conversation. */
   changed(convId: number): void;
-  /** The page's rows once saved, for the react keys they use (an unknown custom react is looked up, §6.5). */
-  reactions?(rows: readonly StoredMessage[]): void;
   log?: { warn(event: string, fields?: object): void };
 }
 
@@ -81,7 +79,6 @@ export function createHistorySync(deps: HistorySyncDeps): HistorySync {
     const short = page.messages.length < HISTORY_PAGE;
     const historyFrom = short || !Number.isFinite(oldest) ? 0 : oldest;
     await deps.store.saveHistory(convId, rows, historyFrom);
-    deps.reactions?.(rows);
     deps.changed(convId);
     return { loaded: rows.length, more: historyFrom !== 0 };
   }

@@ -314,7 +314,7 @@ func TestReactLeavesNothingForTheSweeper(t *testing.T) {
 	svc := appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(st)}) // no fast path
 	res, err := svc.ApplyBatch(ctx, reaction.Actor{User: "alice", Device: "phone"}, 2, []reaction.Item{
 		{ClientReactID: "k-1", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd, Effect: reaction.EffectBig}}, 0)
-	if err != nil || res.Status != appreaction.StatusOK || len(res.Msgs) != 1 || res.Msgs[0].Rev != 1 {
+	if err != nil || res.Status != appreaction.StatusOK || len(res.Ops) != 1 || res.Ops[0].Seq <= 0 {
 		t.Fatalf("react batch = %+v, %v", res, err)
 	}
 	if outboxCount(t, pg) != 0 {

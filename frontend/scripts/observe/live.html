@@ -109,9 +109,8 @@
   .meter i { display: block; height: 100%; background: var(--brand); border-radius: var(--r-full); }
   .lc.bad .meter i { background: var(--bad); } .lc.warn .meter i { background: var(--warn); }
 
-  .cols { display: grid; gap: var(--u3); grid-template-columns: minmax(0, 1fr); align-items: start; }
-  @media (min-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr) 340px; } }
-  .rail { display: grid; gap: var(--u3); min-width: 0; }
+  .cols { display: flex; flex-direction: column; gap: var(--u3); min-width: 0; }
+  .rail { display: flex; flex-direction: column; gap: var(--u3); min-width: 0; }
 
   /* Tap list */
   .seg { display: inline-flex; padding: 2px; background: var(--surface-2); border-radius: var(--r-sm); gap: 2px; }
@@ -120,7 +119,11 @@
   .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
   .seg button[data-f="problems"] .n.hot { color: #fff; background: var(--bad); border-radius: var(--r-full); padding: 0 6px; }
   .card-h .end { margin-left: auto; display: flex; gap: var(--u2); align-items: center; }
-  .list { max-height: calc(100vh - 260px); min-height: 320px; overflow: auto; }
+  /* The tap list scrolls inside its card at a fixed height, so a long run never pushes Load and the rest down the page. */
+  .list { height: clamp(320px, 60vh, 720px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+  .list::-webkit-scrollbar { width: 10px; }
+  .list::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--r-full); border: 2px solid var(--surface); }
+  .list::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
   .row { display: grid; grid-template-columns: 112px 92px minmax(120px, 168px) minmax(0, 1fr) 64px 16px; gap: var(--u3); align-items: center;
     padding: 10px var(--u4); border-bottom: 1px solid var(--divider); cursor: pointer; position: relative; }
   .row:hover { background: var(--surface-2); }
@@ -182,9 +185,10 @@
   .more { padding: var(--u2) var(--u4); color: var(--ink-3); font: 400 12px/16px var(--font-sans); text-align: center; }
 
   /* Rail tiles */
-  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tile { padding: var(--u3) var(--u4); border-bottom: 1px solid var(--divider); min-width: 0; display: grid; gap: 2px; }
-  .tile:nth-child(odd) { border-right: 1px solid var(--divider); }
+  /* As many columns as fit: two on a phone, a full row on a wide screen. Each tile draws its right and bottom
+     divider and overlaps the edge by 1px, so the last column's and last row's dividers are clipped away. */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); overflow: hidden; border-radius: 0 0 var(--r-md) var(--r-md); }
+  .tile { padding: var(--u3) var(--u4); border-right: 1px solid var(--divider); border-bottom: 1px solid var(--divider); margin: 0 -1px -1px 0; min-width: 0; display: grid; gap: 2px; }
   .tile small { color: var(--ink-2); font: 400 12px/16px var(--font-sans); display: flex; align-items: center; gap: 4px; }
   .tile b { font: 500 20px/26px var(--font-cond); font-variant-numeric: tabular-nums; }
   .tile b em { font: 400 12px/16px var(--font-cond); font-style: normal; color: var(--ink-2); margin-left: 2px; }
@@ -195,16 +199,53 @@
   .spark .ar { fill: var(--brand-soft); stroke: none; }
   .tile.warn .spark .ln { stroke: var(--warn); } .tile.bad .spark .ln { stroke: var(--bad); }
   .tile .range { font: 400 11px/14px var(--font-cond); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-  .counts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--u3); padding: var(--u2) var(--u4) var(--u3); font: 400 13px/24px var(--font-cond); }
-  .counts span:nth-child(odd) { color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .counts span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
+  .tiles.stale .tile b, .tiles.stale .spark { opacity: .4; }
+  .card-h .sub.stale { color: var(--warn-ink); background: var(--warn-bg); padding: 1px var(--u2); border-radius: var(--r-full); }
+  /* Events received: one group per family, a bar per event scaled to the busiest event of its family */
+  .card-h .total { margin-left: auto; color: var(--ink-2); font: 400 12px/16px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .fam { padding: var(--u2) var(--u4) var(--u3); border-bottom: 1px solid var(--divider); }
+  .fam:last-child { border-bottom: 0; }
+  .fam-h { display: flex; align-items: baseline; gap: var(--u2); margin-bottom: var(--u1); }
+  .fam-h b { font: 500 12px/16px var(--font-sans); letter-spacing: .02em; text-transform: uppercase; color: var(--ink-2); }
+  .fam-h span { margin-left: auto; font: 500 12px/16px var(--font-cond); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .cnt { display: grid; grid-template-columns: minmax(0, 1fr) 52px; align-items: center; gap: var(--u3); height: 26px; }
+  .cnt .nm { position: relative; min-width: 0; height: 22px; display: flex; align-items: center; padding: 0 var(--u2); border-radius: 6px; overflow: hidden; }
+  .cnt .nm i { position: absolute; inset: 0 auto 0 0; background: var(--brand-soft); border-radius: 6px; }
+  .cnt .nm span { position: relative; font: 400 12px/16px var(--font-mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cnt .nm span em { font-style: normal; color: var(--ink-3); }
+  .cnt b { text-align: right; font: 500 13px/16px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .cnt.bad .nm i { background: var(--bad-bg); } .cnt.bad b, .cnt.bad .nm span { color: var(--bad-ink); }
+  .cnt.warn .nm i { background: var(--warn-bg); }
+
+  /* Transport and errors: a summary strip, then a two-line feed */
+  .sys-sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--divider); }
+  .sys-sum div { padding: var(--u2) var(--u2) var(--u2) var(--u3); display: grid; gap: 0; border-right: 1px solid var(--divider); border-bottom: 1px solid var(--divider); min-width: 0; }
+  .sys-sum div:nth-child(4n) { border-right: 0; }
+  .sys-sum div:nth-last-child(-n+4) { border-bottom: 0; }
+  .sys-sum b { font: 500 18px/22px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .sys-sum small { color: var(--ink-2); font: 400 11px/14px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sys-sum .zero b { color: var(--ink-3); font-weight: 400; }
+  .sys-sum .bad b { color: var(--bad-ink); } .sys-sum .warn b::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); margin-left: 5px; vertical-align: 4px; }
+  .sysl { max-height: 360px; overflow: auto; }
+  .si { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 2px var(--u2); padding: var(--u2) var(--u4); border-bottom: 1px solid var(--divider); }
+  .si:last-child { border-bottom: 0; }
+  .si .i { width: 16px; height: 16px; margin-top: 2px; color: var(--ink-3); }
+  .si.ok .i { color: var(--ok); } .si.warn .i { color: var(--warn); } .si.bad .i { color: var(--bad); } .si.info .i { color: var(--brand-ink); }
+  .si.bad { background: var(--bad-bg); }
+  .si .l { font: 500 13px/20px var(--font-sans); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .si .l small { margin-left: var(--u2); padding: 1px 6px; border-radius: var(--r-full); background: var(--surface-2); color: var(--ink-2); font: 400 11px/16px var(--font-mono); }
+  .si .t { color: var(--ink-3); font: 400 12px/20px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .si .f { grid-column: 2 / -1; color: var(--ink-2); font: 400 11px/16px var(--font-mono); overflow-wrap: anywhere; }
+  .si .f b { font-weight: 400; color: var(--ink); }
+  .sys-none { display: flex; align-items: center; gap: var(--u2); padding: var(--u4); color: var(--ink-2); font: 400 13px/18px var(--font-sans); }
+  .sys-none .i { width: 18px; height: 18px; color: var(--ok); }
   .foot { color: var(--ink-3); font: 400 12px/16px var(--font-sans); }
 
   @media (max-width: 760px) {
     .row { grid-template-columns: auto minmax(0, 1fr) auto 16px; grid-template-areas: "s w tot c" "tl tl tl tl"; row-gap: var(--u2); }
     .row > .tag { grid-area: s; } .row > .time { display: none; } .row > .what { grid-area: w; } .row > .total { grid-area: tot; } .row > .chev { grid-area: c; } .row > .tl { grid-area: tl; padding-bottom: 14px; }
     .ev { grid-template-columns: 84px minmax(0, 1fr); } .ev .d { display: none; } .ev .f { grid-column: 1 / -1; }
-    .list { max-height: none; }
+    .list { height: 70vh; }
     .lc { border-right: 0; border-bottom: 1px solid var(--divider); }
     .lc:first-child, .lc:last-child { border-radius: 0; }
     .lc:last-child { grid-column: 1 / -1; border-bottom: 0; }
@@ -262,8 +303,13 @@
         <div class="tiles" id="queues"></div>
       </section>
       <section class="card" aria-labelledby="c-h">
-        <div class="card-h"><h2 id="c-h">Events received</h2></div>
-        <div class="counts" id="counts"></div>
+        <div class="card-h"><h2 id="c-h">Events received</h2><span class="total" id="counts-total"></span></div>
+        <div id="counts"></div>
+      </section>
+      <section class="card" aria-labelledby="s-h">
+        <div class="card-h"><h2 id="s-h">Transport and errors</h2><span class="total">newest first</span></div>
+        <div class="sys-sum" id="sys-sum"></div>
+        <div class="sysl" id="sys"></div>
       </section>
       <p class="foot">Lost, doubled and not-converged are estimated live from client events. The OKR ledger (<code>scripts/okr/ledger.mjs</code>) also reads the core logs and has the final word.</p>
     </aside>
@@ -273,7 +319,7 @@
 <script>
 (function () {
   'use strict';
-  var TAP_MAX = 500, SHOW_MAX = 200, LOST_MS = 10000, WINDOW_MS = 6000, SLOW_MS = 1000, SPARK_N = 60;
+  var TAP_MAX = 500, SHOW_MAX = 200, LOST_MS = 10000, WINDOW_MS = 6000, SLOW_MS = 1000, SPARK_N = 60, STALE_MS = 10000;
   var EMOJI = { like: '\u{1F44D}', love: '❤️', haha: '\u{1F606}', wow: '\u{1F62E}', sad: '\u{1F622}', angry: '\u{1F621}' };
   var STAGES = [['tap', 'Tap'], ['sent', 'Sent'], ['ack', 'ACK'], ['signal', 'Signal'], ['pull', 'Pull'], ['paint', 'Paint']];
   var ICON = {
@@ -288,9 +334,32 @@
   function icon(k) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + ICON[k] + '</svg>'; }
 
   var taps = new Map();            // op_id -> tap
-  var byMsg = new Map();           // msg_id -> [{kind: signal|paint|skip, dev, rev, t, ev}]
+  var byMsg = new Map();           // run, conversation and message -> signal, paint and skip records
+  var SKEW_MS = 1000;              // a receiver record older than its tap by more than this belongs to something else
   var pulls = new Map();           // device -> [{t, ev}] (pull_start and pull_end)
   var perf = {};                   // device -> {cur, hist: {key: number[]}}
+  var sys = [];                    // the newest events that are not about one tap: {t, dev, run, ev}
+  var SYS_EVENTS = { 'error': 1, 'ws.connect': 1, 'ws.disconnect': 1, 'offline.enter': 1, 'offline.exit': 1, 'replay': 1, 'react.resync_required': 1, 'react.diverged': 1, 'longtask': 1 };
+  var SYS_BAD = { 'error': 1, 'react.diverged': 1 }, SYS_WARN = { 'react.resync_required': 1, 'offline.enter': 1, 'ws.disconnect': 1, 'longtask': 1 };
+  var SYS_MAX = 200;
+  // "Events received" groups: where on the path an event sits. An event not listed goes to Other.
+  var FAMILIES = [
+    ['Send', ['react.tap', 'react.coalesced', 'react.merged_away', 'react.sent', 'react.acked', 'react.refused', 'react.latency', 'resend']],
+    ['Sync', ['react.signal_recv', 'react.signal_skipped', 'react.pull_start', 'react.pull_end', 'react.verify', 'react.converged', 'react.diverged', 'react.resync_required', 'react.restore', 'react.clear_mismatch', 'apply.batch', 'ui.recv']],
+    ['Animation', ['anim.start', 'anim.end', 'worker.render', 'react.effect_play']],
+    ['UI', ['ui.click', 'ui.open_conv', 'ui.send', 'chat_list.update']],
+    ['Transport', ['ws.connect', 'ws.disconnect', 'offline.enter', 'offline.exit', 'replay']],
+    ['Health', ['perf.sample', 'longtask', 'error', 'observe.refused']]
+  ];
+  var FAMILY_OF = {}; FAMILIES.forEach(function (f) { f[1].forEach(function (n) { FAMILY_OF[n] = f[0]; }); });
+  // "Transport and errors": a plain label and a level per event; the summary strip shows these, in this order.
+  var SYS_INFO = {
+    'ws.connect': ['Connected', 'ok'], 'ws.disconnect': ['Disconnected', 'warn'], 'offline.enter': ['Went offline', 'warn'],
+    'offline.exit': ['Back online', 'ok'], 'replay': ['Replayed queue', 'info'], 'longtask': ['Long task', 'warn'],
+    'react.resync_required': ['Resync required', 'warn'], 'error': ['Error', 'bad'], 'react.diverged': ['Diverged', 'bad']
+  };
+  var SYS_SUMMARY = [['ws.connect', 'Connects'], ['ws.disconnect', 'Drops'], ['offline.enter', 'Offline'], ['replay', 'Replays'],
+    ['longtask', 'Long tasks'], ['react.resync_required', 'Resyncs'], ['error', 'Errors'], ['react.diverged', 'Diverged']];
   var counts = {};
   var filter = 'all', expanded = new Set(), paused = false, mode = 'connecting';
   var deviceSel = document.getElementById('device'), runSel = document.getElementById('run');
@@ -331,7 +400,15 @@
     }).join('');
     if (deviceSel.innerHTML !== html) { deviceSel.innerHTML = html; deviceSel.value = pick; }
   }
-  function pushMsg(msg, rec) { if (!has(msg)) return; var a = byMsg.get(msg); if (!a) byMsg.set(msg, a = []); a.push(rec); if (a.length > 400) a.shift(); }
+  function msgKey(run, conv, msg) { return JSON.stringify([run || '', conv, msg]); }
+  function pushMsg(rec) {
+    var ev = rec.ev;
+    if (!has(ev.msg_id)) return;
+    var key = msgKey(ev.run_id, ev.conv_id, ev.msg_id), a = byMsg.get(key);
+    if (!a) byMsg.set(key, a = []);
+    a.push(rec);
+    if (a.length > 400) a.shift();
+  }
 
   // ---- ingest ----
   function onEvent(ev) {
@@ -360,6 +437,10 @@
           x.evs.push({ t: t, dev: dev, ev: ev });
           if (ev.status === undefined || ev.status === 'OK') {
             var revs = pairsOf(ev.revs);
+            if (Array.isArray(ev.seqs)) {
+              var matched = ev.seqs.find(function (p) { return Array.isArray(p) && p[0] === op && has(p[1]); });
+              revs = matched ? revs.filter(function (p) { return p[1] === matched[1]; }) : [];
+            }
             if (x.msg === null && revs.length) x.msg = revs[0][0];
             revs.forEach(function (p) { if (p[0] === x.msg) x.revs.add(p[1]); });
             if (x.ack === null) x.ack = t;
@@ -367,37 +448,49 @@
           else x.rejected = String(ev.status);
         });
         break;
+      case 'react.latency': case 'resend':
+        tap = taps.get(ev.op_id); if (tap) tap.evs.push({ t: t, dev: dev, ev: ev });
+        break;
+      case 'react.refused':
+        opsOf(ev.op_ids).forEach(function (op) { var x = taps.get(op); if (x) x.evs.push({ t: t, dev: dev, ev: ev }); });
+        break;
       case 'react.merged_away':
         tap = taps.get(ev.op_id); if (tap) { tap.merged = true; tap.evs.push({ t: t, dev: dev, ev: ev }); }
         break;
-      case 'react.signal_recv': pushMsg(ev.msg_id, { kind: 'signal', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
-      case 'react.converged': pushMsg(ev.msg_id, { kind: 'paint', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
-      case 'react.signal_skipped': pushMsg(ev.msg_id, { kind: 'skip', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.signal_recv': pushMsg({ kind: 'signal', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.converged': pushMsg({ kind: 'paint', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.signal_skipped': pushMsg({ kind: 'skip', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.diverged': pushMsg({ kind: 'diverged', dev: dev, rev: ev.server_rev, t: t, ev: ev }); break;
       case 'react.pull_start': case 'react.pull_end':
         var p = pulls.get(dev); if (!p) pulls.set(dev, p = []); p.push({ t: t, ev: ev }); if (p.length > 400) p.shift();
         break;
       default:
     }
+    if (SYS_EVENTS[ev.event]) { sys.push({ t: t, dev: dev, run: ev.run_id || '', ev: ev }); if (sys.length > SYS_MAX) sys.shift(); }
     schedule();
   }
 
-  var PERF_KEYS = ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95'];
+  var PERF_KEYS = ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95', 'loop_lag_ms'];
   function mergePerf(dev, ev) {
-    var s = perf[dev] || (perf[dev] = { cur: {}, hist: {}, at: 0 });
+    var s = perf[dev] || (perf[dev] = { dev: dev, cur: {}, hist: {}, at: 0 });
     function put(k, v) { if (!has(v)) return; s.cur[k] = v; var h = s.hist[k] || (s.hist[k] = []); h.push(v); if (h.length > SPARK_N) h.shift(); }
     PERF_KEYS.forEach(function (k) { put(k, ev[k]); });
     if (ev.cpu) Object.keys(ev.cpu).forEach(function (k) { put('cpu_' + k, ev.cpu[k]); });
+    if (ev.dal_q) { put('dal_depth', ev.dal_q.depth); put('dal_oldest_ms', ev.dal_q.oldest_ms); }
     if (ev.react_q) { put('rq_pending', ev.react_q.pending); put('rq_inflight', ev.react_q.inflight); }
     if (ev.send_q) { put('sq_pending', ev.send_q.pending); put('sq_inflight', ev.send_q.inflight); if (has(ev.send_q.cap)) s.cur.sq_cap = ev.send_q.cap; }
-    s.at = Date.now();
+    // When the device sent it, not when it arrived: on connect the collector replays old events, and a device that closed
+    // minutes ago must not look live.
+    s.at = Math.max(s.at, tsOf(ev));
   }
 
   // ---- derive one tap's stages and verdict ----
   function derive(x, now) {
     var rev = x.revs.size ? Math.min.apply(null, Array.from(x.revs)) : null;
     var devs = new Map(), extra = [];
+    var recs = (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).filter(function (r) { return r.t >= x.t0 - SKEW_MS; });
     if (rev !== null) {
-      (byMsg.get(x.msg) || []).forEach(function (r) {
+      recs.forEach(function (r) {
         if (!has(r.rev) || r.rev < rev || r.dev === x.dev) return; // the sender's own records are not convergence
         var d = devs.get(r.dev); if (!d) devs.set(r.dev, d = {});
         if (!d[r.kind] || r.t < d[r.kind].t) d[r.kind] = r;
@@ -406,14 +499,15 @@
         if (!d.signal) return;
         var list = pulls.get(dev) || [];
         for (var i = 0; i < list.length; i++) {
-          if (list[i].ev.event === 'react.pull_start' && list[i].t >= d.signal.t) {
+          if (list[i].ev.event === 'react.pull_start' && list[i].t >= d.signal.t && sameChat(list[i].ev)) {
             d.pull = list[i];
-            for (var j = i + 1; j < list.length; j++) if (list[j].ev.event === 'react.pull_end') { d.pullEnd = list[j]; break; }
+            for (var j = i + 1; j < list.length; j++) if (list[j].ev.event === 'react.pull_end' && sameChat(list[j].ev)) { d.pullEnd = list[j]; break; }
             break;
           }
         }
       });
     }
+    function sameChat(ev) { return (ev.run_id || '') === x.run && ev.conv_id === x.conv; }
     var signalled = [], owed = [], painted = [], skipped = [];
     devs.forEach(function (d, dev) {
       if (!d.signal && !d.paint) return;
@@ -430,11 +524,14 @@
     var doubled = x.revs.size > 1;
     var notConv = owed.length > painted.length && now - since > WINDOW_MS;
     var slow = convMs !== null && convMs > SLOW_MS;
+    // A device that reported react.diverged for this message at (or past) this op's rev kept a state the server does not hold.
+    var diverged = recs.filter(function (r) { return r.kind === 'diverged' && (rev === null || r.rev >= rev); });
     var inflight = !lost && !x.merged && !x.rejected && (x.ack === null || owed.length > painted.length && !notConv);
 
     var v;
     if (lost) v = { level: 'bad', label: 'Lost', why: 'Tapped ' + ms(now - x.t0) + ' ago and never got an OK ACK' + (x.sends ? ' (' + x.sends + ' send' + (x.sends > 1 ? 's' : '') + ')' : ', and was never sent') + '.' };
     else if (doubled) v = { level: 'bad', label: 'Doubled', why: 'One op was committed at ' + x.revs.size + ' revs of message ' + x.msg + ' (' + Array.from(x.revs).join(', ') + ').' };
+    else if (diverged.length) v = { level: 'bad', label: 'Diverged', why: shortDev(diverged[0].dev) + ' still showed rev ' + diverged[0].ev.local_rev + ' of message ' + x.msg + ' after the server was at ' + diverged[0].ev.server_rev + ' (checked by a verify pull).' };
     else if (notConv) v = { level: 'bad', label: 'Not converged', why: (owed.length - painted.length) + ' of ' + owed.length + ' signalled device' + (owed.length > 1 ? 's' : '') + ' did not paint rev ' + rev + ' within 6 s of the ACK.' };
     else if (x.rejected) v = { level: 'warn', label: 'Rejected', why: 'The core answered ' + x.rejected + '.' };
     else if (x.retries) v = { level: 'warn', label: 'Retried ×' + x.retries, why: 'The CS answered RETRY ' + x.retries + ' time' + (x.retries > 1 ? 's' : '') + ' before the OK ACK.' };
@@ -505,7 +602,10 @@
       if (i > 0) {
         var gap = t !== null && prev !== null && cls !== 'skip' ? t - prev : null;
         var slow = gap !== null && gap > SLOW_MS;
-        h.push('<span class="gap ' + (gap !== null ? (slow ? 'slow' : 'done') : '') + '">' + (gap !== null ? '<em>' + ms(gap) + '</em>' : '') + '</span>');
+        // ACK and SIGNAL leave the server after the same commit, so another device's SIGNAL can land a few ms before this
+        // device's ACK: a negative gap is that overlap, not time running backwards.
+        var text = gap === null ? '' : gap < 0 ? '<em title="' + s[1] + ' came ' + ms(-gap) + ' before ' + STAGES[i - 1][1] + ' (both follow the same commit)">≈ 0</em>' : '<em>' + ms(gap) + '</em>';
+        h.push('<span class="gap ' + (gap !== null ? (slow ? 'slow' : 'done') : '') + '">' + text + '</span>');
       }
       var label = s[1];
       if (k === 'paint' && r.owed > 1) label += ' ' + r.painted + '/' + r.owed;
@@ -568,8 +668,15 @@
     var best = null; Object.keys(perf).forEach(function (k) { if (!best || perf[k].at > best.at) best = perf[k]; });
     return best || { cur: {}, hist: {} };
   }
+  function ago(v) { var s = Math.round(v / 1000); return s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h'; }
   function renderRail() {
-    var s = currentPerf(), c = s.cur;
+    var s = currentPerf(), c = s.cur, now = Date.now();
+    // A device that stopped sampling (closed, or a finished test) keeps its last numbers, greyed, with how long ago they were true.
+    var stale = s.at > 0 && now - s.at > STALE_MS;
+    var who = s.dev ? shortDev(s.dev) + ' · ' : '';
+    ['load', 'queues'].forEach(function (id) { $(id).classList.toggle('stale', stale); });
+    $('load-sub').textContent = who + (stale ? 'not live: last sample ' + ago(now - s.at) + ' ago' : 'last 60 samples');
+    $('load-sub').classList.toggle('stale', stale);
     var fpsCls = has(c.fps) ? (c.fps < 30 ? 'bad' : c.fps < 50 ? 'warn' : '') : '';
     $('load').innerHTML =
       tile(s, 'cpu_main', 'CPU main', '%') + tile(s, 'cpu_renderer', 'CPU renderer', '%') +
@@ -579,13 +686,48 @@
       tile(s, 'long_tasks', 'Long tasks', '/s', has(c.long_tasks) && c.long_tasks > 0 ? 'warn' : '', 0) +
       tile(s, 'tap_to_paint_p95', 'Tap to paint p95', 'ms', has(c.tap_to_paint_p95) && c.tap_to_paint_p95 > 100 ? 'warn' : '', 0) +
       tile(s, 'receive_p95', 'Receive p95', 'ms', has(c.receive_p95) && c.receive_p95 > 500 ? 'warn' : '', 0) +
-      tile(s, 'event_p95', 'Event p95', 'ms', '', 0);
+      tile(s, 'event_p95', 'Event p95', 'ms', '', 0) +
+      tile(s, 'loop_lag_ms', 'Loop lag', 'ms', has(c.loop_lag_ms) && c.loop_lag_ms > 200 ? 'bad' : has(c.loop_lag_ms) && c.loop_lag_ms > 50 ? 'warn' : '', 0);
     var full = has(c.sq_pending) && has(c.sq_cap) && c.sq_pending >= c.sq_cap;
     $('queues').innerHTML =
       tile(s, 'rq_pending', 'React pending', '', '', 0) + tile(s, 'rq_inflight', 'React in flight', '', '', 0) +
-      tile(s, 'sq_pending', 'Send pending', '', full ? 'bad' : '', 0, has(c.sq_cap) ? '<em>/ ' + c.sq_cap + '</em>' : '') + tile(s, 'sq_inflight', 'Send in flight', '', '', 0);
-    var names = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); });
-    $('counts').innerHTML = names.length ? names.map(function (k) { return '<span title="' + esc(k) + '">' + esc(k) + '</span><span>' + counts[k] + '</span>'; }).join('') : '<span>No events yet</span><span></span>';
+      tile(s, 'sq_pending', 'Send pending', '', full ? 'bad' : '', 0, has(c.sq_cap) ? '<em>/ ' + c.sq_cap + '</em>' : '') + tile(s, 'sq_inflight', 'Send in flight', '', '', 0) +
+      tile(s, 'dal_depth', 'DAL writes waiting', '', '', 0) + tile(s, 'dal_oldest_ms', 'DAL oldest wait', 'ms', has(c.dal_oldest_ms) && c.dal_oldest_ms > 200 ? 'warn' : '', 0);
+    renderCounts();
+  }
+
+  function renderCounts() {
+    var groups = {}, all = 0;
+    Object.keys(counts).forEach(function (k) { var f = FAMILY_OF[k] || 'Other'; (groups[f] || (groups[f] = [])).push(k); all += counts[k]; });
+    $('counts-total').textContent = all ? all.toLocaleString() + ' total' : '';
+    var order = FAMILIES.map(function (f) { return f[0]; }).concat(['Other']).filter(function (f) { return groups[f]; });
+    if (!order.length) { $('counts').innerHTML = '<div class="empty">No events yet.</div>'; return; }
+    $('counts').innerHTML = order.map(function (f) {
+      var names = groups[f].sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); });
+      var top = counts[names[0]], sum = names.reduce(function (s, k) { return s + counts[k]; }, 0);
+      return '<div class="fam"><div class="fam-h"><b>' + f + '</b><span>' + sum.toLocaleString() + '</span></div>' + names.map(function (k) {
+        var dot = k.indexOf('.'), name = dot > 0 ? '<em>' + esc(k.slice(0, dot + 1)) + '</em>' + esc(k.slice(dot + 1)) : esc(k);
+        var cls = SYS_BAD[k] ? ' bad' : SYS_WARN[k] ? ' warn' : '';
+        return '<div class="cnt' + cls + '" title="' + esc(k) + ': ' + counts[k] + '"><span class="nm"><i style="width:' + Math.max(2, Math.round(counts[k] / top * 100)) + '%"></i><span>' + name + '</span></span><b>' + counts[k].toLocaleString() + '</b></div>';
+      }).join('') + '</div>';
+    }).join('');
+  }
+
+  function renderSys(dev, run) {
+    var shown = sys.filter(function (e) { return (!dev || e.dev === dev) && (!run || e.run === run); }).slice(-30).reverse();
+    // The strip counts every such event received since the page opened (all devices and runs); the feed follows the filters.
+    $('sys-sum').innerHTML = SYS_SUMMARY.map(function (s) {
+      var n = counts[s[0]] || 0, lvl = SYS_INFO[s[0]][1];
+      var cls = n === 0 ? 'zero' : lvl === 'bad' ? 'bad' : lvl === 'warn' ? 'warn' : '';
+      return '<div class="' + cls + '" title="' + esc(s[0]) + '"><b>' + n.toLocaleString() + '</b><small>' + s[1] + '</small></div>';
+    }).join('');
+    $('sys').innerHTML = shown.length ? shown.map(function (e) {
+      var info = SYS_INFO[e.ev.event] || [e.ev.event, 'info'], lvl = info[1];
+      var ic = lvl === 'ok' ? 'ok' : lvl === 'bad' ? 'bad' : lvl === 'warn' ? 'warn' : 'info';
+      var f = fields(e.ev);
+      return '<div class="si ' + lvl + '">' + icon(ic) + '<span class="l" title="' + esc(e.ev.event) + '">' + esc(info[0]) + '<small title="' + esc(e.dev) + '">' + esc(shortDev(e.dev)) + '</small></span>' +
+        '<span class="t">' + clock(e.t) + '</span>' + (f ? '<span class="f">' + f + '</span>' : '') + '</div>';
+    }).join('') : '<div class="sys-none">' + icon('ok') + 'Nothing unusual yet: no errors, disconnects or divergences.</div>';
   }
 
   function render() {
@@ -594,6 +736,7 @@
     renderDevices();
     renderLedger(rows, now);
     renderRail();
+    renderSys(dev, run);
     var problems = rows.filter(function (r) { return r.v.level === 'bad' || r.v.level === 'warn'; });
     var inflight = rows.filter(function (r) { return r.v.level === 'wait'; });
     $('n-all').textContent = rows.length;
@@ -729,6 +872,15 @@
       });
     }
     var start = Date.now() - 52000;
+    // Transport and errors: a drop and the way back, a resync after a pruned log, one divergence, an uncaught error.
+    at(start + 9000, DEVS[1], 'ws.disconnect', { reason: 'offline' });
+    at(start + 9000, DEVS[1], 'offline.enter', { queued_ops: 2 });
+    at(start + 16000, DEVS[1], 'ws.connect', { reason: 'reconnect' });
+    at(start + 16000, DEVS[1], 'offline.exit', { duration: 7000, queued_ops: 3 });
+    at(start + 16600, DEVS[1], 'replay', { n_ops: 3, outcome: 'sent' });
+    at(start + 24000, DEVS[0], 'react.resync_required', { conv_id: CONV, since: 6, log_start_seq: 40, last_seq: 90 });
+    at(start + 31000, DEVS[1], 'react.diverged', { conv_id: CONV, msg_id: 1138, local_rev: 2, server_rev: 3 });
+    at(start + 38000, DEVS[0], 'error', { type: 'window_error', component: 'renderer', retryable: false, stack_hash: '9c1d03aa' });
     var SEED = ['ok', 'ok', 'retry', 'ok', 'skip', 'ok', 'ok', 'slow', 'ok', 'merged', 'ok', 'ok', 'lost', 'ok', 'ok', 'skip', 'ok', 'never', 'ok', 'ok', 'doubled', 'ok', 'ok', 'retry', 'ok', 'ok', 'skip', 'ok', 'ok', 'ok', 'slow', 'ok', 'ok', 'ok'];
     SEED.forEach(function (k, i) { sim(start + i * 1400, k); });
     for (var i = 0; i < 52; i++) perfAt(start + i * 1000, i);

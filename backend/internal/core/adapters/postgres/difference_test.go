@@ -94,20 +94,14 @@ func TestDifferenceExpandsRange(t *testing.T) {
 	}
 }
 
-// TestDifferenceLogKinds: a message carries its reactions and reaction_revision (F8), a recall
-// carries its own row (kind recall, ref_seq), and a member update carries the conversation as it
-// is now with its active members and the join point (G1).
+// TestDifferenceLogKinds: message rows contain message state, a recall carries its own row
+// (kind recall, ref_seq), and a member update carries the conversation as it is now (G1).
 func TestDifferenceLogKinds(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetConvs(t, st, 7202)
 	addMembers(t, st, 7202, "alice", "df-bob")
 	sendN(t, st, 7202, 0, 2) // df-bob pts 1, 2
-	// df-bob's react on message 2, as a react batch leaves it in message_reactions (no log row here).
-	exec(t, `INSERT INTO users (user_id, display_name) VALUES ('df-bob', 'df-bob') ON CONFLICT DO NOTHING`)
-	exec(t, `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
-	         VALUES (7202, 2, 'df-bob', 'like', '00000000-0000-7000-8000-000000000001', 1)`)
-	exec(t, `UPDATE messages SET reaction_revision = 1 WHERE conv_id = 7202 AND server_id = 2`)
 	rc := ptsMsg(7202, 3, "df-rc")
 	rc.Body, rc.Kind, rc.RefSeq = "", proto.KindRecall, 1
 	_, _, err := st.Append(ctx, rc) // pts 3
@@ -122,9 +116,8 @@ func TestDifferenceLogKinds(t *testing.T) {
 		t.Fatalf("page = %+v, want 3 updates", page)
 	}
 	m := page.Updates[0]
-	if m.Kind != UpdateMessage || m.Message == nil || m.Message.ReactionRevision < 1 || len(m.Message.Reactions) != 1 ||
-		m.Message.Reactions[0] != (chat.Reaction{User: "df-bob", ReactKey: m.Message.Reactions[0].ReactKey, Count: 1}) {
-		t.Fatalf("message update = %+v (message %+v), want server_id 2 with df-bob's react and its revision", m, m.Message)
+	if m.Kind != UpdateMessage || m.Message == nil || m.Message.ServerID != 2 || m.Message.Body == "" {
+		t.Fatalf("message update = %+v (message %+v), want server_id 2 with message state", m, m.Message)
 	}
 	r := page.Updates[1]
 	if r.Kind != UpdateRecall || r.ServerID != 3 || r.Message == nil || r.Message.Kind != proto.KindRecall || r.Message.RefSeq != 1 {
@@ -341,8 +334,8 @@ func TestDifferenceClientAhead(t *testing.T) {
 }
 
 // TestSignalNotStoredNotInDifference (v10): a react is not in the pts log. After bob reacts, alice's
-// getDifference has no update and her pts did not move: the message rows alone carry the reaction
-// (history's reactions and reaction_revision), and other devices learn from the REACT_SIGNAL.
+// getDifference has no update and her pts did not move: the reaction is two rows of the react log
+// (react_ops), and other devices learn from the REACT_SIGNAL.
 func TestSignalNotStoredNotInDifference(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
@@ -354,8 +347,8 @@ func TestSignalNotStoredNotInDifference(t *testing.T) {
 		{ClientReactID: "df-r1", ServerID: 2, ReactKey: "like", Op: reaction.OpAdd},
 		{ClientReactID: "df-r2", ServerID: 2, ReactKey: "heart", Op: reaction.OpAdd, Effect: reaction.EffectBig}})
 	must(t, err)
-	if !out.Changed || out.State == nil || out.State.Rev != 2 {
-		t.Fatalf("outcome = %+v, want two changes at rev 2", out)
+	if len(out.Ops) != 2 || out.Ops[0].Seq <= 0 || out.Ops[1].Seq <= out.Ops[0].Seq || out.Signal == nil || out.Signal.Seq != out.Ops[1].Seq {
+		t.Fatalf("outcome = %+v, want two ok ops and a signal at the highest seq", out)
 	}
 
 	page, err := st.Difference(ctx, "alice", 2, 10)
@@ -369,20 +362,14 @@ func TestSignalNotStoredNotInDifference(t *testing.T) {
 	}
 }
 
-// TestTooFarHistoryCarriesReactions (F8): a device that is too far behind rebuilds from the snapshot
-// and history, and each history row carries the message's reaction rows and its reaction_rev, so it
-// shows the right counts without the react updates it missed.
-func TestTooFarHistoryCarriesReactions(t *testing.T) {
+// TestTooFarHistoryCarriesMessages: a device that is too far behind rebuilds from the snapshot
+// and history; reaction state is restored separately from the reaction log.
+func TestTooFarHistoryCarriesMessages(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	resetConvs(t, st, 7204)
 	addMembers(t, st, 7204, "alice", "df-bob")
 	sendN(t, st, 7204, 0, 2)
-	_, err := NewFrames(st.Pool).ApplyMessage(ctx, reaction.Actor{User: "df-bob", Device: "pc"}, 7204, 1, []reaction.Item{
-		{ClientReactID: "tf-1", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd},
-		{ClientReactID: "tf-2", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd}})
-	must(t, err)
-
 	page, err := st.Difference(ctx, "alice", 0, 10)
 	must(t, err)
 	var head int64
@@ -398,8 +385,7 @@ func TestTooFarHistoryCarriesReactions(t *testing.T) {
 	}
 	rows, err := st.History(ctx, 7204, 0, 50)
 	must(t, err)
-	if len(rows) != 2 || rows[0].ReactionRevision != 2 || fmt.Sprint(rows[0].Reactions) != fmt.Sprint([]chat.Reaction{{User: "df-bob", ReactKey: "like", Count: 2}}) ||
-		rows[1].ReactionRevision != 0 || len(rows[1].Reactions) != 0 {
-		t.Fatalf("history = %+v, want message 1 with bob's 2 likes at rev 2 and message 2 bare", rows)
+	if len(rows) != 2 || rows[0].ServerID != 1 || rows[1].ServerID != 2 {
+		t.Fatalf("history = %+v, want messages 1 and 2", rows)
 	}
 }

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
 import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from '../utils/rail-rows';
+import { useChatListObserve } from '../hooks/useChatListObserve';
 import { LoadingState } from './LoadingState';
 import { ReactIcon } from './ReactIcon';
 
@@ -81,6 +82,7 @@ const latestTime = (c: RailRow) => (c.lastReact ? Math.max(c.lastTs ?? 0, c.last
 /** The conversation list both apps draw: a search box with New chat, the All / Unread / Groups tabs, then the rows or the search hits. */
 export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, presence }: ConversationRailProps) {
   const [tab, setTab] = useState<RailTab>('all');
+  useChatListObserve(rows);
   const shown = rows === null ? null : filterRows(rows, tab);
   return (
     <nav aria-label="Conversations">
@@ -139,23 +141,10 @@ export function ConversationRail({ rows, selected, onSelect, onNew, creating, se
                     <span data-testid="react-line">{c.lastReact.by} reacted to your message</span>
                   </span>
                 ) : c.preview && <span className="chat-conv-preview">{c.preview}</span>}
-                {(c.unread > 0 || (c.reactUnread !== undefined && c.reactUnread > 0)) && (
+                {c.unread > 0 && (
                   <span className="chat-conv-badges">
-                    {c.unread > 0 && (
-                      <>
-                        <span className="chat-unread" aria-hidden="true">{unreadText(c.unread)}</span>
-                        <span className="sr-only">{c.unread} unread</span>
-                      </>
-                    )}
-                    {c.reactUnread !== undefined && c.reactUnread > 0 && (
-                      <>
-                        <span className="chat-react-badge" aria-hidden="true" data-testid="react-badge">
-                          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-8-5.4-8-11a4.6 4.6 0 0 1 8-3 4.6 4.6 0 0 1 8 3c0 5.6-8 11-8 11z" /></svg>
-                          {unreadText(c.reactUnread)}
-                        </span>
-                        <span className="sr-only">{c.reactUnread} unread {c.reactUnread === 1 ? 'reaction' : 'reactions'}</span>
-                      </>
-                    )}
+                    <span className="chat-unread" aria-hidden="true">{unreadText(c.unread)}</span>
+                    <span className="sr-only">{c.unread} unread</span>
                   </span>
                 )}
                 {c.kind === 'direct' && c.peer !== null && presence?.has(c.peer) && (

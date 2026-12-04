@@ -66,12 +66,12 @@ describe('multi-react on the desktop', () => {
     await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledTimes(1), { timeout: 2_000 });
     const id = api.chat.reactBatch.mock.calls[0]![0].ops[0]!.client_react_id;
     // An ACK for ids this lane does not have in flight is not this one's.
-    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 9, ids: ['zz'], status: 'OK', msgs: [{ msg: 1, rev: 9, counts: { heart: 7 }, mine: [] }] } }));
+    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 9, ids: ['zz'], status: 'OK', seqs: [{ clientReactId: 'zz', seq: 9 }] } }));
     expect(chip()?.textContent).toBe('3');
-    // The ACK carries the counts (the store has them): the +1 stays until the page has read the new rev.
-    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 1, ids: [id], status: 'OK', msgs: [{ msg: 1, rev: 5, counts: { heart: 3 }, mine: ['heart'] }] }, applied: [{ msg: 1, applied: true }] }));
+    // The ACK names the op's log seq and carries no counts: the +1 stays until the page has read the message at that seq.
+    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 1, ids: [id], status: 'OK', seqs: [{ clientReactId: id, seq: 5 }] } }));
     expect(chip()?.textContent).toBe('3');
-    // The page reads the new set with rev 5: the overlay goes, the count is the database's.
+    // The log pull applied my row: the page reads the message at seq 5, the overlay goes, the count is the database's.
     api.chat.messages.mockResolvedValue(page([msg(1, { reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }, { userId: 'bob', reactKey: 'heart', count: 1 }], pending: false, failed: false }, reactionRev: 5 })]));
     act(() => fakeDesktop.emit('chatChanged', { convId: 1 }));
     await waitFor(() => expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('confirmed'));
@@ -96,7 +96,7 @@ describe('multi-react on the desktop', () => {
     expect(chip()?.textContent).toBe('3');
     await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledTimes(1), { timeout: 2_000 });
     const id = api.chat.reactBatch.mock.calls[0]![0].ops[0]!.client_react_id;
-    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 1, ids: [id], status: 'OK', msgs: [], rejected: [{ client_react_id: id, code: 'unknown_message' }] } }));
+    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 1, ids: [id], status: 'OK', seqs: [], rejected: [{ client_react_id: id, code: 'unknown_message' }] } }));
     await waitFor(() => expect(chip()?.textContent).toBe('2'));
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('confirmed');
   });

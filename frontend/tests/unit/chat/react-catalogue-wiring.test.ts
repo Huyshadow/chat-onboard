@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactRecord } from '../../../src/shared/domain/chat-domain';
 import type { ReactCatalogue } from '../../../src/chat/application/react-catalogue';
-import type { Update } from '../../../src/chat/application/inbound-queue';
 import type { Engine } from '../../../src/chat/adapters/server/engine';
 import { wireReactCatalogue } from '../../../src/chat/react-catalogue';
 
@@ -30,24 +29,5 @@ describe('the react catalogue on the connection (spec §6.5)', () => {
     engine.onConnected({} as never);
     expect(catalogue.sync).toHaveBeenCalledTimes(2);
     expect(own).toHaveBeenCalledTimes(2);
-  });
-
-  it('asks about every react key a page of updates shows (message updates with reactions)', () => {
-    const catalogue = fakeCatalogue();
-    const wiring = wireReactCatalogue({ catalogue, log: quiet });
-    wiring.updates([
-      { kind: 'message', convId: 7, message: { serverId: 1, reactionRev: 3, reactions: [{ userId: 'alice', reactKey: 'custom-x', count: 2 }] } },
-      { kind: 'message', convId: 7, message: { serverId: 2, reactionRev: 1, reactions: [{ userId: 'carol', reactKey: 'like', count: 1 }] } },
-      { kind: 'message', convId: 7, message: { serverId: 3 } },
-    ] as unknown as Update[]);
-    expect(catalogue.need.mock.calls.map(([k]) => k)).toEqual(['custom-x', 'like']);
-  });
-
-  it('asks about every react key of a history page', () => {
-    const catalogue = fakeCatalogue();
-    wireReactCatalogue({ catalogue, log: quiet }).rows([
-      { reactions: [{ userId: 'alice', reactKey: 'custom-y', count: 1 }] }, {},
-    ]);
-    expect(catalogue.need.mock.calls.map(([k]) => k)).toEqual(['custom-y']);
   });
 });

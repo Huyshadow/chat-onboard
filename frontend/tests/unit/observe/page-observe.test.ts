@@ -21,7 +21,6 @@ describe('lane queue counts (the live page\'s react_q)', () => {
       pending: createPendingReacts(memoryStorage(), 'k'),
       now: () => 1_800_000_000_000 + clock.now(), random: () => 0.5, setTimer: clock.schedule,
       transmit: () => true, mine: () => new Set(),
-      applyAck: async (_c, msgs) => msgs.map((m) => ({ msg: m.msg, applied: true })),
       pull: async () => undefined, overlayChanged: () => undefined, newId: () => `r${++n}`,
     });
     expect(lane.counts()).toEqual({ pending: 0, inflight: 0 });
@@ -30,7 +29,7 @@ describe('lane queue counts (the live page\'s react_q)', () => {
     expect(lane.counts()).toEqual({ pending: 2, inflight: 0 });
     clock.advance(REACT_FLUSH_MS);
     expect(lane.counts()).toEqual({ pending: 0, inflight: 2 });
-    await lane.onAck({ conv: 1, ids: ['r1', 'r2'], status: 'OK', msgs: [{ msg: 100, rev: 2, counts: { '👍': 1, '❤': 1 }, mine: ['👍', '❤'] }] });
+    lane.onAck({ conv: 1, ids: ['r1', 'r2'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 100 }, { clientReactId: 'r2', seq: 101 }] });
     expect(lane.counts()).toEqual({ pending: 0, inflight: 0 });
   });
 });
@@ -90,6 +89,25 @@ describe('ui.send', () => {
     sub.engineReady({ last: 0, serverOffset: 0, unsent: [] });
     expect(sub.counts().inflight).toBe(1);
     expect(MAX_PENDING_PER_CHAT).toBe(50);
+  });
+
+  it('a send refused as too fast: react.refused {conv_id, op_ids: [], reason: too_fast, retry_after_ms: 0, q}', () => {
+    const t = submission({ afterPaint: false });
+    t.sub.sendState(5, MAX_PENDING_PER_CHAT);
+    expect(t.sub.submit({ convId: 5, body: 'secret' })).toEqual({ ok: false, reason: 'too_fast' });
+    expect(rows.filter((r) => r.event === 'react.refused')).toEqual([
+      { event: 'react.refused', conv_id: 5, op_ids: [], reason: 'too_fast', retry_after_ms: 0, q: MAX_PENDING_PER_CHAT },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain('secret');
+  });
+
+  it('a file pick refused as too fast is the same row', () => {
+    const t = submission({ afterPaint: false });
+    t.sub.sendState(7, MAX_PENDING_PER_CHAT + 2);
+    expect(t.sub.reserve(7)).toEqual({ ok: false, reason: 'too_fast' });
+    expect(rows.filter((r) => r.event === 'react.refused')).toEqual([
+      { event: 'react.refused', conv_id: 7, op_ids: [], reason: 'too_fast', retry_after_ms: 0, q: MAX_PENDING_PER_CHAT + 2 },
+    ]);
   });
 
   it('without an observer nothing is emitted and nothing breaks', async () => {
@@ -165,5 +183,31 @@ describe('the page sink on pagehide', () => {
     const { observer, listeners } = rig('');
     expect(observer.observe).toBeUndefined();
     expect(listeners.size).toBe(0);
+  });
+});
+
+describe('the page observer watches uncaught errors', () => {
+  const rig = (search: string | undefined) => {
+    const listeners = new Map<string, (e: unknown) => void>();
+    const errors = { addEventListener: (type: string, fn: (e: unknown) => void) => { listeners.set(type, fn); }, removeEventListener: () => undefined };
+    const sunk: { event: string; [k: string]: unknown }[] = [];
+    const observer = createPageObserver(search, {
+      errors: errors as never,
+      sink: { beacon: () => true, fetch: (async () => new Response(null, { status: 204 })) as typeof fetch, setTimer: () => 0, clearTimer: () => undefined, warn: () => undefined },
+    });
+    return { observer, listeners, sunk };
+  };
+
+  it('on: a window error becomes an `error` event of the page; off: nothing is listened to', () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const off = rig('');
+    expect(off.listeners.size).toBe(0);
+    const on = rig('?observe=1&run_id=r1');
+    expect([...on.listeners.keys()].sort()).toEqual(['error', 'unhandledrejection']);
+    on.listeners.get('error')!({ error: Object.assign(new Error('secret words'), { stack: 'Error: secret words\n    at f (a.js:1:1)' }) });
+    const line = JSON.parse(String(debug.mock.calls.at(-1)![0])) as Record<string, unknown>;
+    expect(line).toMatchObject({ obs_event: 'error', type: 'window_error', component: 'renderer', retryable: false });
+    expect(JSON.stringify(line)).not.toContain('secret words');
+    debug.mockRestore();
   });
 });

@@ -1,7 +1,7 @@
 import type { ReactOpWire } from './chat-domain';
 
 // The plain values of the reaction lane's hand-over with the chat process: the renderer's application imports them from here.
-export type { ReactAck, ReactEvent, ReactMsgState, ReactOpWire, ReactView } from './chat-domain';
+export type { ReactAck, ReactEvent, ReactOpWire, ReactView } from './chat-domain';
 
 /** Plain view values shared by the browser bridge and its renderer; schemas conform to them, never the reverse. */
 export type ChatViewState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online';
@@ -26,7 +26,7 @@ export interface ChatViewMessage {
   attachment: ChatViewAttachment | null;
   /** The message's reacts (multi-react): every member's taps per react, as the database has them (the Page adds its overlay). */
   reacts?: ChatViewReacts;
-  /** The revision of that stored set (`reaction_rev`), when above 0: my +1 overlay goes once it is saved (D1). */
+  /** The seq of the last react log row applied to this message (`reaction_rev`), when above 0: my +1 overlay goes once its ACK seq is reached (D1). */
   reactionRev?: number;
   /**
    * The composer's key for a send of mine, while the Worker still remembers it: the bubble drawn on Send, its saved
@@ -126,8 +126,6 @@ export interface ChatViewSnapshot {
   /** Unread messages by conversation id (JSON object keys), only the ones above zero: last seq minus read seq, as the
    * desktop counts them. Absent where the runtime keeps no read state. */
   unread?: Record<string, number>;
-  /** v1/5 (R8): my messages with a reaction not read yet, by conversation id (only above zero): the reaction badge. */
-  reactUnread?: Record<string, number>;
   /** v12: the newest reaction by someone else on a message of mine, by conversation id: the chat list's reaction line and time. */
   reactLast?: Record<string, ReactLast>;
   /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */

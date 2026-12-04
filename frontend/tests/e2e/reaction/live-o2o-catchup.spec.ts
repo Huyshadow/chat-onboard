@@ -12,12 +12,12 @@ import {
 //   Round 1 (24 reactions by A and B while C is away: the criterion's ">= 20"):
 //     e2e-catchup          C's chips show the server's counts within CATCHUP_MS of the link coming back; 0 long tasks > 50 ms and >= 50 fps meanwhile.
 //     no-replay-animation  what C already played does not play again; a message nobody touched while C was away does not play at all on the
-//                          catch-up; a changed message plays at most once (R5: the emoji that went up, at its newest rev); a reload replays
+//                          catch-up; a changed message plays at most once (R5: the emoji that went up, at its newest seq); a reload replays
 //                          nothing. Controls: live reactions must play (before the outage and after the catch-up), or "0 plays" means nothing.
 //   Round 2 (100 more reactions while C is away again):
 //     sim-catchup          after both catch-ups every chip equals the server and the server holds every op once.
 // "Offline" is the gate in front of the chat socket cut and the core's HTTP calls failing (Chromium's offline emulation leaves an open
-// WebSocket up). Run: bash scripts/okr-b.sh o2o   (HEADED=1 opens a visible window; OKR_O2O_FAKE=1 runs it on the protocol-v10
+// WebSocket up). Run: bash scripts/okr-b.sh o2o   (HEADED=1 opens a visible window; OKR_O2O_FAKE=1 runs it on the protocol-v11
 // fake server to develop the spec: nothing is recorded then)
 
 const MESSAGES = 12;
@@ -57,9 +57,9 @@ test.describe('live OKR 4: O2O catch-up', () => {
     const dev: O2oDevice & { web: { close(): Promise<void> } } = await openO2oDevice(world, c, rail, process.env.HEADED === '1');
     try {
       const { page } = dev;
-      // The core's answers to C's pulls, by status (the web bridge relays them).
+      // The core's answers to C's log pulls, by status (the web bridge relays them).
       const pullStatus: { at: number; status: number }[] = [];
-      page.on('response', (r) => { if (r.url().includes('/api/reacts/pull') && r.request().method() === 'POST') pullStatus.push({ at: Date.now(), status: r.status() }); });
+      page.on('response', (r) => { if (new URL(r.url()).pathname === '/api/reacts/log' && r.request().method() === 'GET') pullStatus.push({ at: Date.now(), status: r.status() }); });
       for (const body of bodies) await expect(messageRows(page).filter({ hasText: body })).toHaveCount(1, { timeout: 30_000 });
       const expectedNow = async () => {
         const truth = await world.truth(c, conv, ids);
@@ -93,7 +93,7 @@ test.describe('live OKR 4: O2O catch-up', () => {
         const expected = await expectedNow();
         // C still shows the old state: the catch-up has something to do.
         const stale = (await Promise.all(bodies.map((body) => chipCounts(page, body)))).map((got, i) => (got && JSON.stringify(plain(got)) === JSON.stringify(expected[i]!.counts)) ? i : -1).filter((i) => i >= 0);
-        const answerBytes = await world.pullBytes(c, conv, ids);
+        const answerBytes = await world.pullBytes(c, conv);
         const pullsFrom = pullStatus.length;
         const restoreWall = await dev.goOnline();
         const offset = await clockOffset(page);
@@ -154,7 +154,7 @@ test.describe('live OKR 4: O2O catch-up', () => {
       record({
         row: 'o2o', name: 'e2e-catchup', tier: 'playwright',
         measured: `${mode}: ${ROUND1_OPS} reactions by 2 devices while C was offline; link back -> correct counts on ${MESSAGES} messages in ${correctMs ?? 'never (60 s)'} ms (online again after ${onlineMs ?? 'never'} ms; `
-          + `pull answers after the link came back: ${r1.pulls.map((p) => p.status).join(',') || 'none'}; the core's answer to a full pull is ${r1.answerBytes} bytes); during the window `
+          + `pull answers after the link came back: ${r1.pulls.map((p) => p.status).join(',') || 'none'}; the core's answer to the first log page from seq 0 is ${r1.answerBytes} bytes); during the window `
           + `${win.longTasks} long tasks > ${LONG_TASK_MS} ms (worst ${Math.round(win.worstTaskMs)} ms), rAF min ${win.minFps} / p5 ${win.p5Fps} fps over ${win.fps.length} x 1 s [${win.fps.join(', ')}]; `
           + `long-task observer control ${longControl ? 'saw a 120 ms block' : 'DID NOT see a 120 ms block'}`,
         threshold: `C shows the server's counts within ${CATCHUP_MS} ms of the link coming back, 0 long tasks > ${LONG_TASK_MS} ms, every 1 s window >= ${FPS_MIN} fps`,
@@ -192,7 +192,7 @@ test.describe('live OKR 4: O2O catch-up', () => {
         measured: `${mode}: round 1 (${ROUND1_OPS} reactions while C was away): ${MESSAGES - mismatch1.length}/${MESSAGES} chips equal the server (${mismatch1.length === 0 ? 'no mismatch' : mismatch1.join('; ')}), server total ${serverTotal1}, ${lostOrDup1 === 0 ? 'none lost, none doubled' : `difference ${lostOrDup1}`}; `
           + `round 2 (${ROUND2_OPS} more while C was away again): ${MESSAGES - mismatch2.length}/${MESSAGES} chips equal the server after ${converged2Ms === null ? `${ROUND2_WAIT_MS} ms without converging` : `${converged2Ms} ms`}`
           + `${mismatch2.length === 0 ? '' : ` (${mismatch2.slice(0, 3).join('; ')}${mismatch2.length > 3 ? '; ...' : ''})`}, ${lostOrDup2 === 0 ? 'server holds every op once' : `server minus ops sent: ${lostOrDup2}`}; `
-          + `pull answers after the link came back: ${status2.join(',') || 'none'}, the core's answer to a full pull of the ${MESSAGES} messages is ${r2.answerBytes} bytes (normal pull pages are capped at 4096 bytes)`,
+          + `pull answers after the link came back: ${status2.join(',') || 'none'}, the core's answer to the first log page from seq 0 is ${r2.answerBytes} bytes (a page is at most 500 rows)`,
         threshold: "C's counts equal the server's on every message after each catch-up; no reaction lost or doubled",
         value: mismatch1.length + mismatch2.length + Math.abs(lostOrDup1) + Math.abs(lostOrDup2), unit: 'differences', samples: ops,
         status: mismatch1.length === 0 && mismatch2.length === 0 && lostOrDup1 === 0 && lostOrDup2 === 0 && serverTotal1 === total(r1.expected) ? 'pass' : 'fail',
@@ -214,13 +214,74 @@ test.describe('live OKR 4: O2O catch-up', () => {
       expect(afterReload.length, 'plays after a reload').toBe(0);
       expect(mismatch1, 'round 1 mismatch').toEqual([]);
       expect(lostOrDup1, 'round 1: reactions on the server minus ops sent').toBe(0);
-      expect(pull503, 'round 1: pull answers that were not 200').toBe(0);
+      expect(pull503, 'round 1: log pull answers that were not 200').toBe(0);
       expect(mismatch2, 'round 2 mismatch').toEqual([]);
       expect(lostOrDup2, 'round 2: reactions on the server minus ops sent').toBe(0);
     } finally {
       wireC.close();
       wireA.close();
       wireB.close();
+      await dev.close();
+      await world.close?.();
+    }
+  });
+
+  // The chat list for a chat that is not open: there is no reaction badge. A SIGNAL for a closed chat queues one background catch-up of
+  // its log, and the list's line ("A reacted to your message", made from the stored rows) shows without opening the chat. A newer
+  // message takes the line's place.
+  test('C sits in another chat while A reacts on C\'s message: the list says who reacted, then the newer message replaces it', async () => {
+    test.setTimeout(180_000);
+    const world = (await o2oWorld())!;
+    const run = runId();
+    // A group needs at least two other members (the server answers 400 otherwise): B is there and stays quiet.
+    const [c, a, b] = ['viewer', 'alice', 'bob'].map((role) => accountName(run, role)) as [string, string, string];
+    world.addUsers([c, a, b]);
+    const target = await world.group(c, [a, b], `okr-o2o-line-${run}`);
+    const other = await world.group(c, [a, b], `okr-o2o-other-${run}`);
+    const wireC = await O2oWire.connect(world, c, 'wire-c');
+    const wireA = await O2oWire.connect(world, a, 'wire-a');
+    const body = `okr o2o line ${run}`;
+    const ack = await wireC.send(target.conv, body);
+    expect(ack?.server_id, 'the message was not saved').toBeGreaterThan(0);
+    await wireC.send(other.conv, `okr o2o elsewhere ${run}`);
+    const dev = await openO2oDevice(world, c, other.rail, process.env.HEADED === '1');
+    try {
+      const { page } = dev;
+      const name = typeof target.rail === 'string' ? new RegExp(`^${target.rail}\\b`) : target.rail;
+      const row = page.getByRole('button', { name });
+      const line = row.getByTestId('react-line');
+      await expect(row).toContainText(body, { timeout: 30_000 });
+      await wireA.react(target.conv, ack!.server_id!, 'heart');
+      const reactedAt = Date.now();
+      let shownMs: number | null = null;
+      try {
+        await expect(line).toHaveText(`${a} reacted to your message`, { timeout: CATCHUP_MS });
+        shownMs = Date.now() - reactedAt;
+      } catch { /* recorded below */ }
+      const newer = `okr o2o newer ${run}`;
+      await wireA.send(target.conv, newer);
+      let replaced = false;
+      try {
+        await expect(row).toContainText(newer, { timeout: 15_000 });
+        await expect(line).toHaveCount(0);
+        replaced = true;
+      } catch { /* recorded below */ }
+      const mode = `${process.env.HEADED === '1' ? 'headed' : 'headless'} Chromium, ${world.kind} stack`;
+      const check = {
+        row: 'o2o', name: 'closed-chat-react-line', tier: 'playwright' as const,
+        measured: `${mode}: A reacted on C's message while C had another chat open; the list line "${a} reacted to your message" ${shownMs === null ? `did not show within ${CATCHUP_MS} ms` : `showed after ${shownMs} ms`}; `
+          + `a newer message ${replaced ? 'replaced it' : 'did NOT replace it'}`,
+        threshold: `the closed chat's row names who reacted within ${CATCHUP_MS} ms, and a newer message takes its place`,
+        ...(shownMs !== null && { value: shownMs }), unit: 'ms', samples: 1,
+        status: shownMs !== null && replaced ? 'pass' as const : 'fail' as const,
+      };
+      console.log(`[okr o2o] ${check.name} ${check.status}: ${check.measured}`);
+      if (LIVE) recordCheck(check);
+      expect(shownMs, 'the closed chat\'s row never named who reacted').not.toBeNull();
+      expect(replaced, 'a newer message did not take the reaction line\'s place').toBe(true);
+    } finally {
+      wireC.close();
+      wireA.close();
       await dev.close();
       await world.close?.();
     }

@@ -2,11 +2,16 @@
 //   tap       react.tap {op_id, msg_id}                       (client)
 //   merged    react.merged_away {op_id}                        (client: the lane folded the op into a later one before sending, so it has no ACK)
 //   ACK       react.acked {op_ids, status, revs: [msg, rev][]} (client, from the CS's REACT_ACK_BATCH)
+//             v11 also sends seqs: [op_id, seq][] for exact per-op attribution.
 //   commit    react.applied {trace_id, msgs: "msg:rev,...", replayed}  (core log line; its trace_id joins the CS's react.batch {trace_id, ops};
 //             `replayed` names the ops that line only answered from an earlier commit, at the message's current rev)
+//   row      react.logged {msg_id, seq}                      (core after commit, including no-op clears)
 //   SIGNAL    react.signal_recv {msg_id, rev}                  (each other device)
+//   diverged  react.diverged {msg_id, local_rev, server_rev}  (client: a verify mismatch still there after its deadline; see react-pull.ts)
 //   paint     react.converged {msg_id, rev, converge_ms}       (the same device), or react.signal_skipped {reason} when no pull was owed:
 //             rev_held (it already had the rev), throttled (folded into a newer SIGNAL), chat_closed, not_held
+// Protocol v11 (react log): `rev` in these events is the log seq of the row (the client's ACK `seqs`, SIGNAL `seq`, and the core's
+// react.applied pairs all carry it under the old name), so the joins below are unchanged.
 // `(msg, rev)` identifies a commit exactly, so an op joins to its rows through the ACK's revs, and a SIGNAL joins to its paint on
 // (device, msg, rev). The core's react.applied line names msg:rev pairs, not op ids; op ids reach it through the batch's trace_id.
 // Reads .run/observe/runs/<run_id>.ndjson (client events, written by scripts/observe/collector.mjs) and the backend text logs the live
@@ -46,6 +51,7 @@ export function reconcile(events) {
   const signals = new Map(); // "device|msg|rev" -> {msg, rev, device}
   const painted = new Map(); // "device|msg" -> [{rev, ms}]
   const held = new Set(); // "device|msg|rev" the device already had or folded into a newer rev
+  const diverged = new Map(); // "device|msg|server_rev" -> {device, msg, local_rev, server_rev}
 
   for (const e of events) {
     switch (e.event) {
@@ -55,10 +61,16 @@ export function reconcile(events) {
       case 'react.merged_away':
         if (typeof e.op_id === 'string') mergedAway.add(e.op_id);
         break;
-      case 'react.acked':
+      case 'react.acked': {
         if (!ok(e)) break;
-        for (const op of opsOf(e.op_ids)) acks.set(op, [...(acks.get(op) ?? []), ...pairsOf(e.revs)]);
+        const revs = pairsOf(e.revs);
+        const seqs = Array.isArray(e.seqs) ? new Map(e.seqs.filter(Array.isArray)) : null;
+        for (const op of opsOf(e.op_ids)) {
+          const own = seqs ? revs.filter(([, seq]) => seq === seqs.get(op)) : revs;
+          acks.set(op, [...(acks.get(op) ?? []), ...own]);
+        }
         break;
+      }
       case 'react.batch': {
         const t = String(e.trace_id ?? '');
         if (!t) break;
@@ -80,6 +92,11 @@ export function reconcile(events) {
         commits.set(t, byMsg);
         break;
       }
+      case 'react.logged': {
+        const msg = num(e.msg_id), seq = num(e.seq);
+        if (msg !== undefined && seq !== undefined) committed.add(`${msg}:${seq}`);
+        break;
+      }
       case 'react.signal_recv': {
         const msg = num(e.msg_id), rev = num(e.rev);
         if (msg !== undefined && rev !== undefined) signals.set(`${deviceOf(e)}|${msg}|${rev}`, { msg, rev, device: deviceOf(e) });
@@ -90,6 +107,13 @@ export function reconcile(events) {
         if (msg === undefined || rev === undefined || ms === undefined) break;
         const k = `${deviceOf(e)}|${msg}`;
         painted.set(k, [...(painted.get(k) ?? []), { rev, ms }]);
+        break;
+      }
+      case 'react.diverged': {
+        const msg = num(e.msg_id), local = num(e.local_rev), server = num(e.server_rev);
+        if (msg === undefined || local === undefined || server === undefined) break;
+        const k = `${deviceOf(e)}|${msg}|${server}`;
+        if (!diverged.has(k)) diverged.set(k, { device: deviceOf(e), msg, local_rev: local, server_rev: server });
         break;
       }
       case 'react.signal_skipped': {
@@ -158,6 +182,7 @@ export function reconcile(events) {
     lost,
     doubled,
     neverConverged,
+    diverged: [...diverged.values()],
     convergeP: { p50: percentile(samples, 50), p95: percentile(samples, 95), p99: percentile(samples, 99) },
     backendLines,
   };
@@ -171,9 +196,13 @@ export function parseSlogLine(line) {
   const out = {};
   for (const m of line.matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\S*)/g)) {
     let v = m[2];
+    if (m[1] === 'msg' && out.msg === 'react.logged') {
+      out.msg_id = Number(v);
+      continue;
+    }
     if (v.startsWith('"')) {
       try { v = JSON.parse(v); } catch { v = v.slice(1, -1); }
-    } else if (!TEXT_KEYS.has(m[1]) && /^-?\d{1,15}$/.test(v)) v = Number(v);
+    } else if (!TEXT_KEYS.has(m[1]) && /^-?\d+$/.test(v) && Number.isSafeInteger(Number(v))) v = Number(v);
     out[m[1]] = v;
   }
   if (typeof out.msg !== 'string' || !out.msg.startsWith('react.')) return undefined;
@@ -231,7 +260,7 @@ function backendLogs(runId) {
 }
 
 export function ledgerLine(l) {
-  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length}`;
+  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length} · diverged ${l.diverged.length}`;
 }
 
 const main = () => {

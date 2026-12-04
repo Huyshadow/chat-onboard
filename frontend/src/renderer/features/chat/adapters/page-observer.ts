@@ -3,9 +3,10 @@ import { createHttpSink, type HttpSinkOptions } from '@shared/observe/sink';
 import { MAX_PENDING_PER_CHAT } from '@renderer/features/chat/application/message-submission';
 import { createPerfSampler } from '@renderer/observe/perf-sampler';
 import { setPageProbe } from '@renderer/observe/probe';
+import { watchPageErrors, type ErrorTarget } from '@renderer/observe/error-watch';
 
 /**
- * The Page's observer for the reaction lane (react.tap, coalesced, sent, acked). On only when the page URL says `?observe=1` (the
+ * The Page's observer for the reaction lane (react.tap, coalesced, sent, acked, ...) and the page's uncaught errors (`error`). On only when the page URL says `?observe=1` (the
  * test harness; the desktop main process adds it when CHAT_OBSERVE=1), otherwise `observe` is undefined and the lane emits nothing.
  * Events go to the console as one JSON line at debug, the same shape the chat process logs (`chat.react_obs`), so a run reads both,
  * and to the collector over HTTP (batched; `?observe_url=`, default http://127.0.0.1:7090). Observing on also starts the 1 Hz perf
@@ -34,13 +35,15 @@ const pageSearch = (): string | undefined => (globalThis as { location?: { searc
 export interface PageObserverSeams {
   target?: { addEventListener(type: 'pagehide', listener: () => void): void };
   sink?: Partial<HttpSinkOptions>;
+  /** Where uncaught errors are heard (default: the window). */
+  errors?: ErrorTarget;
 }
 
 export function createPageObserver(search: string | undefined = pageSearch(), seams: PageObserverSeams = {}): PageObserver {
   const on = observeFromSearch(search);
   let who: { user: string; device: string } | null = null;
   const queues: PageObserver['queues'] = {};
-  const http = on && createHttpSink({ ...(on.url && { url: on.url }), warn: (event, fields) => console.warn(event, fields ?? ''), ...seams.sink });
+  const http = on && createHttpSink({ ...(on.url && { url: on.url }), warn: (event, fields) => console.warn(event, fields ?? ''), onRefused: (info) => observe?.emit('observe.refused', info), ...seams.sink });
   // A reload or a closed tab ends the page before the 1 s batch timer: what is buffered goes out through the beacon as it hides.
   const hearer = seams.target ?? (typeof (globalThis as { addEventListener?: unknown }).addEventListener === 'function' ? (globalThis as unknown as NonNullable<PageObserverSeams['target']>) : undefined);
   if (http) hearer?.addEventListener('pagehide', () => http.flushNow());
@@ -55,6 +58,8 @@ export function createPageObserver(search: string | undefined = pageSearch(), se
   });
   if (observe) {
     setPageProbe(observe);
+    const errorTarget = seams.errors ?? (typeof (globalThis as { addEventListener?: unknown }).addEventListener === 'function' ? (globalThis as unknown as ErrorTarget) : undefined);
+    if (errorTarget) watchPageErrors(observe, errorTarget);
     // Only in a browser page (rAF exists): the unit tests that build an observer run in node and start no sampler.
     if (typeof (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame === 'function') {
       createPerfSampler({

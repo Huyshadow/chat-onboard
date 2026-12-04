@@ -2,7 +2,7 @@ import { createWriteQueue } from '@chat/application/write-queue';
 import { realScheduler } from '@platform/scheduler';
 import type { Logger } from '@platform/logger';
 import {
-  dalAppendPage, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalLoad, dalReacts, dalSaveState, dalApplyReactState, dalMarkReactStale, dalStaleReacts, dalReactBadge, dalDueReactChats, dalKnownRevs, dalUpsertConversations, dalUpsertReacts, dalMyReacts, dalReactsRev, dalSetReactStill, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
+  dalAppendPage, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalLoad, dalReacts, dalSaveState, dalApplyReactLog, dalReactLastSeq, dalMarkReactResync, dalReactStates, dalMarkReactStale, dalStaleReacts, dalDueReactChats, dalKnownRevs, dalUpsertConversations, dalUpsertReacts, dalMyReacts, dalReactsRev, dalSetReactStill, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
   type ChatSnapshot,
   type UnsentRow as PersistedUnsentRow,
   type WriteOp as PersistedWriteOp,
@@ -127,11 +127,11 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
       });
     },
     async flush() { await writeQueue.flush(); await writes; },
-    applyUpdates: (page) => afterBatch(async () => (await ask(dalApplyUpdates, {
+    writeQueueStats: () => writeQueue.stats(),
+    applyUpdates: (page) => afterBatch(async () => void (await ask(dalApplyUpdates, {
       messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}),
       ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }), ...(page.heads && { heads: page.heads }),
-      ...(page.reactSets && { reactSets: page.reactSets }),
-    })).reacts),
+    }))),
     loadHistoryFrom: (convId) => serialize(async () => (await ask(dalHistoryFrom, { convId })).historyFrom),
     saveHistory: (convId, messages, historyFrom) => serialize(async () => void (await ask(dalSaveHistory, { convId, messages, historyFrom }))),
     loadPts: () => serialize(async () => (await ask(dalSyncState, undefined)).pts),
@@ -154,12 +154,14 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
       current.convs = new Map();
     }),
     messageReacts: (convId, seq) => serialize(() => ask(dalMessageReacts, { convId, seq })),
-    applyReactState: (convId, msgs, opts) => serialize(async () => (await ask(dalApplyReactState, {
-      convId, msgs, ...(opts?.syncedAt !== undefined && { syncedAt: opts.syncedAt }), ...(opts?.snapshot && { snapshot: true }), ...(opts?.checked && { checked: opts.checked }),
+    applyReactLog: (convId, rows, lastSeq, opts) => serialize(async () => (await ask(dalApplyReactLog, {
+      convId, rows, lastSeq, ...(opts?.syncedAt !== undefined && { syncedAt: opts.syncedAt }), ...(opts?.play && { play: true }),
     })).applied),
-    markReactStale: (convId, items) => serialize(async () => void (await ask(dalMarkReactStale, { convId, items }))),
+    reactLastSeq: (convId) => serialize(async () => (await ask(dalReactLastSeq, { convId })).seq),
+    markReactResync: (convId, logStartSeq) => serialize(async () => void (await ask(dalMarkReactResync, { convId, logStartSeq }))),
+    reactStates: (convId, serverIds) => serialize(() => ask(dalReactStates, { convId, serverIds })),
+    markReactStale: (convId, serverIds) => serialize(async () => void (await ask(dalMarkReactStale, { convId, serverIds }))),
     staleReacts: (convId) => serialize(() => ask(dalStaleReacts, { convId })),
-    reactBadge: (convId) => serialize(async () => (await ask(dalReactBadge, { convId })).count),
     dueReactChats: (now, limit) => serialize(() => ask(dalDueReactChats, { now, limit })),
     knownRevs: (convId, serverIds) => serialize(() => ask(dalKnownRevs, { convId, serverIds })),
     markReactionPlayed: (convId, seq, rev) => serialize(async () => void (await ask(dalMarkReactionPlayed, { convId, seq, rev }))),

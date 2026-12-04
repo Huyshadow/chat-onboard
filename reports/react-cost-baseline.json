@@ -1,0 +1,43 @@
+{
+  "label": "baseline",
+  "at": "2026-12-03T12:04:25.505Z",
+  "wall_ms": 3213,
+  "crowd": {
+    "members": 49,
+    "taps": 980,
+    "batches": 98,
+    "ok": 980,
+    "rejected": 0,
+    "rateLimited": 0,
+    "retried": 0,
+    "errors": 0,
+    "rejectCodes": {},
+    "ack_ms": {
+      "n": 98,
+      "p50": 491,
+      "p95": 850,
+      "max": 922
+    },
+    "ms": 3123
+  },
+  "tx_ms": {
+    "batches": 98,
+    "p50": 489,
+    "p95": 848,
+    "max": 919,
+    "sum": 46177
+  },
+  "db_ms_per_tap": 47.119,
+  "pg_stat_statements_ms": null,
+  "rows": {
+    "inserted": 716,
+    "updated": 786
+  },
+  "lock_waits": {
+    "samples": 17,
+    "samples_waiting": 9,
+    "max_waiting": 32
+  },
+  "core_cpu_s": 0.56,
+  "source": "core-log"
+}

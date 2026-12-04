@@ -19,7 +19,6 @@ interface ConvListRow {
   last_seq: number;
   read_seq: number;
   unread: number;
-  react_unread: number;
   server_id: number | null;
   sender: string | null;
   server_msg_id: string | null;
@@ -56,13 +55,12 @@ const decodeStoredAttachment = (key: Buffer, enc: Uint8Array, aad: string): Stor
 export function listConversations(q: QueryContext, user: string): { items: Conversation[] } {
   const rows = q.db
     .prepare(
-      `SELECT c.conv_id, c.last_seq, COALESCE(r.read_id, 0) AS read_seq, c.unread,
-         (SELECT COUNT(*) FROM messages s WHERE s.conv_id = c.conv_id AND s.sender = ? AND s.recalled = 0 AND s.react_stale = 2) AS react_unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
+      `SELECT c.conv_id, c.last_seq, COALESCE(r.read_id, 0) AS read_seq, c.unread, m.server_id, m.sender, m.server_msg_id, m.body_enc, m.ts, m.attachment_enc
        FROM conv_state c LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ?
        LEFT JOIN messages m ON m.conv_id = c.conv_id AND m.server_id = c.cursor
        ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
     )
-    .all(user, user, CHAT_PAGE) as unknown as ConvListRow[];
+    .all(user, CHAT_PAGE) as unknown as ConvListRow[];
   // v12: the newest reaction by someone else on a message of mine, newest `reacted_at` first (the `who` rows of my own messages only).
   const newestReact = q.db.prepare(
     `SELECT r.user_id, r.react_key, r.reacted_at FROM message_reacts r JOIN messages s ON s.conv_id = r.conv_id AND s.server_id = r.server_id
@@ -96,8 +94,6 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
       readSeq: r.read_seq,
       // G6: the exact count kept in conv_state, recounted in every transaction that changes the rows or my read id.
       unread: r.unread,
-      // v12: my messages with a newer reaction known but not pulled yet (`react_stale = 2`), the chat's badge.
-      ...(r.react_unread > 0 && { reactUnread: r.react_unread }),
       ...(react && { lastReact: { at: react.reacted_at, by: react.user_id, emoji: react.react_key } }),
       preview,
       lastTs,

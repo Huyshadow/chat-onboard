@@ -1,9 +1,8 @@
-import type { ConvState, ReactAck, ReactEvent, ReactOpWire, ReactSaved, ReactSignal, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ConvState, ReactAck, ReactEvent, ReactOpWire, ReactSignal, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
 import type { HistoryPort } from './history-sync';
 import type { SendQueueRow, SendState } from './send-queue';
-import type { ReactStateStore } from './react-apply';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */
 export type ChatCommand =
@@ -11,7 +10,8 @@ export type ChatCommand =
   | { type: 'read'; convId: number; upTo: number }
   // One frame for many chats (at most DELIVERED_MAX_CHATS).
   | { type: 'delivered'; items: { convId: number; upTo: number }[] }
-  // v10: the Page's REACT batch, relayed unchanged (every merged op of one chat, tap order, the same ids and content on a resend).
+  // v11: the Page's REACT batch, relayed unchanged (the ops of one chat the Page's lane kept after its merge, tap order, the same ids
+  // and content on a resend).
   | { type: 'react'; convId: number; ops: ReactOpWire[] };
 
 /** One member's progress in a conversation (ZL-M4): every message up to deliveredId is on a device of theirs, up to readId read at readAt (ms, null: never said). */
@@ -44,9 +44,10 @@ export type ChatEvent =
   // v7: where my READ landed in my own log; pts 0 means nothing moved.
   | { type: 'readAck'; convId: number; upTo: number; pts: number; ptsCount: number }
   | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
-  // v10: the answer to my REACT batch: the counts of its messages go into the store (rev rule), then the Page's lane hears it.
+  // v11: the answer to my REACT batch: each op's log seq and no counts. It writes nothing; the Page's lane hears it and holds its
+  // overlay until a log pull brings the store to that seq.
   | { type: 'reactAck'; ack: ReactAck }
-  // v10: other devices' reaction changes (no counts): the receiver collects them and pulls by rev.
+  // v11: other devices' reaction changes (no counts): the receiver pulls the chat's react log.
   | { type: 'reactSignal'; signal: ReactSignal }
   // v5: pushed updates of my log, in pts order (MSG_BATCH).
   | { type: 'msgBatch'; updates: Update[] }
@@ -124,7 +125,7 @@ export interface ChatEngineDeps {
   random?: () => number;
   now?(): number;
   /** One inbound page in ONE transaction: messages, synced_id, pts, the view columns and my read id. Must be idempotent. */
-  applyUpdates(page: SyncPage): Promise<ReactSaved[] | void>;
+  applyUpdates(page: SyncPage): Promise<void>;
   /** The getDifference client of the current connection; null while no HELLO_OK has named the HTTP base. */
   difference(): DifferencePort | null;
   /** HELLO_OK's server clock minus the device clock (F3), into account_store. */
@@ -139,10 +140,8 @@ export interface ChatEngineDeps {
   received?(updates: Update[]): void;
   /** What the Page's reaction lane hears: a REACT batch's ACK, a getDifference loop that ended caught up, my message's server_id. */
   react?(event: Extract<ReactEvent, { type: 'ack' | 'caughtUp' | 'messageAcked' }>): void;
-  /** v10: a REACT_SIGNAL (other devices' reaction changes, no counts): the receiver collects the ids and pulls them by rev. */
+  /** v11: a REACT_SIGNAL (other devices' reaction changes, no counts): the receiver marks the chat dirty and pulls its log. */
   reactSignal?(signal: ReactSignal): void;
-  /** v10: writes a REACT_ACK_BATCH's message states (replace counts + mine when rev is newer, one tx); the messages it kept. A store with no reactions may omit it. */
-  applyReactState?: ReactStateStore['applyReactState'];
   /** too_far (F6, D2) was saved and a new getDifference loop runs from its pts: the cleared chats reload 50 per page. */
   tooFar?(applied: TooFarApplied): void;
 }
@@ -182,7 +181,7 @@ export interface ChatEngine {
   retry(clientMsgId: string): boolean;
   recordAttachmentHash(clientMsgId: string, sha256: string): Promise<boolean>;
   /**
-   * v10: sends the Page's REACT batch as it is. False when the socket is not up: the lane resends it with the same ids and
+   * v11: sends the Page's REACT batch as it is (the Page merged it). False when the socket is not up: the lane resends it with the same ids and
    * content. The engine keeps nothing of it (pending_reacts is the Page's).
    */
   sendReacts(convId: number, ops: ReactOpWire[]): boolean;

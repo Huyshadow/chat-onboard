@@ -4,7 +4,7 @@
 #   bash scripts/okr-b.sh build   private copy of the web client (.run/okr-b/web-client), so another runner's `pnpm web:build` cannot change it
 #   bash scripts/okr-b.sh dal     conformance (vitest contract + IndexedDB in Chromium) and no-longtask-during-writes (web, and desktop when built)
 #   bash scripts/okr-b.sh o2o     the live O2O specs on the isolated live stack (starts it, runs them, stops it). ONE live runner at a time!
-#   bash scripts/okr-b.sh fake    the O2O specs on the protocol-v10 fake server (develop them; records nothing: KR1_DIR points to a scratch dir)
+#   bash scripts/okr-b.sh fake    the O2O specs on the protocol-v11 fake server (develop them; records nothing: KR1_DIR points to a scratch dir)
 #   bash scripts/okr-b.sh report  prints the KR1 summary
 set -euo pipefail
 APP=$(cd "$(dirname "$0")/.." && pwd)

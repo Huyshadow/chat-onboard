@@ -21,7 +21,14 @@ export interface PlayRequest {
   /** Big plays sharing a group (effect + activate of one long press) run together; a new group replaces them. */
   group?: string;
 }
-export interface PlayResult { outcome: 'ended' | 'stopped' | 'failed'; frames: number; ms: number }
+export interface PlayResult {
+  outcome: 'ended' | 'stopped' | 'failed';
+  frames: number;
+  ms: number;
+  /** The worker's own measures (harness only; absent from a renderer that does not take them): time spent in draw calls, and the longest gap between two frames, both ms. */
+  drawMs?: number;
+  maxFrameMs?: number;
+}
 /** `done` never rejects: a failure is an outcome, and the caller shows the static image. */
 export interface PlayHandle { stop(): void; done: Promise<PlayResult> }
 /** Plays running now (`small`, `big`) and refusals/failures since the renderer was made. */

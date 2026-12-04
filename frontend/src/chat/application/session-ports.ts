@@ -34,9 +34,9 @@ export type SessionCommand =
   | { op: 'history'; convId: number; older: boolean; beforeSeq?: number }
   | { op: 'discard'; clientMsgId: string }
   | { op: 'retry'; clientMsgId: string }
-  /** v10: the Page's REACT batch (every merged op of one chat, tap order); the engine relays it as it is. */
+  /** v11: the Page's REACT batch (the ops of one chat its lane kept after the merge, tap order); the engine relays it as it is. */
   | { op: 'reactBatch'; convId: number; ops: ReactOpWire[] }
-  /** v10: what the Page shows (open chats, messages in view): the receiver pulls their reactions by rev. */
+  /** v11: what the Page shows (open chats, messages in view): the receiver pulls those chats' react logs from their cursors. */
   | ({ op: 'reactView' } & ReactView)
   /** v10: the priority pull of a reconnect or app start; settles when it is done (or failed). */
   | { op: 'reactPull' }

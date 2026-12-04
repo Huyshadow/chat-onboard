@@ -86,6 +86,8 @@ var (
 	SendLatency = NewHistogram("send_ms")
 	// ReactAckLatency is REACT frame read → REACT_ACK_BATCH queued, measured on the CS.
 	ReactAckLatency = NewHistogram("react_ack_ms")
-	// ReactPullLatency is the core's handling of POST /reacts/pull.
+	// ReactPullLatency is the core's handling of GET /reacts/log (the name is the pull's it replaced).
 	ReactPullLatency = NewHistogram("react_pull_ms")
+	// ReactHeldLatency is the core's held-count read inside a REACT message transaction (see ReactHeldRows).
+	ReactHeldLatency = NewHistogram("react_held_ms")
 )

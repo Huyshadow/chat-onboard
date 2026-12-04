@@ -29,7 +29,6 @@ function rig(observe?: ReactObserver) {
     setTimer: clock.schedule,
     transmit: (_conv, ops) => { sent.push(ops.map((o) => o.client_react_id)); return accept; },
     mine: () => new Set(),
-    applyAck: async (_c, msgs) => msgs.map((m) => ({ msg: m.msg, applied: true })),
     pull: async () => undefined,
     overlayChanged: () => undefined,
     newId: () => `r${++n}`,
@@ -41,7 +40,7 @@ const add = (serverId: number, emoji = '👍') => ({ conv: 1, serverId, op: 'add
 const names = (events: { event: string }[]) => events.map((e) => e.event);
 
 describe('lane events', () => {
-  it('three taps in one flush window: 3 tap, 2 coalesced (into the first), 1 sent with n_ops 3; the ACK names the same ops', async () => {
+  it('three taps in one flush window: 3 tap, 2 coalesced (into the first), 1 sent with n_ops 3; the ACK names the same ops and their seqs', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(50);
@@ -57,9 +56,10 @@ describe('lane events', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ op_ids: ['r1', 'r2', 'r3'], n_ops: 3, attempt: 1, conv_id: 1 });
     expect(typeof sent[0]!.batch_id).toBe('string');
-    await t.lane.onAck({ conv: 1, ids: ['r1', 'r2', 'r3'], status: 'OK', msgs: [{ msg: 100, rev: 4, counts: { '👍': 3 }, mine: ['👍'] }], server_ts: 1_800_000_000_123 });
+    t.lane.onAck({ conv: 1, ids: ['r1', 'r2', 'r3'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 4 }, { clientReactId: 'r2', seq: 5 }, { clientReactId: 'r3', seq: 6 }], server_ts: 1_800_000_000_123 });
     const acked = t.events.find((e) => e.event === 'react.acked')!;
-    expect(acked).toMatchObject({ op_ids: ['r1', 'r2', 'r3'], status: 'OK', revs: [[100, 4]], server_ts: 1_800_000_000_123, conv_id: 1 });
+    // `seqs` is each op's log seq; `revs` keeps the (msg, seq) pairs under the name the OKR ledger joins on.
+    expect(acked).toMatchObject({ op_ids: ['r1', 'r2', 'r3'], status: 'OK', seqs: [['r1', 4], ['r2', 5], ['r3', 6]], revs: [[100, 4], [100, 5], [100, 6]], server_ts: 1_800_000_000_123, conv_id: 1 });
   });
 
   it('an op the merge drops before the flush is a react.merged_away, so the ledger does not count it lost', () => {
@@ -81,11 +81,11 @@ describe('lane events', () => {
     expect(names(t.events).filter((n) => n === 'react.coalesced')).toEqual([]);
   });
 
-  it('a resend of the same batch is a sent with the next attempt and the same batch_id', async () => {
+  it('a resend of the same batch is a sent with the next attempt and the same batch_id', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 1000 });
+    t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 1000 });
     t.clock.advance(1000);
     const sent = t.events.filter((e) => e.event === 'react.sent');
     expect(sent.map((e) => e.attempt)).toEqual([1, 2]);
@@ -107,11 +107,11 @@ describe('lane events', () => {
     expect(t.events[0]).toMatchObject({ event: 'react.tap', msg_id: null });
   });
 
-  it('never carries message text: events name ids, the emoji key and counts only', async () => {
+  it('never carries message text: events name ids, the emoji key and counts only', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck({ conv: 1, ids: ['r1'], status: 'OK', msgs: [{ msg: 100, rev: 1, counts: { '👍': 1 }, mine: ['👍'] }] });
+    t.lane.onAck({ conv: 1, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 1 }] });
     for (const e of t.events) expect(Object.keys(e)).not.toContain('body');
   });
 });
@@ -125,14 +125,14 @@ describe('observation off', () => {
       let n = 0;
       const lane = createReactLane({
         pending: createPendingReacts(memoryStorage(), 'k'), now: () => START + clock.now(), random: () => 0.5, setTimer: clock.schedule,
-        transmit: () => { log.info('chat.transmit'); return true; }, mine: () => new Set(), applyAck: async (_c, m) => m.map((x) => ({ msg: x.msg, applied: true })),
+        transmit: () => { log.info('chat.transmit'); return true; }, mine: () => new Set(),
         pull: async () => undefined, overlayChanged: () => undefined, newId: () => `r${++n}`,
         ...(observe && { observe }),
       });
       lane.tap(add(100));
       lane.tap(add(100));
       clock.advance(REACT_FLUSH_MS);
-      await lane.onAck({ conv: 1, ids: ['r1', 'r2'], status: 'OK', msgs: [{ msg: 100, rev: 2, counts: { '👍': 2 }, mine: ['👍'] }] });
+      lane.onAck({ conv: 1, ids: ['r1', 'r2'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 1 }, { clientReactId: 'r2', seq: 2 }] });
       await flush();
       expect(lines.some((l) => l.includes('react.'))).toBe(false);
     }

@@ -60,8 +60,14 @@ interface Play {
 /** A play that was stopped: its slot is free, `done` waits for the worker's last frame count. */
 interface Stopping {
   worker: Worker;
-  finish(frames: number, ms: number): void;
+  finish(frames: number, ms: number, measures?: Pick<PlayResult, 'drawMs' | 'maxFrameMs'>): void;
 }
+
+/** What the worker measured of a play (harness only), as the result names it; nothing when it sent none. */
+const measuresOf = (reply: { draw_ms?: number | undefined; max_frame_ms?: number | undefined }): Pick<PlayResult, 'drawMs' | 'maxFrameMs'> => ({
+  ...(reply.draw_ms !== undefined && { drawMs: reply.draw_ms }),
+  ...(reply.max_frame_ms !== undefined && { maxFrameMs: reply.max_frame_ms }),
+});
 
 /**
  * Default renderer: dotlottie-web (ThorVG) in a small pool of module workers, started lazily and used round-robin
@@ -173,10 +179,10 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     if (this.plays.get(p.id) !== p) return;
     p.release();
     p.worker.postMessage({ type: 'stop', id: p.id } satisfies WorkerRequest);
-    const finish = (frames: number, ms: number) => {
+    const finish = (frames: number, ms: number, measures: Pick<PlayResult, 'drawMs' | 'maxFrameMs'> = {}) => {
       clearTimeout(timer);
       this.stopping.delete(p.id);
-      p.resolve({ outcome: 'stopped', frames, ms });
+      p.resolve({ outcome: 'stopped', frames, ms, ...measures });
     };
     const timer = setTimeout(() => finish(0, 0), STOP_REPLY_MS);
     this.stopping.set(p.id, { worker: p.worker, finish });
@@ -200,13 +206,13 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
         if (reply.type === 'still') return;
         const stopping = this.stopping.get(reply.id);
         if (stopping?.worker === started) {
-          if (reply.type === 'ended') stopping.finish(reply.frames, reply.ms);
+          if (reply.type === 'ended') stopping.finish(reply.frames, reply.ms, measuresOf(reply));
           else stopping.finish(0, 0);
           return;
         }
         const play = this.plays.get(reply.id);
         if (!play || play.worker !== started) return;
-        if (reply.type === 'ended') this.settle(play, { outcome: 'ended', frames: reply.frames, ms: reply.ms });
+        if (reply.type === 'ended') this.settle(play, { outcome: 'ended', frames: reply.frames, ms: reply.ms, ...measuresOf(reply) });
         else this.failPlay(play, reply.reason);
       };
       // A dead worker never answers: fail its plays and let the next play on this slot start a fresh one.

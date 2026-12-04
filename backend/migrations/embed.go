@@ -21,6 +21,37 @@ var ReactPull string
 //go:embed 003_react_empty_clear.sql
 var ReactEmptyClear string
 
-// SQL is the whole schema plus seed data. Every file is idempotent (IF NOT EXISTS, ON CONFLICT,
-// guarded DO blocks), so running migrate twice is harmless.
-var SQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear
+// ReactLog is the additive half of the react log: react_ops gets its seq (id) and txid, two
+// indexes, and may hold an ok row without a rev. Nothing the old write path uses is dropped.
+//
+//go:embed 004_react_log.sql
+var ReactLog string
+
+// ReactLogWatermark gives every conversation react_pruned_seq: the newest react_ops id the retention job
+// deleted for it, so the log read can tell pruned rows from a cursor that never read anything.
+//
+//go:embed 005_react_log_watermark.sql
+var ReactLogWatermark string
+
+// ReactLogDrop removes the message totals after all application readers have moved to react_ops.
+//
+//go:embed 006_react_totals_drop.sql
+var ReactLogDrop string
+
+// LegacySQL is the historical schema prefix. Keep these files intact so upgrade tests can apply
+// the exact schema that existed before reaction totals were removed.
+var LegacySQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactLog + "\n" + ReactLogWatermark
+
+// SQL applies the historical schema and cutover only until 006 has removed react_ops.rev. A later
+// run sees the final schema and skips the whole historical prefix, avoiding temporary DDL and
+// preserving the final conv_events view and its grants. The unique outer dollar tag lets the
+// embedded files keep their own DO $$ blocks.
+var SQL = `DO $chat_migrate$
+BEGIN
+    IF NOT (EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = current_schema() AND table_name = 'react_ops' AND column_name = 'id')
+            AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+                             WHERE table_schema = current_schema() AND table_name = 'react_ops' AND column_name = 'rev')) THEN
+        EXECUTE $chat_schema$` + LegacySQL + "\n" + ReactLogDrop + `$chat_schema$;
+    END IF;
+END $chat_migrate$;`

@@ -209,14 +209,14 @@ describe('ConversationRail', () => {
     expect(screen.getByRole('button', { name: 'New chat' }).querySelector('svg[aria-hidden="true"]')).toBeTruthy();
   });
 
-  it('shows the reaction badge (my messages with a reaction not read yet) beside, not instead of, the unread count', () => {
-    render(<ConversationRail {...props({ rows: [row(1, { title: 'Bob Tran', unread: 2, reactUnread: 3 }), row(2, { reactUnread: 1 }), row(3)] })} />);
+  it('a reaction on my message shows as the line, never as a count: the only badge is the unread messages', () => {
+    const at = Date.parse('2026-12-02T10:30:00Z');
+    render(<ConversationRail {...props({ rows: [row(1, { title: 'Bob Tran', unread: 2, lastTs: at - 1, lastReact: { at, by: 'alice', emoji: 'heart' } }), row(2, { lastTs: at - 1, lastReact: { at, by: 'carol', emoji: 'wow' } })] })} />);
     const items = nav().getAllByRole('listitem');
-    expect(within(items[0]!).getByTestId('react-badge').textContent).toBe('3');
-    expect(within(items[0]!).getByText('3 unread reactions').className).toBe('sr-only');
+    expect(within(items[0]!).getByTestId('react-line').textContent).toBe('alice reacted to your message');
     expect(within(items[0]!).getByText('2').className).toBe('chat-unread');
-    expect(within(items[1]!).getByText('1 unread reaction').className).toBe('sr-only');
-    expect(within(items[2]!).queryByTestId('react-badge')).toBeNull();
+    expect(within(items[1]!).getByTestId('react-line').textContent).toBe('carol reacted to your message');
+    expect(within(items[1]!).queryByText(/unread/)).toBeNull();
   });
 
   it('shows the newer of the last message time and the newest reacted_at on my messages, with a reaction line when the reaction is newer', () => {
@@ -244,20 +244,12 @@ describe('ConversationRail', () => {
   it('a reaction to my message moves the chat up: the order is the last activity', () => {
     const t = (hour: number) => Date.parse(`2026-12-02T0${hour}:00:00Z`);
     const msg = (convId: number, ts: number) => ({ key: `s-${convId}`, convId, seq: 1, sender: 'bob', body: `m${convId}`, ts, state: 'sent' as const, attachment: null });
-    const known = knownFromLoaded([1, 2], [msg(1, t(1)), msg(2, t(2))], {}, {}, { 1: { at: t(9), by: 'alice', emoji: 'heart' } });
+    const known = knownFromLoaded([1, 2], [msg(1, t(1)), msg(2, t(2))], {}, { 1: { at: t(9), by: 'alice', emoji: 'heart' } });
     expect(known.map((k) => k.convId)).toEqual([1, 2]);
     expect(known[0]!.lastReact).toEqual({ at: t(9), by: 'alice', emoji: 'heart' });
     // The desktop store gives message-time order; the list moves the chat with the newer reaction up and carries it through.
     const rows = mergeRows([{ convId: 2, preview: 'm2', lastTs: t(2), unread: 0 }, { convId: 1, preview: 'm1', lastTs: t(1), unread: 0, lastReact: { at: t(9), by: 'alice', emoji: 'heart' } }], []);
     expect(rows!.map((r) => r.convId)).toEqual([1, 2]);
     expect(rows![0]!.lastReact).toEqual({ at: t(9), by: 'alice', emoji: 'heart' });
-  });
-
-  it('the badge counts my messages changed while the chat was closed, and goes when the chat is opened and pulled', () => {
-    const view = render(<ConversationRail {...props({ rows: [row(1, { title: 'Bob Tran', reactUnread: 2 })] })} />);
-    expect(nav().getByTestId('react-badge').textContent).toBe('2');
-    // Opening the chat pulls the stale messages: the store's count drops to 0 and the list is read again.
-    view.rerender(<ConversationRail {...props({ rows: [row(1, { title: 'Bob Tran' })], selected: 1 })} />);
-    expect(nav().queryByTestId('react-badge')).toBeNull();
   });
 });

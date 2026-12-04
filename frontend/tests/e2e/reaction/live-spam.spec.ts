@@ -150,7 +150,7 @@ test.describe('live OKR 2: reaction spam', () => {
       console.log(`[okr 2] ${mode}: max ${perSec} REACT frames/s; ledger ${JSON.stringify(want)} server ${JSON.stringify(server)}; min ${measured.minFps} fps [${measured.fps.join(', ')}], ${measured.longTasks} long tasks`);
 
       recordSeries('kr2-fps', measured.fps.map((fps, second) => ({ second: second + 1, fps })));
-      saveLiveSeries('kr2', proxy);
+      await saveLiveSeries('kr2', proxy);
 
       expect(valid, `${clicks} taps at ${rate.toFixed(1)}/s`).toBe(true);
       expect(server, 'server counts per emoji').toEqual(want);

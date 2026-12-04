@@ -27,9 +27,13 @@ import { FrameType } from './frame';
 // my READ of reactions reaches my other devices as a `react_read` update in my log.
 // v10 (react SIGNAL + pull): reactions leave the pts log. REACT is {conv, ops: [{client_react_id, msg, op, emoji?, effect?}]}, one
 // batch per chat with no item cap, answered by REACT_ACK_BATCH {conv, ids, status, msgs: [{msg, rev, counts, mine}], rejected?}.
-// Every other device gets REACT_SIGNAL (33) {conv, msgs: [{msg, rev, by, effect?}]} and pulls the counts by rev (POST /reacts/pull).
+// Every other device gets REACT_SIGNAL (33) {conv, msgs: [{msg, rev, by, effect?}]} and pulls the counts by rev (POST /reacts/pull; v11 replaced it).
 // REACT_READ (32), the `react` / `react_read` update kinds and READ_ACK's `react` field are gone.
-export const PROTOCOL_VERSION = 10;
+// v11 (react log): reactions are an append-only log. A REACT clear may carry `amount` (a hint). REACT_ACK_BATCH {conv, ids, status, seqs:
+// [{client_react_id, seq}], rejected?} carries the log seq of each op and no counts; REACT_SIGNAL {conv, msgs: [{msg, seq, by, effect?}]}
+// says the chat's log moved to `seq`. Every device pulls the rows with GET /reacts/log?conv=&since= and adds them up itself. A HELLO at v10
+// is answered bad_request.
+export const PROTOCOL_VERSION = 11;
 
 const Seq = z.number().int().nonnegative();
 // Refusing a frame drops the connection, and SYNC would replay the same message on every reconnect, so
@@ -91,11 +95,7 @@ export const WireMessage = z.object({
   attachment: WireAttachment.nullish(),
   // v3: an end-to-end encrypted message carries its ciphertext here (base64) and an empty body.
   sealed: z.string().max(1 << 16).optional(),
-  // v4: every member's counts per react, and (v8) the revision of that set: F8's history rows and message updates.
-  reactions: z.array(z.object({
-    user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,9}$/),
-  })).max(5000).optional(),
-  reaction_revision: z.string().regex(/^\d{1,19}$/).optional(),
+  // Since v11 a message carries no reactions: the counts come from the react log.
   // v2 recall: a recall row names its target; a recalled original has lost its body and attachment.
   kind: z.string().max(32).optional(),
   ref_seq: Seq.optional(),
@@ -147,24 +147,19 @@ export const HistoryResult = z.object({
   conv_id: ConvId, messages: z.array(WireMessage).max(HISTORY_PAGE_MAX).nullable(), receipts: z.array(Receipt).max(1000).nullish(),
 });
 
-// REACT_ACK_BATCH (v10): the answer to one REACT batch, wire names as the server sends them. `ids` are the batch's
-// client_react_ids. OK: `msgs` has one state per message (rev, the count of every emoji, my emojis) and `rejected` lists the
-// ops that cannot apply (final, never resent). RATE_LIMITED (with retry_after_ms) and RETRY decided nothing: resend the same batch.
-// Counts of 0 and a null `mine` are read as empty: Go's encoder writes nil for an empty slice.
-const ReactMsgState = z.object({
-  msg: Seq.min(1),
-  rev: Seq,
-  counts: z.record(z.string().min(1).max(64), z.number().int().positive()).nullable().transform((c) => c ?? {}),
-  mine: z.array(z.string().min(1).max(64)).nullable().transform((m) => m ?? []),
-  // My taps per emoji; left out when empty (and by an older server).
-  mine_counts: z.record(z.string().min(1).max(64), z.number().int().positive()).optional(),
-});
+// REACT_ACK_BATCH (v11): the answer to one REACT batch, wire names as the server sends them. `ids` are the batch's client_react_ids.
+// OK: `seqs` has the log seq of every op that was decided (the row the next log pull brings; none for a rejected op) and `rejected`
+// lists the ops that cannot apply (final, never resent). No counts: this device adds the log rows up itself. RATE_LIMITED (with
+// retry_after_ms) and RETRY decided nothing: resend the same batch. Go's encoder omits an empty `seqs`: that reads as none.
 export const ReactAckBatch = z.discriminatedUnion('status', [
   z.object({
     conv: ConvId, ids: z.array(z.string().min(1).max(64)).nullable().transform((i) => i ?? []), status: z.literal('OK'),
-    msgs: z.array(ReactMsgState).nullable().transform((m) => m ?? []),
+    seqs: z.array(z.object({ client_react_id: z.string().min(1).max(64), seq: Seq.min(1) })).nullish()
+      .transform((s) => (s ?? []).map((x) => ({ clientReactId: x.client_react_id, seq: x.seq }))),
     // Additive optional (observability): the core's clock, Unix ms, after the commit. Objects are not strict: older and newer peers both parse.
     server_ts: z.number().int().nonnegative().optional(),
+    // Additive optional (observability): the core's clock when this ACK was queued for the CS (Unix ms).
+    ack_enqueued_ms: z.number().int().nonnegative().optional().catch(undefined),
     rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) })).nullable().optional()
       .transform((r) => r ?? undefined),
   }),
@@ -176,16 +171,19 @@ export const ReactAckBatch = z.discriminatedUnion('status', [
 ]);
 export type ReactAckBatch = z.infer<typeof ReactAckBatch>;
 
-// REACT_SIGNAL (v10, S to C push, not stored): no counts, only "these messages changed": the receiver pulls them by rev.
-// `effect` is `big` for a long press; anything else a newer server sends reads as a click.
+// REACT_SIGNAL (v11, S to C push, not stored): no counts, only "these messages changed, the chat's log is at `seq`": the receiver pulls
+// the log. `effect` is `big` for a long press; anything else a newer server sends reads as a click.
 export const ReactSignal = z.object({
   type: z.literal('REACT_SIGNAL'),
   conv: ConvId,
   msgs: z.array(z.object({
-    msg: Seq.min(1), rev: Seq.min(1), by: z.string().max(128), effect: z.literal('big').optional().catch(undefined),
-    // Additive optional (observability): the core's clock, Unix ms, after that rev committed.
+    msg: Seq.min(1), seq: Seq.min(1), by: z.string().max(128), effect: z.literal('big').optional().catch(undefined),
+    // Additive optional (observability): the core's clock, Unix ms, after that seq committed.
     commit_ms: z.number().int().nonnegative().optional().catch(undefined),
   })).max(20_000),
+  // Additive optional (observability): the CS clock (Unix ms) when it queued this frame for the socket and when the writer wrote it.
+  enqueued_ms: z.number().int().nonnegative().optional().catch(undefined),
+  written_ms: z.number().int().nonnegative().optional().catch(undefined),
 });
 export type ReactSignal = z.infer<typeof ReactSignal>;
 

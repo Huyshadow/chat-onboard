@@ -34,14 +34,6 @@ export interface StoredMessage {
    * turned sent, never stored twice. Absent: my own message is taken as this device's, another sender's as ''.
    */
   senderDeviceId?: string;
-  /**
-   * The wire message's `reaction_revision` when it arrived; absent (0) for a message this device sent. The first stored
-   * copy uses it as the baseline of `MessageReacts.playedRev` (reactions already there never play). With `reactions` (a
-   * history page, F8) it is also the revision of that set.
-   */
-  reactionRev?: number;
-  /** A history row's full reaction set at `reactionRev` (F8, §8.8); it replaces the stored set when newer. */
-  reactions?: ReactCount[];
   /** G5: the server had already recalled it (a history page): stored blank and marked recalled, never unread. */
   recalled?: boolean;
 }
@@ -77,19 +69,6 @@ export interface SyncPage {
   readIds?: Map<number, number>;
   /** Messages recalled (G5): their stored copy loses its body and attachment in the same transaction. */
   recalls?: { convId: number; serverId: number }[];
-  /**
-   * Reaction sets (F8, §8.8) of `react` updates and of message updates that carry reactions: each replaces its message's
-   * rows as a whole when `rev` is newer than the stored `reaction_rev`, and is skipped when it is not or when the message
-   * is not stored here (history brings it later). Written after the page's messages, in the same transaction.
-   */
-  reactSets?: ReactSet[];
-}
-
-/** A reaction set the store kept (a message row carried it): the engine re-reads that chat after the commit. */
-export interface ReactSaved {
-  convId: number;
-  serverId: number;
-  rev: number;
 }
 
 /** One member's `conv_receipts` row. My own row holds my `readId`. `delivered` and `read` only go up. */
@@ -165,14 +144,6 @@ export interface ReactCount {
   count: number;
 }
 
-/** A message's whole reaction set at `rev`, as a `react` update, a message update or a history row carries it (§8.8). */
-export interface ReactSet {
-  convId: number;
-  serverId: number;
-  rev: number;
-  rows: ReactCount[];
-}
-
 /**
  * One op of a REACT batch, in the wire's names (protocol v10): the Page's sender lane hands it to the chat process, which
  * relays it unchanged. `msg` is the message's server_id, `emoji` its react_key. `clear` with an emoji removes that emoji
@@ -184,60 +155,49 @@ export interface ReactOpWire {
   op: 'add' | 'clear';
   emoji?: string;
   effect?: 'big';
+  /** A clear's hint: how many taps of mine on that emoji the sender counts (ACKed plus in flight). The server computes its own amount. */
+  amount?: number;
 }
 
-/** One message's reaction state after a batch (REACT_ACK_BATCH `msgs`, and a pull answer without `who`). */
-export interface ReactMsgState {
-  msg: number;
-  rev: number;
-  counts: Record<string, number>;
-  mine: string[];
-  /** My own taps per emoji in `mine`. Absent from an older server: each of mine then counts 1. */
-  mine_counts?: Record<string, number>;
-}
-
-/** One entry of a pulled message's `who` list (only on my own messages): who reacted with what, how many taps, and when (ISO time). */
-export interface PulledWho {
-  user: string;
-  emoji: string;
-  /** Absent from an older server: the entry then counts 1. */
-  count?: number;
-  reacted_at: string;
-}
-
-/** One message's reaction state as `POST /reacts/pull` answers it (a REACT_ACK_BATCH `msgs` item plus the optional `who`). */
-export interface PulledMsg {
-  msg: number;
-  rev: number;
-  counts: Record<string, number>;
-  mine: string[];
-  mine_counts?: Record<string, number>;
-  who?: PulledWho[];
-}
-
-/** What a state write kept: the message went to `rev`, and `added` lists the emojis whose count went up (empty for a clear). */
+/** What a state write kept: the message went to `rev` (the seq of its last applied log row), and `added` lists the emojis other members raised. */
 export interface AppliedReact {
   conv: number;
   serverId: number;
   rev: number;
   added: string[];
+  /** Clears in this write that asked for more than the rows held (clamped to 0): the observer's `react.clear_mismatch`. */
+  mismatch?: number;
 }
 
-/** The newest reaction by somebody else on a message of mine in a chat (a pull answer's `latest_on_mine`). */
-export interface LatestOnMine {
+/** One row of the react log (`GET /reacts/log`): who did what to which message. `seq` orders the rows of a chat; `at` is the commit time (ISO). */
+export interface LogRow {
+  seq: number;
   msg: number;
   user: string;
-  emoji: string;
-  reacted_at: string;
+  key: string;
+  op: 'add' | 'clear';
+  /** A clear's server-computed amount; 1 for an add. */
+  amount: number;
+  at: string;
 }
 
 /**
- * The answer to one REACT batch (REACT_ACK_BATCH). `ids` are the batch's client_react_ids. OK: the batch was decided,
- * `msgs` has one state per message and `rejected` the ops that cannot apply (final, never resent). RATE_LIMITED / RETRY
- * decided nothing: resend the same batch (after `retry_after_ms` for RATE_LIMITED).
+ * One page of the log. OK: the rows after `since` in seq order, `lastSeq` the newest row of the chat, `logStartSeq` the oldest the
+ * server still keeps (the prune moves it), `more` another page follows. RESYNC_REQUIRED: `since` is older than what the server
+ * keeps, so rows between are gone: the device marks the chat stale and pulls from `logStartSeq - 1`. FORBIDDEN: not a member.
+ */
+export type LogPage =
+  | { status: 'OK'; rows: LogRow[]; lastSeq: number; logStartSeq: number; more: boolean }
+  | { status: 'RESYNC_REQUIRED'; since: number; logStartSeq: number; lastSeq: number }
+  | { status: 'FORBIDDEN' };
+
+/**
+ * The answer to one REACT batch (REACT_ACK_BATCH). `ids` are the batch's client_react_ids. OK: the batch was decided, `seqs` has the
+ * log seq of each applied op (the row the pull will bring) and `rejected` the ops that cannot apply (final, never resent). No counts
+ * come with it. RATE_LIMITED / RETRY decided nothing: resend the same batch (after `retry_after_ms` for RATE_LIMITED).
  */
 export type ReactAck =
-  | { conv: number; ids: string[]; status: 'OK'; msgs: ReactMsgState[]; rejected?: { client_react_id: string; code: string }[]; /** The core's clock, Unix ms, after the commit (observability only). */ server_ts?: number }
+  | { conv: number; ids: string[]; status: 'OK'; seqs: { clientReactId: string; seq: number }[]; rejected?: { client_react_id: string; code: string }[]; /** The core's clock, Unix ms, after the commit (observability only). */ server_ts?: number; /** The CS clock when it queued the ACK for the socket (observability only). */ ack_enqueued_ms?: number }
   | { conv: number; ids: string[]; status: 'RATE_LIMITED'; retry_after_ms: number }
   | { conv: number; ids: string[]; status: 'RETRY' };
 
@@ -251,61 +211,32 @@ export interface ReactView {
   visible: Record<number, number[]>;
 }
 
-/** One chat of a `POST /reacts/pull`: the messages this device holds with the rev it holds them at (0: none), and the variant's extras. */
-export interface PullChatReq {
-  conv: number;
-  /** The chat is on screen. */
-  active?: boolean;
-  /** A delta: the `synced_at` of this chat's last sync (the server also returns every message changed since). */
-  since?: string;
-  /** A snapshot: how many of the newest messages to look at (at most 200). */
-  max?: number;
-  /** Continue after this message under the initial page's server clock. */
-  after?: number;
-  anchor?: string;
-  msgs: { msg: number; rev: number }[];
-}
-
-export interface PullReq {
-  queue?: 'priority' | 'background' | 'scheduled';
-  mode?: 'snapshot';
-  chats: PullChatReq[];
-}
-
-export type PulledChat =
-  | { conv: number; msgs: PulledMsg[]; latest_on_mine?: LatestOnMine; next_after?: number }
-  | { conv: number; status: 'LOG_EXPIRED' | 'FORBIDDEN' };
-
-export interface PullRes {
-  status: 'OK';
-  /** The server's time read before the data: the chat's next `since`. */
-  synced_at: string;
-  chats: PulledChat[];
-}
-
-/** REACT_SIGNAL (S to C push, no counts): these messages' reactions changed; the receiver pulls them by rev. */
+/** REACT_SIGNAL (S to C push, no counts): these messages' reactions changed up to `seq`; the receiver pulls the chat's log. */
 export interface ReactSignal {
   type: 'REACT_SIGNAL';
   conv: number;
-  /** `commit_ms`: the core's clock, Unix ms, after that rev committed (observability only). */
-  msgs: { msg: number; rev: number; by: string; effect?: 'big'; commit_ms?: number }[];
+  /** `commit_ms`: the core's clock, Unix ms, after that seq committed (observability only). */
+  msgs: { msg: number; seq: number; by: string; effect?: 'big'; commit_ms?: number }[];
+  /** The CS clock, Unix ms, when it queued the frame and when the writer wrote it to the socket (observability only; either may be absent). */
+  enqueued_ms?: number;
+  written_ms?: number;
 }
 
 /**
  * What the chat process (Engine) tells the Page about reactions, in the order things happened: the answer to a REACT
  * batch (`ack`: saves nothing), a getDifference loop that ended caught up, my own message getting its server_id (the F7 gate
- * of taps on it opens), and the states a pull stored (`reactsApplied`).
+ * of taps on it opens), and the states a log pull stored (`reactsApplied`).
  */
 export type ReactEvent =
-  /** The batch's answer. `applied`: per message of an OK ack, whether its state was newer than the store's (false: a newer pull already held it). */
-  | { type: 'ack'; ack: ReactAck; applied?: { msg: number; applied: boolean }[] }
+  /** The batch's answer: it carries each op's log seq and saves nothing. */
+  | { type: 'ack'; ack: ReactAck }
   | { type: 'caughtUp' }
   | { type: 'messageAcked'; clientMsgId: string; serverId: number }
   /**
-   * v10: a pull (or an ACK of a pull) stored newer reaction states. `added` lists the emojis whose count went up (empty for a clear: it
-   * never plays) and `effect` is `big` when the REACT_SIGNAL for that rev said so (long press). The Page plays only what is added.
+   * v11: a log pull stored newer reaction states (a seq-ordered fold of the log rows). `added` lists the emojis whose count went up (empty for a clear: it
+   * never plays) and `effect` is `big` when the REACT_SIGNAL for that seq said so (long press). The Page plays only what is added.
    */
-  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big' }[] }
+  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big'; /** Harness only: when the SIGNAL that caused this reached the chat process (Date.now()), for `ms_since_signal`. */ signalAt?: number }[] }
   /**
    * R4: a pull answer's states that are newer than what the device holds, sent before the store has written them, as the rows the
    * chat view draws (`rows`: what `reactViewRows` makes of the stored rows). The Page draws them under the rev rule (a state older
@@ -313,11 +244,11 @@ export type ReactEvent =
    */
   | { type: 'reactsPulled'; conv: number; msgs: { msg: number; rev: number; rows: ReactCount[] }[] };
 
-/** A message's reactions as stored: every member's counts and the revision of that set (`messages.reaction_rev`). */
+/** A message's reactions as stored: every member's counts and the seq of the last log row applied to them (`messages.reaction_rev`). */
 export interface MessageReacts {
   rows: ReactCount[];
   reactionRev: number;
-  /** The newest revision the receiver has played (or that was already there when the message arrived); absent reads as 0. */
+  /** The newest seq the receiver has played; absent reads as 0. */
   playedRev?: number;
 }
 

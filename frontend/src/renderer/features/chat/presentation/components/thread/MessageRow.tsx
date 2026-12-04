@@ -6,6 +6,7 @@ import type { MessageRef } from '@renderer/features/chat/application/page-reacts
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, clockTime, hueOf } from '../../utils/model';
 import { bubbleStatus } from '../../utils/send-status';
+import { pageEffectPlay, pageProbe } from '@renderer/observe/probe';
 import type { ReceiptLabel } from './MessageList';
 
 export interface RowActions {
@@ -109,6 +110,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
           {m.reacts && (
             <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
+              onEffectPlay={m.frameTarget && pageProbe() ? (e) => pageEffectPlay({ convId: m.frameTarget!.convId, msgId: m.frameTarget!.seq, ...e }) : undefined}
               onClear={m.frameTarget && actions.react && actions.clearReacts ? (reactKey) => actions.clearReacts!(m.frameTarget!, reactKey) : undefined}
               onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined} />
           )}

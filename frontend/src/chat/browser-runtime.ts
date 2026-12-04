@@ -22,7 +22,7 @@ import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
 import type { ObserveSwitch } from './application/react-observe';
 import { createCustomReactClient, createReactsClient } from './adapters/server/reacts-api';
-import { createReactPullClient } from './adapters/server/react-pull-api';
+import { createReactLogClient } from './adapters/server/react-log-api';
 import { hashBlob, readBlobChunk } from './adapters/media/blob-chunks';
 import { isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from './application/react-uploads';
 import { createDifferenceClient } from './adapters/server/difference-api';
@@ -111,9 +111,7 @@ interface Holding {
   reactDirty: Map<number, Set<number>>;
   /** The unread counts last posted, as JSON, so only a change is posted again. */
   unreadPosted: string | null;
-  /** v1/5 (R8): the stored reaction badge per conversation (my messages with `reactStale = 2`), read with the unread counts. */
-  reactUnread: Map<number, number>;
-  /** v12: the newest reaction by someone else on a message of mine per conversation, read with the badge (the list's reaction line). */
+  /** v12: the newest reaction by someone else on a message of mine per conversation, read with the unread counts (the list's reaction line). */
   reactLast: Map<number, ReactLast>;
   /** G6: the stored unread count per conversation (IndexedDB `convs.unread`), read again after every change. */
   unread: Map<number, number>;
@@ -234,7 +232,6 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       conversations: conversationList(h),
       messages: [...sent.slice(-(WEB_SESSION_LIMITS.snapshotMessages - pending.length)), ...pending],
       unread: unreadOf(h),
-      reactUnread: reactUnreadOf(h),
       reactLast: reactLastOf(h),
     };
   }
@@ -246,17 +243,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       const n = h.unread.get(convId) ?? 0;
       if (n > 0) counts[convId] = n;
     }
-    h.unreadPosted = JSON.stringify([counts, reactUnreadOf(h), reactLastOf(h)]);
-    return counts;
-  }
-
-  /** v1/5 (R8): the reaction badge per conversation, only those above zero. */
-  function reactUnreadOf(h: Holding): Record<string, number> {
-    const counts: Record<string, number> = {};
-    for (const convId of conversationList(h)) {
-      const n = h.reactUnread.get(convId) ?? 0;
-      if (n > 0) counts[convId] = n;
-    }
+    h.unreadPosted = JSON.stringify([counts, reactLastOf(h)]);
     return counts;
   }
 
@@ -273,7 +260,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   /** Reads the stored counts again (the apply that changed them is already committed), then posts them if they moved. */
   async function refreshUnread(h: Holding) {
     try {
-      [h.unread, h.reactUnread, h.reactLast] = await Promise.all([h.store!.unreadCounts(), h.store!.reactUnreadCounts(), h.store!.reactLatest()]);
+      [h.unread, h.reactLast] = await Promise.all([h.store!.unreadCounts(), h.store!.reactLatest()]);
     } catch (err) {
       log.warn('chat.unread_read_failed', { err });
       return;
@@ -285,7 +272,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     if (h.closing) return;
     const before = h.unreadPosted;
     const counts = unreadOf(h);
-    if (h.unreadPosted !== before) post({ type: 'unread', counts, reactCounts: reactUnreadOf(h), reactLast: reactLastOf(h) });
+    if (h.unreadPosted !== before) post({ type: 'unread', counts, reactLast: reactLastOf(h) });
   }
 
   /**
@@ -586,7 +573,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       if (h.closing) return;
       const restored = await store.load();
       for (const convId of restored.convs.keys()) h.convs.set(convId, { lastSeq: 0, pending: new Map(), sentKeys: new Set(), seqs: new Set() });
-      [h.unread, h.reactUnread, h.reactLast] = await Promise.all([store.unreadCounts(), store.reactUnreadCounts(), store.reactLatest()]);
+      [h.unread, h.reactLast] = await Promise.all([store.unreadCounts(), store.reactLatest()]);
       // With a bridge-issued id the store's own is not the one HELLO carries, so the page learns it once it is resolved.
       h.device = deps.deviceId ? null : record.deviceId;
       const byConv = await attachPages(h, restored.outbox.values());
@@ -650,7 +637,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
         createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who, saveStill: keepStill, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         createCustomReacts: (_raw, who) => createCustomReactClient({ base: '/api', ...who }),
-        createReactPull: (_raw, who) => createReactPullClient({ base: '/api', ...who, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
+        createReactLog: (_raw, who) => createReactLogClient({ base: '/api', ...who, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         // Custom react files are kept in IndexedDB until ready (Ruling R5: file_path = the blob key).
         reactFiles: {
           saveStill: (_identity, mediaId, bytes) => keepStill(mediaId, bytes),
@@ -742,7 +729,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
-      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, reactDirty: new Map(), reactUnread: new Map(), reactLast: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
+      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, reactDirty: new Map(), reactLast: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
       stills: new Set(), reactPosts: Promise.resolve(),
       receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };

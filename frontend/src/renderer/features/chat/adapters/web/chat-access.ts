@@ -2,6 +2,7 @@ import type { BrowserChatAccess } from '@renderer/features/chat/application/chat
 import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/page-reacts';
 import type { WebChatApi } from './api';
 import { createPageObserver, withObserverIdentity } from '../page-observer';
+import { noteSignalAt } from '@renderer/observe/probe';
 
 /** The page's localStorage, or null when the browser blocks it (pending_reacts then lives in memory). */
 function pageStorage(): Storage | null {
@@ -18,7 +19,7 @@ export function createBrowserChatAccess(api: WebChatApi): BrowserChatAccess {
   const observer = createPageObserver();
   const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: pageStorage(),
-    ...(observer.observe && { observe: observer.observe }),
+    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint, signalSeen: noteSignalAt }),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.action({ type: 'reactBatch', convId, ops }).catch(() => undefined); },
     view: (v) => { void api.action({ type: 'reactView', ...v }).catch(() => undefined); },

@@ -10,8 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
-	"github.com/huydang/backend/internal/testenv"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -32,7 +30,6 @@ func reactKey(t *testing.T, st fixture) string {
 	t.Helper()
 	key := "t4-" + strings.ToLower(strings.TrimPrefix(t.Name(), "Test"))
 	wipe := func() {
-		st.pgx.Exec(context.Background(), `DELETE FROM message_reactions WHERE react_key = $1`, key)
 		st.pgx.Exec(context.Background(), `DELETE FROM reacts WHERE react_key = $1`, key)
 	}
 	wipe()
@@ -177,44 +174,6 @@ func TestUpsertReactsRollsBack(t *testing.T) {
 	}
 }
 
-// TestReactionPrimaryKey: one user can put one react on one message once.
-func TestReactionPrimaryKey(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	seq := reactMsg(t, st, 1)
-	q := `INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, $1, 'bob', 'like', $2)`
-	if _, err := st.pgx.Exec(ctx, q, seq, likeID); err != nil {
-		t.Fatal(err)
-	}
-	_, err := st.pgx.Exec(ctx, q, seq, likeID)
-	wantPgCode(t, err, "23505")
-}
-
-// TestReactionKeyMustMatchAsset: the composite FK stops a row claiming heart while pointing at
-// the like asset.
-func TestReactionKeyMustMatchAsset(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	seq := reactMsg(t, st, 1)
-	_, err := st.pgx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, $1, 'bob', 'heart', $2)`,
-		seq, likeID)
-	wantPgCode(t, err, "23503")
-}
-
-// TestReactionMustTargetMessage: a reaction needs a message (and a registered user) to point at.
-func TestReactionMustTargetMessage(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	_, err := st.pgx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, 99, 'bob', 'like', $1)`, likeID)
-	wantPgCode(t, err, "23503")
-	seq := reactMsg(t, st, 1)
-	_, err = st.pgx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, $1, 'nobody-t4', 'like', $2)`, seq, likeID)
-	wantPgCode(t, err, "23503")
-}
-
 // TestReactionURLRejected: asset paths are relative to the asset root; a URL would let a manifest
 // make every client fetch from somewhere else.
 func TestReactionURLRejected(t *testing.T) {
@@ -231,90 +190,6 @@ func TestReactionURLRejected(t *testing.T) {
 			t.Errorf("%s with a URL was accepted", name)
 		} else {
 			wantPgCode(t, err, "23514")
-		}
-	}
-}
-
-// TestReactionsSurviveMemberDelete: reactions hang off users, not off membership, so removing a
-// conv_members row (RC-2 Q7) leaves what the person reacted. conv_members is not truncated
-// between tests, so bob's row is put back exactly as it was.
-func TestReactionsSurviveMemberDelete(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	var bobRow []byte
-	if err := st.pgx.QueryRow(ctx, `SELECT to_jsonb(m) FROM conv_members m WHERE conv_id = 2 AND user_id = 'bob'`).Scan(&bobRow); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		c := context.Background()
-		if _, err := st.pgx.Exec(c, `DELETE FROM conv_members WHERE conv_id = 2 AND user_id = 'bob'`); err != nil {
-			t.Errorf("clear bob: %v", err)
-		}
-		if _, err := st.pgx.Exec(c,
-			`INSERT INTO conv_members SELECT * FROM jsonb_populate_record(NULL::conv_members, $1::jsonb)`, bobRow); err != nil {
-			t.Errorf("restore bob's conv_members row: %v", err)
-		}
-	})
-
-	seq := reactMsg(t, st, 2)
-	if _, err := st.pgx.Exec(ctx,
-		`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (2, $1, 'bob', 'like', $2)`,
-		seq, likeID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.pgx.Exec(ctx, `DELETE FROM conv_members WHERE conv_id = 2 AND user_id = 'bob'`); err != nil {
-		t.Fatalf("delete bob's membership: %v", err)
-	}
-	if n := count(t, st, `SELECT count(*) FROM message_reactions WHERE conv_id = 2 AND user_id = 'bob'`); n != 1 {
-		t.Fatalf("bob's reactions after leaving = %d, want 1", n)
-	}
-}
-
-// TestReactionIndexUsed: the counts per react and the who-reacted page both read
-// message_reactions_by_react. enable_seqscan is off so the nearly empty test table does not
-// hide the plan (a tiny table is always scanned sequentially).
-func TestReactionIndexUsed(t *testing.T) {
-	ctx := context.Background()
-	st := open(t)
-	seq := reactMsg(t, st, 1)
-	for _, u := range []string{"alice", "bob", "carol"} {
-		if _, err := st.pgx.Exec(ctx,
-			`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id) VALUES (1, $1, $2, 'like', $3)`,
-			seq, u, likeID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	conn, err := pgx.Connect(ctx, testenv.URL(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, `SET enable_seqscan = off`); err != nil {
-		t.Fatal(err)
-	}
-	for name, q := range map[string]string{
-		"count per react": fmt.Sprintf(`EXPLAIN SELECT react_key, count(*) FROM message_reactions
-			WHERE conv_id = 1 AND message_seq = %d GROUP BY react_key`, seq),
-		"who reacted page": fmt.Sprintf(`EXPLAIN SELECT user_id FROM message_reactions
-			WHERE conv_id = 1 AND message_seq = %d AND react_key = 'like' ORDER BY created_at, user_id LIMIT 20`, seq),
-	} {
-		rows, err := conn.Query(ctx, q)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var plan []string
-		for rows.Next() {
-			var line string
-			if err := rows.Scan(&line); err != nil {
-				t.Fatal(err)
-			}
-			plan = append(plan, line)
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		if p := strings.Join(plan, "\n"); !strings.Contains(p, "message_reactions_by_react") {
-			t.Errorf("%s plan does not use message_reactions_by_react:\n%s", name, p)
 		}
 	}
 }

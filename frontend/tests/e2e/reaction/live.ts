@@ -6,14 +6,18 @@ import { chromium, expect, type Browser, type BrowserContext, type Locator, type
 import { startWebServer } from '../../../scripts/web/server';
 import { parseServerList } from '../../../scripts/web/relay';
 import { FrameDecoder, FrameType, encodeFrame, type Frame } from '../../../src/chat/adapters/server/frame';
+import type { LogRow } from '../../../src/shared/domain/chat-domain';
+import { foldLogRows, TOTAL_USER, type MsgReactRows } from '../../../src/shared/domain/react-state';
+import { devicePulls, readRunEvents } from '../../helpers/reaction/pull-trace';
 import { recordSeries } from '../../helpers/reaction/series';
 import { fpsWindows, percentile } from '../../helpers/reaction/stats';
+import { BUILTIN_KEYS, type IconReading } from '../../helpers/reaction/svg-icons';
 import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
 import { installProbes, readProbes, type Probes } from './probes';
 
 // Shared helpers of the live OKR specs (live-*.spec.ts): a real chat stack from `scripts/test-live.sh ui` (own database, own ports),
-// real web devices in Chromium on it, wire devices that speak protocol v10 for noise and seeding, a counting proxy in front of the
-// chat server, and the server's own answer (POST /reacts/pull) as the truth. Nothing here touches the demo stack.
+// real web devices in Chromium on it, wire devices that speak protocol v11 for noise and seeding, a counting proxy in front of the
+// chat server, and the server's own react log (GET /reacts/log, folded the way a device folds it) as the truth. Nothing here touches the demo stack.
 
 const ASSETS_DIR = '.run/web-chat/client';
 export const LONG_TASK_MS = 50;
@@ -23,7 +27,7 @@ export interface LiveEnv {
   server: string;
   password: string;
   authUrl: string;
-  /** The core's public HTTP base: /reacts/pull and /difference. */
+  /** The core's public HTTP base: /reacts/log and /difference. */
   coreUrl: string;
 }
 
@@ -73,7 +77,7 @@ export async function createGroup(live: LiveEnv, owner: string, members: string[
   return ((await res.json()) as { conv_id: number }).conv_id;
 }
 
-// ---- the wire: protocol v10 frames over TCP ----
+// ---- the wire: protocol v11 frames over TCP ----
 
 export interface AckItem { client_msg_id: string; status: string; code?: string; server_id?: number }
 
@@ -101,7 +105,7 @@ export class WireDevice {
       wire.failed = reject;
       sock.on('error', reject);
       sock.on('data', (chunk) => wire.onData(chunk));
-      sock.on('connect', () => sock.write(encodeFrame(FrameType.Hello, { v: 10, user, device, token, pts: 0 })));
+      sock.on('connect', () => sock.write(encodeFrame(FrameType.Hello, { v: 11, user, device, token, pts: 0 })));
     });
     return wire;
   }
@@ -165,21 +169,43 @@ export class WireDevice {
 
 // ---- the server's truth ----
 
+/** What the server holds for one message: `rev` is the seq of its newest log row (0: no row), `counts` the total per emoji, `mine` the user's own emojis. */
 export interface TruthMsg { rev: number; counts: Record<string, number>; mine: string[] }
 
-/** POST /reacts/pull as `user`: the counts and the user's own emojis the server holds for these messages (a message with no
- * reaction is absent from the answer, so it reads as empty). */
-export async function pullTruth(live: LiveEnv, user: string, conv: number, msgs: number[]): Promise<Map<number, TruthMsg>> {
+interface WireLogPage { status: string; rows?: LogRow[] | null; last_seq?: number; log_start_seq?: number; more?: boolean }
+
+/** GET /reacts/log as `user`: every row of the chat's log, page after page from the start of what the server keeps. */
+async function readLog(live: LiveEnv, user: string, conv: number): Promise<LogRow[]> {
   const token = await login(live, user, 'truth');
+  const rows: LogRow[] = [];
+  for (let since = 0; ;) {
+    const res = await fetch(`${live.coreUrl}/reacts/log?conv=${conv}&since=${since}&limit=500`, { headers: { authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(`reacts/log as ${user}: ${res.status}`);
+    const page = (await res.json()) as WireLogPage;
+    if (page.status !== 'OK') throw new Error(`reacts/log as ${user}: ${page.status}`);
+    const got = page.rows ?? [];
+    rows.push(...got);
+    if (!page.more || got.length === 0) return rows;
+    since = got[got.length - 1]!.seq;
+  }
+}
+
+/** The server's truth as `user`: the chat's log folded per message exactly as a device folds it (adds minus clears; a message with no
+ * row reads as empty). It is what every device's screen must equal once things are quiet. */
+export async function pullTruth(live: LiveEnv, user: string, conv: number, msgs: number[]): Promise<Map<number, TruthMsg>> {
   const askedAt = Date.now();
-  const res = await fetch(`${live.coreUrl}/reacts/pull`, {
-    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify({ queue: 'priority', chats: [{ conv, msgs: msgs.map((msg) => ({ msg, rev: 0 })) }] }),
-  });
-  if (!res.ok) throw new Error(`reacts/pull as ${user}: ${res.status}`);
-  const out = (await res.json()) as { chats: { conv: number; msgs?: { msg: number; rev: number; counts: Record<string, number> | null; mine: string[] | null }[] }[] };
-  const truth = new Map<number, TruthMsg>(msgs.map((m) => [m, { rev: 0, counts: {}, mine: [] }]));
-  for (const c of out.chats) for (const m of c.msgs ?? []) truth.set(m.msg, { rev: m.rev, counts: m.counts ?? {}, mine: [...(m.mine ?? [])].sort() });
+  const log = await readLog(live, user, conv);
+  const truth = new Map<number, TruthMsg>();
+  for (const msg of msgs) {
+    const fold = foldLogRows([] as MsgReactRows, 0, log.filter((r) => r.msg === msg), user, false);
+    const counts: Record<string, number> = {};
+    const mine: string[] = [];
+    for (const r of fold.rows) {
+      if (r.userId === TOTAL_USER) counts[r.reactKey] = r.count;
+      else if (r.userId === user) mine.push(r.reactKey);
+    }
+    truth.set(msg, { rev: fold.rev, counts, mine: mine.sort() });
+  }
   // Kept for the run's `pull-trace` series: what each device (user) was told, and when (see saveLiveSeries).
   for (const [msg, t] of truth) pullTrace.push({ asked_at: askedAt, answered_at: Date.now(), user, conv, msg, rev: t.rev, counts: nonZero(t.counts), mine: t.mine });
   return truth;
@@ -190,13 +216,26 @@ const pullTrace: object[] = [];
 /** Writes what the proxy saw and what the server answered to the run's series (.run/okr-runs/<run_id>/series/):
  *   proxy-frames   one row per REACT op the clients sent, with its client_react_id (the key that joins a tap to its ACK, signal and pull)
  *   proxy-answers  one row per REACT_ACK_BATCH
- *   pull-trace     one row per message of every POST /reacts/pull this spec made as a user (rev, counts, mine)
+ *   pull-trace     one row per message of every truth read (GET /reacts/log folded) this spec made as a user (rev = newest seq, counts, mine)
+ *   device-pulls   one row per react.pull_end a device reported to the collector (device, msgs, bytes, status, ts): what each device
+ *                  asked and got, where pull-trace is the server's truth. Read from the run's collector file after the page sink's
+ *                  1 s batch has had time to arrive; nothing when observing is off for the run (no OKR_RUN_ID or no collector file).
  * `kr` names the criterion (kr2, kr3...) so specs of one run share the files. Clears the pull trace it wrote. */
-export function saveLiveSeries(kr: string, proxy: CsProxy): void {
+export async function saveLiveSeries(kr: string, proxy: CsProxy): Promise<void> {
   recordSeries('proxy-frames', proxy.frames.flatMap((f) => (f.ops ?? []).map((o) => ({ kr, at: f.at, user: f.user, client_react_id: o.id, msg: o.msg, op: o.op, ...(o.emoji && { emoji: o.emoji }) }))));
   recordSeries('proxy-answers', proxy.answers.map((a) => ({ kr, ...a })));
   recordSeries('pull-trace', pullTrace.splice(0).map((r) => ({ kr, ...r })));
+  const run = process.env.OKR_RUN_ID;
+  if (!run) return;
+  // The page's sink sends every second: the last pulls of the spec are still on their way.
+  await new Promise((resolve) => setTimeout(resolve, SINK_BATCH_MS + 500));
+  recordSeries('device-pulls', devicePulls(readRunEvents(run), { seen: savedPullEvents, since: processStart }).map((r) => ({ kr, ...r })));
 }
+
+const SINK_BATCH_MS = 1000;
+/** Events already saved by this process, and when it started: a run holds the events of every KR, each KR's process takes its own. */
+const savedPullEvents = new Set<string>();
+const processStart = Date.now();
 
 /** Counts without the zero entries, as a plain comparable record. */
 export const nonZero = (counts: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -206,7 +245,7 @@ export const nonZero = (counts: Record<string, number>): Record<string, number> 
 export interface SentFrame { at: number; user: string; type: number; ids?: string[]; ops?: { id: string; msg: number; op: string; emoji?: string }[] }
 
 /** What the server answered to a REACT: REACT_ACK_BATCH's status (OK, RATE_LIMITED, RETRY) and how many ops it covered. */
-export interface AnsweredReact { at: number; user: string; status: string; ids: number; retryAfterMs?: number; /** The state each message was left in (OK answers). */ msgs?: { msg: number; rev: number; mine: string[] }[] }
+export interface AnsweredReact { at: number; user: string; status: string; ids: number; retryAfterMs?: number; /** The log seq the OK answer gave each op, by the message the op was on (`rev` is the seq: the name the OKR ledger joins on). */ msgs?: { msg: number; rev: number }[] }
 
 export interface CsProxy {
   /** host:port the web bridge dials instead of the chat server. */
@@ -222,7 +261,7 @@ export interface CsProxy {
   close(): Promise<void>;
 }
 
-/** One REACT_SIGNAL as it reached a device: the messages and the rev each was said to be at. */
+/** One REACT_SIGNAL as it reached a device: the messages and the seq each was said to be at (`rev` is that seq, the ledger's name). */
 export interface SeenSignal { at: number; user: string; conv: number; msgs: { msg: number; rev: number }[] }
 
 /** A TCP proxy to the chat server that decodes the client-to-server direction. It counts requests where the server sees them,
@@ -240,6 +279,8 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
     const decoder = new FrameDecoder();
     const answerDecoder = new FrameDecoder();
     let user = '?';
+    // The message each REACT op of this device was on, so an ACK's seq per op can be told by message.
+    const opMsg = new Map<string, number>();
     client.setNoDelay(true);
     upstream.setNoDelay(true);
     client.on('data', (chunk) => {
@@ -250,6 +291,7 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
       for (const f of seen) {
         const p = f.payload as { user?: string; ops?: { client_react_id: string; msg: number; op: string; emoji?: string }[] };
         if (f.type === FrameType.Hello && p.user) user = p.user;
+        if (f.type === FrameType.React) for (const o of p.ops ?? []) opMsg.set(o.client_react_id, o.msg);
         frames.push({ at, user, type: f.type, ...(f.type === FrameType.React && { ops: (p.ops ?? []).map((o) => ({ id: o.client_react_id, msg: o.msg, op: o.op, ...(o.emoji && { emoji: o.emoji }) })) }) });
       }
     });
@@ -259,15 +301,15 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
       try { seen = answerDecoder.push(chunk); } catch { return; }
       for (const f of seen) {
         if (f.type === FrameType.ReactSignal) {
-          const s = f.payload as { conv: number; msgs?: { msg: number; rev: number }[] };
-          signals.push({ at: Date.now(), user, conv: s.conv, msgs: (s.msgs ?? []).map((m) => ({ msg: m.msg, rev: m.rev })) });
+          const s = f.payload as { conv: number; msgs?: { msg: number; seq: number }[] };
+          signals.push({ at: Date.now(), user, conv: s.conv, msgs: (s.msgs ?? []).map((m) => ({ msg: m.msg, rev: m.seq })) });
           continue;
         }
         if (f.type !== FrameType.ReactAckBatch) continue;
-        const p = f.payload as { status: string; ids?: string[]; retry_after_ms?: number; msgs?: { msg: number; rev: number; mine?: string[] }[] };
+        const p = f.payload as { status: string; ids?: string[]; retry_after_ms?: number; seqs?: { client_react_id: string; seq: number }[] };
         answers.push({
           at: Date.now(), user, status: p.status, ids: p.ids?.length ?? 0, ...(p.retry_after_ms && { retryAfterMs: p.retry_after_ms }),
-          ...(p.msgs && { msgs: p.msgs.map((m) => ({ msg: m.msg, rev: m.rev, mine: m.mine ?? [] })) }),
+          ...(p.seqs && { msgs: p.seqs.flatMap((x) => { const msg = opMsg.get(x.client_react_id); return msg === undefined ? [] : [{ msg, rev: x.seq }]; }) }),
         });
       }
     });
@@ -310,11 +352,12 @@ export interface WebDevice {
   user: string; context: BrowserContext; page: Page;
   /** The page's console errors and warnings, and its uncaught errors. */
   errors: string[];
-  /** Every POST /api/reacts/pull of this device: when it ended, the status, the messages asked and the revs answered. */
+  /** Every GET /api/reacts/log of this device: when it ended, the status, the chat and cursor it asked from, and the newest seq it got per message. */
   pulls: PullTrace[];
 }
 
-export interface PullTrace { at: number; status: number; asked: number[]; answered: { msg: number; rev: number }[]; bytes: number }
+/** One log page a device asked for: `answered` is the newest seq per message among its rows (`rev` is that seq), `since` the cursor it asked from. */
+export interface PullTrace { at: number; status: number; conv: number; since: number; answered: { msg: number; rev: number }[]; bytes: number }
 
 /** Signs `user` in on a new device (a fresh profile), waits for it to be online, and opens the conversation named `title`.
  * The rAF and long-task probes are installed from the first frame. */
@@ -327,22 +370,21 @@ export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, t
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(`uncaught: ${e.message}`));
   const pulls: PullTrace[] = [];
-  // The pull is seen as the browser's own request to the bridge, whatever the bridge then does with it.
+  // The log pull is seen as the browser's own request to the bridge, whatever the bridge then does with it.
+  const isLog = (url: string) => new URL(url).pathname === '/api/reacts/log';
+  const askOf = (url: string) => { const q = new URL(url).searchParams; return { conv: Number(q.get('conv')), since: Number(q.get('since')) }; };
   context.on('requestfinished', async (req) => {
-    if (!req.url().endsWith('/api/reacts/pull')) return;
+    if (!isLog(req.url())) return;
     try {
       const res = await req.response();
-      const sent = JSON.parse(req.postData() ?? '{}') as { chats?: { msgs?: { msg: number }[] }[] };
       const raw = res ? await res.body().catch(() => null) : null;
-      const body = res?.ok() && raw ? (JSON.parse(raw.toString('utf8')) as { chats?: { msgs?: { msg: number; rev: number }[] }[] }) : null;
-      pulls.push({
-        at: Date.now(), status: res?.status() ?? 0, bytes: raw?.length ?? 0,
-        asked: (sent.chats ?? []).flatMap((c) => (c.msgs ?? []).map((m) => m.msg)),
-        answered: (body?.chats ?? []).flatMap((c) => (c.msgs ?? []).map((m) => ({ msg: m.msg, rev: m.rev }))),
-      });
+      const body = res?.ok() && raw ? (JSON.parse(raw.toString('utf8')) as { rows?: { msg: number; seq: number }[] | null }) : null;
+      const newest = new Map<number, number>();
+      for (const r of body?.rows ?? []) newest.set(r.msg, Math.max(newest.get(r.msg) ?? 0, r.seq));
+      pulls.push({ at: Date.now(), status: res?.status() ?? 0, bytes: raw?.length ?? 0, ...askOf(req.url()), answered: [...newest].map(([msg, rev]) => ({ msg, rev })) });
     } catch { /* a trace that cannot be read is not worth failing a run for */ }
   });
-  context.on('requestfailed', (req) => { if (req.url().endsWith('/api/reacts/pull')) pulls.push({ at: Date.now(), status: 0, asked: [], answered: [], bytes: 0 }); });
+  context.on('requestfailed', (req) => { if (isLog(req.url())) pulls.push({ at: Date.now(), status: 0, bytes: 0, ...askOf(req.url()), answered: [] }); });
   await page.goto(observedPageUrl(web.bridgeUrl));
   await signInWeb(page, user, live.password);
   await expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
@@ -523,6 +565,22 @@ export async function installPlayCounter(context: BrowserContext): Promise<void>
 }
 
 export const readPlays = (page: Page): Promise<PlayCounter> => page.evaluate(() => ({ ...(window.__okrPlays ?? { tap: 0, big: 0 }) }));
+
+/** The built-in react icons on the page now: how many are an <img> of an .svg file, and which are anything else. The SVG run asserts this
+ * where the Lottie run asserts plays. Open a message's bar first so all six keys are on the page. */
+export const readReactIcons = (page: Page): Promise<IconReading> =>
+  page.evaluate((builtin) => {
+    const out: IconReading = { keys: [], svg: 0, notSvg: [] };
+    for (const el of Array.from(document.querySelectorAll('[data-react-key]'))) {
+      const key = el.getAttribute('data-react-key') ?? '';
+      if (!builtin.includes(key)) continue;
+      if (!out.keys.includes(key)) out.keys.push(key);
+      const img = el.querySelector('img');
+      if (img && new URL(img.src, document.baseURI).pathname.endsWith('.svg')) out.svg += 1;
+      else out.notSvg.push(key);
+    }
+    return out;
+  }, [...BUILTIN_KEYS] as string[]);
 
 // ---- noise ----
 

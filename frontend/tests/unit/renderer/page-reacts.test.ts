@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createPageReacts, type MessageRef, type PageReacts } from '../../../src/renderer/features/chat/application/page-reacts';
 import { pendingReactsKey, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
-import type { ReactAck, ReactEvent, ReactMsgState, ReactOpWire, ReactView } from '../../../src/shared/domain/chat-domain';
+import type { ReactAck, ReactEvent, ReactOpWire, ReactView } from '../../../src/shared/domain/chat-domain';
 import type { ChatViewReacts } from '../../../src/shared/domain/chat-view';
 
-// The Page's side of reactions (protocol v10): it owns the sender lane and pending_reacts, hands REACT batches to the chat
+// The Page's side of reactions (protocol v11): it owns the sender lane and pending_reacts, hands REACT batches to the chat
 // process, and draws the message's DB set with the lane's overlay on top.
 
 const START = 1_800_000_000_000;
@@ -67,8 +67,9 @@ async function ready(t: ReturnType<typeof setup>) {
   await tick();
 }
 const tick = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
-const okAck = (ids: string[], msgs: ReactMsgState[], rejected?: { client_react_id: string; code: string }[]): ReactAck => ({ conv: 1, ids, status: 'OK', msgs, ...(rejected && { rejected }) });
-const heartState = (rev: number, count: number, mine = true): ReactMsgState => ({ msg: 3, rev, counts: { heart: count }, mine: mine ? ['heart'] : [] });
+/** An OK ACK: the ids get the seqs `seq`, `seq + 1`, ...; no counts come with it. */
+const okAck = (ids: string[], seq: number | null, rejected?: { client_react_id: string; code: string }[]): ReactAck =>
+  ({ conv: 1, ids, status: 'OK', seqs: seq === null ? [] : ids.map((id, i) => ({ clientReactId: id, seq: seq + i })), ...(rejected && { rejected }) });
 
 const theirs = (seq: number, convId = 1): MessageRef => ({ convId, seq, clientMsgId: null, mine: false });
 const mine = (seq: number | null, clientMsgId = '1700000000001', convId = 1): MessageRef => ({ convId, seq, clientMsgId, mine: true });
@@ -129,29 +130,45 @@ describe('page view = DB set + overlay', () => {
     expect(rowsOf(t.reacts.view(theirs(3), db(['alice', 'heart', 2], ['bob', 'heart', 5], ['bob', 'wow', 1]), 6))).toEqual(['alice heart 2', 'bob wow 1']);
   });
 
-  it('the ACK keeps the +1 until the page has read its rev: no dip between "ACK" and "page read", no +2 after', async () => {
+  it('the ACK keeps the +1 until the page has read the message at its seq: no dip between "ACK" and "page read", no +2 after', async () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(500);
-    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 2)]), applied: [{ msg: 3, applied: true }] });
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], 5) });
     await tick();
-    // The page still holds rev 4: the ACKed tap is still drawn.
+    // The ACK changes no count: the page still holds the message at seq 4, so the ACKed tap is still drawn on top of the stored rows.
     const before = t.reacts.view(theirs(3), db(['alice', 'heart', 1]), 4);
     expect(rowsOf(before)).toEqual(['alice heart 1', 'bob heart 1']);
     expect(before?.pending).toBe(true);
-    // The page read rev 5 (alice 1 + my one): the overlay is gone, the DB is the screen.
+    // The log pull applied my row (seq 5): the page read the message at seq 5, the overlay is gone, the DB is the screen.
     const after = t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 5);
     expect(rowsOf(after)).toEqual(['alice heart 1', 'bob heart 1']);
     expect(after?.pending).toBe(false);
   });
 
-  it('a late ACK (a newer pull is in the store) draws the DB set at once', async () => {
+  it('an ACK does not change the counts: only a read of the store at a higher seq does', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.tap(theirs(3), heart);
+    t.reacts.tap(theirs(3), heart);
+    t.clock.advance(500);
+    const stored = db(['alice', 'heart', 3]);
+    const drawn = () => rowsOf(t.reacts.view(theirs(3), stored, 10));
+    expect(drawn()).toEqual(['alice heart 3', 'bob heart 2']);
+    t.reacts.event({ type: 'ack', ack: okAck(['r1', 'r2'], 100) });
+    await tick();
+    // Same rows, same overlay, whatever seq the ACK named: the page's own read (seq 10) is below it.
+    expect(drawn()).toEqual(['alice heart 3', 'bob heart 2']);
+    expect(rowsOf(t.reacts.view(theirs(3), db(['alice', 'heart', 3], ['bob', 'heart', 2]), 101))).toEqual(['alice heart 3', 'bob heart 2']);
+  });
+
+  it('an ACK that arrives after the pull already put my row in the store draws the DB set at the next read', async () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(500);
-    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(3, 1)]), applied: [{ msg: 3, applied: false }] });
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], 3) });
     await tick();
     expect(t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 6)?.pending).toBe(false);
   });
@@ -161,7 +178,7 @@ describe('page view = DB set + overlay', () => {
     await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(500);
-    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(6, 1)]) });
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], 6) });
     await tick();
     expect(t.reacts.view(theirs(3), db(), 5)?.pending).toBe(true);
     t.clock.advance(6_000);
@@ -173,7 +190,7 @@ describe('page view = DB set + overlay', () => {
     await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(500);
-    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [], [{ client_react_id: 'r1', code: 'unknown_message' }]) });
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], null, [{ client_react_id: 'r1', code: 'unknown_message' }]) });
     await tick();
     expect(t.reacts.view(theirs(3), undefined, undefined)).toBeUndefined();
     t.clock.advance(120_000);
@@ -209,20 +226,21 @@ describe('page view = DB set + overlay', () => {
     t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'clear' });
     t.reacts.tap(theirs(3), { reactKey: 'heart', op: 'clear' });
     t.clock.advance(500);
-    expect(t.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart' }] }]);
+    // The page read one tap of mine on heart: the clear carries that count as its hint.
+    expect(t.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart', amount: 1 }] }]);
   });
 
-  it('an older read does not replace what a newer ACK said I have', async () => {
+  it('an ACKed tap whose row the page has not read yet still counts as mine: the clear is sent, with the tap in its amount', async () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
     t.clock.advance(500);
-    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 1)]) });
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], 5) });
     await tick();
-    t.reacts.view(theirs(3), db(), 4); // the page still holds rev 4 (no reaction of mine)
+    t.reacts.view(theirs(3), db(), 4); // the page still holds seq 4 (no reaction of mine)
     t.reacts.tap(theirs(3), { reactKey: 'heart', op: 'clear' });
     t.clock.advance(500);
-    expect(t.sent.at(-1)!.ops).toEqual([{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart' }]);
+    expect(t.sent.at(-1)!.ops).toEqual([{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart', amount: 1 }]);
   });
 });
 
@@ -309,7 +327,7 @@ describe('the lane on the Page: REACT batches, ACK order, connection', () => {
     t.reacts.tap(theirs(3), { reactKey: 'wow', op: 'add' });
     t.clock.advance(500);
     expect(t.sent).toHaveLength(1);
-    t.reacts.event({ type: 'ack', ack: okAck(['r1'], [heartState(5, 1)]) });
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], 5) });
     await tick();
     t.clock.advance(500);
     expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r2']]);

@@ -665,7 +665,7 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
     const play = smallOnPill()[0]!;
     await vi.advanceTimersByTimeAsync(500);
     await actReact(async () => {
-      lane.event({ type: 'ack', ack: { conv: 2, ids: ['r1'], status: 'OK', msgs: [], rejected: [{ client_react_id: 'r1', code: 'unknown_message' }] } });
+      lane.event({ type: 'ack', ack: { conv: 2, ids: ['r1'], status: 'OK', seqs: [], rejected: [{ client_react_id: 'r1', code: 'unknown_message' }] } });
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(screen.getByTestId('react-total').textContent).toBe('1');

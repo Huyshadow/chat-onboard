@@ -38,6 +38,17 @@ describe('reconcile', () => {
     expect(l.applied).toBe(0);
   });
 
+  it('counts a committed no-op clear and requires a commit for the exact v11 op sequence', () => {
+    const l = reconcile([
+      tap('clear', 7), tap('missing', 7),
+      { ...acked(['clear', 'missing'], [[7, 4], [7, 5]]), seqs: [['clear', 4], ['missing', 5]] },
+      batch('t1', ['clear', 'missing']), applied('t1', ''),
+      parseSlogLine('time=t level=DEBUG msg=react.logged conv=1 msg=7 seq=4 op=clear amount=0')!,
+    ]);
+    expect(l.applied).toBe(1);
+    expect(l.lost).toEqual(['missing']);
+  });
+
   it('does not call an op lost for a rejected op the ACK left out of its revs', () => {
     const l = reconcile([tap('op1', 7), tap('op2', 8), acked(['op1', 'op2'], [[7, 4]]), batch('t1', ['op1', 'op2']), applied('t1', '7:4')]);
     expect(l.lost).toEqual([]);
@@ -129,11 +140,15 @@ describe('reconcile', () => {
   });
 
   it('is empty and null for no events', () => {
-    expect(reconcile([])).toEqual({ taps: 0, applied: 0, lost: [], doubled: [], neverConverged: [], convergeP: { p50: null, p95: null, p99: null }, backendLines: 0 });
+    expect(reconcile([])).toEqual({ taps: 0, applied: 0, lost: [], doubled: [], neverConverged: [], diverged: [], convergeP: { p50: null, p95: null, p99: null }, backendLines: 0 });
   });
 });
 
 describe('parseSlogLine', () => {
+  it('keeps the event name and the message id from a react.logged line', () => {
+    expect(parseSlogLine('time=t level=DEBUG msg=react.logged conv=1 msg=7 seq=1234567890123456 op=clear amount=0'))
+      .toMatchObject({ event: 'react.logged', msg_id: 7, seq: 1234567890123456 });
+  });
   it('keeps the replayed op ids as text, +N included', () => {
     expect(parseSlogLine('time=t level=DEBUG msg=react.applied trace_id=ab12 conv=1 batch_n=2 status=OK msgs=7:5 replayed=1234,+3 db_ms=2'))
       .toMatchObject({ event: 'react.applied', replayed: '1234,+3' });
@@ -149,8 +164,35 @@ describe('parseSlogLine', () => {
   });
 });
 
+describe('diverged', () => {
+  const diverged = (device: string, msg: number, local: number, server: number): Ev => ({ ...dev(device), event: 'react.diverged', conv_id: 1, msg_id: msg, local_rev: local, server_rev: server });
+
+  it('counts each react.diverged: which device, which message, at which revs', () => {
+    const l = reconcile([diverged('A', 7, 2, 7), diverged('B', 9, 4, 4)]);
+    expect(l.diverged).toEqual([
+      { device: 'A', msg: 7, local_rev: 2, server_rev: 7 },
+      { device: 'B', msg: 9, local_rev: 4, server_rev: 4 },
+    ]);
+  });
+
+  it('the same device, message and server rev reported twice is one', () => {
+    expect(reconcile([diverged('A', 7, 2, 7), diverged('A', 7, 3, 7)]).diverged).toHaveLength(1);
+    expect(reconcile([diverged('A', 7, 2, 7), diverged('A', 7, 2, 8)]).diverged).toHaveLength(2);
+  });
+
+  it('is empty for a run with none, and does not disturb the other counts', () => {
+    const l = reconcile([tap('op1', 7), acked(['op1'], [[7, 4]]), batch('t1', ['op1']), applied('t1', '7:4')]);
+    expect(l.diverged).toEqual([]);
+    expect(l.lost).toEqual([]);
+  });
+});
+
 describe('ledgerLine', () => {
-  it('prints the three counts', () => {
-    expect(ledgerLine(reconcile([]))).toBe('lost 0 · doubled 0 · never converged 0');
+  it('prints the four counts', () => {
+    expect(ledgerLine(reconcile([]))).toBe('lost 0 · doubled 0 · never converged 0 · diverged 0');
+  });
+
+  it('says how many diverged', () => {
+    expect(ledgerLine(reconcile([{ ...dev('A'), event: 'react.diverged', msg_id: 7, local_rev: 2, server_rev: 7 }]))).toBe('lost 0 · doubled 0 · never converged 0 · diverged 1');
   });
 });

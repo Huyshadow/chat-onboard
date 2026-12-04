@@ -10,8 +10,8 @@ import (
 	proto "github.com/huydang/backend/internal/contract/proto"
 )
 
-// These literal pre-move JSON fixtures pin field presence, numeric timestamps,
-// base64 bytes and frame IDs. They are not derived from the relocated codecs.
+// These literal JSON fixtures pin field presence, numeric timestamps,
+// base64 bytes and frame IDs. They are not derived from the codecs.
 func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -33,17 +33,19 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"timestamp", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
 		{"v6 message client id", 7, &proto.Message{}, `{"conv_id":7,"client_msg_id":"c-1","server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"hello","ts":1762230000123}`},
 		{"recalled original", 7, &proto.Message{}, `{"conv_id":7,"server_id":1,"server_msg_id":"s-1","sender":"alice","sender_device":"phone","body":"","ts":1762230000123,"recalled":true}`},
-		// v10 (react SIGNAL + pull): REACT (30) and REACT_ACK_BATCH (31) with the diagram's names, and
-		// the new REACT_SIGNAL (33). Counts and mine are never null.
-		{"react batch", 30, &proto.ReactBatchMsg{}, `{"conv":7,"ops":[{"client_react_id":"t-1","msg":3,"op":"add","emoji":"heart"},{"client_react_id":"t-2","msg":3,"op":"clear"},{"client_react_id":"t-3","msg":4,"op":"add","emoji":"like","effect":"big"},{"client_react_id":"t-4","msg":4,"op":"clear","emoji":"like"}]}`},
+		// v11 (reaction log): REACT (30) carries the clear hint; REACT_ACK_BATCH (31) and
+		// REACT_SIGNAL (33) carry log seqs.
+		{"react batch", 30, &proto.ReactBatchMsg{}, `{"conv":7,"ops":[{"client_react_id":"t-1","msg":3,"op":"add","emoji":"heart"},{"client_react_id":"t-2","msg":3,"op":"clear"},{"client_react_id":"t-3","msg":4,"op":"add","emoji":"like","effect":"big"},{"client_react_id":"t-4","msg":4,"op":"clear","emoji":"like","amount":2}]}`},
 		{"react batch over budget", 30, &proto.ReactBatchMsg{}, `{"conv":7,"ops":[{"client_react_id":"t-1","msg":3,"op":"add","emoji":"heart"}],"over_budget_ms":1500}`},
-		{"react ack batch", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1","t-2","t-3"],"status":"OK","msgs":[{"msg":3,"rev":5,"counts":{"heart":2,"like":1},"mine":["heart"]},{"msg":4,"rev":1,"counts":{},"mine":[]}],"rejected":[{"client_react_id":"t-3","code":"limit"}]}`},
-		// additive optional fields (react observability): the core's commit clock, Unix ms; no version bump.
-		{"react ack batch with server_ts", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"OK","server_ts":1764633600000,"msgs":[{"msg":3,"rev":5,"counts":{},"mine":[]}]}`},
+		{"react ack batch", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1","t-2","t-3"],"status":"OK","seqs":[{"client_react_id":"t-1","seq":112},{"client_react_id":"t-2","seq":113}],"rejected":[{"client_react_id":"t-3","code":"limit"}]}`},
+		// additive optional fields (react observability): the core's commit clock, Unix ms.
+		{"react ack batch with server_ts", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"OK","server_ts":1764633600000,"seqs":[{"client_react_id":"t-1","seq":112}]}`},
+		{"react ack batch with ack_enqueued_ms", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"OK","server_ts":1764633600000,"ack_enqueued_ms":1764633600004,"seqs":[{"client_react_id":"t-1","seq":112}]}`},
 		{"react ack batch rate limited", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"RATE_LIMITED","retry_after_ms":250}`},
 		{"react ack batch retry", 31, &proto.ReactAckBatchMsg{}, `{"conv":7,"ids":["t-1"],"status":"RETRY"}`},
-		{"react signal", 33, &proto.ReactSignalMsg{}, `{"type":"REACT_SIGNAL","conv":7,"msgs":[{"msg":3,"rev":5,"by":"bob","effect":"big"},{"msg":4,"rev":1,"by":"carol"}]}`},
-		{"react signal with commit_ms", 33, &proto.ReactSignalMsg{}, `{"type":"REACT_SIGNAL","conv":7,"msgs":[{"msg":3,"rev":5,"by":"bob","commit_ms":1764633600000}]}`},
+		{"react signal", 33, &proto.ReactSignalMsg{}, `{"type":"REACT_SIGNAL","conv":7,"msgs":[{"msg":3,"seq":112,"by":"bob","effect":"big"},{"msg":4,"seq":120,"by":"carol"}]}`},
+		{"react signal with commit_ms", 33, &proto.ReactSignalMsg{}, `{"type":"REACT_SIGNAL","conv":7,"msgs":[{"msg":3,"seq":112,"by":"bob","commit_ms":1764633600000}]}`},
+		{"react signal with enqueued_ms and written_ms", 33, &proto.ReactSignalMsg{}, `{"type":"REACT_SIGNAL","conv":7,"msgs":[{"msg":3,"seq":112,"by":"bob","commit_ms":1764633600000}],"enqueued_ms":1764633600003,"written_ms":1764633600009}`},
 		{"react op error ref", 13, &proto.ErrorMsg{}, `{"code":"rate_limited","ref":"d1:a","message":"slow down","conv_id":7,"retry_after_ms":50}`},
 		{"event sync error no ref", 13, &proto.ErrorMsg{}, `{"code":"retry","conv_id":7}`},
 		{"id reused", 13, &proto.ErrorMsg{}, `{"code":"id_reused","ref":"c-4"}`},
@@ -55,7 +57,7 @@ func TestContractRoundTripPreservesLegacyFields(t *testing.T) {
 		{"read ack", 29, &proto.ReadAckMsg{}, `{"conv_id":7,"up_to":62,"pts":104,"pts_count":1}`},
 		{"read ack nothing moved", 29, &proto.ReadAckMsg{}, `{"conv_id":7,"up_to":62,"pts":0,"pts_count":0}`},
 		{"msg batch read", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":104,"pts_count":1,"kind":"read","conv_id":7,"server_id":62,"read":{"up_to":62,"read_at":1762230000123}}]}`},
-		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123,"reactions":[{"user_id":"alice","react_key":"heart","count":"2"}],"reaction_revision":"9"}`},
+		{"v4 message", 7, &proto.Message{}, `{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123}`},
 		// v5 (v1/1): pushes are MSG_BATCH; SYNC_NEEDED.
 		{"msg batch", 25, &proto.MsgBatchMsg{}, `{"updates":[{"pts":41,"pts_count":1,"kind":"message","conv_id":7,"server_id":3,"message":{"conv_id":7,"server_id":3,"server_msg_id":"s-3","sender":"alice","sender_device":"phone","body":"hi","ts":1762230000123}},{"pts":42,"pts_count":1,"kind":"recall","conv_id":7,"server_id":4,"message":{"conv_id":7,"server_id":4,"server_msg_id":"s-4","sender":"alice","sender_device":"phone","body":"","ts":1762230000124,"kind":"recall","ref_seq":3}}]}`},
 		{"sync needed", 26, &proto.SyncNeededMsg{}, `{"pts":45}`},

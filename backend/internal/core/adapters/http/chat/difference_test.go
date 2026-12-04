@@ -350,7 +350,7 @@ func TestUpdateSizeMatchesEncoding(t *testing.T) {
 	title := "Lunch <&>"
 	ups := []chat.Update{
 		{Pts: 7, PtsCount: 1, Kind: proto.UpdateMessage, ConvID: 1, ServerID: 5, Message: &chat.Message{ConvID: 1, ServerID: 5,
-			Body: "<b>hi</b>", Reactions: []chat.Reaction{{User: "bob", ReactKey: "like", Count: 2}}, ReactionRevision: 3}},
+			Body: "<b>hi</b>"}},
 		{Pts: 9223372036854775807, PtsCount: 1, Kind: proto.UpdateMemberAdd, ConvID: 2, ServerID: 4,
 			Conv: &chat.ConvInfo{ConvID: 2, Kind: "group", Title: &title, Members: []string{"alice", "bob"}}},
 	}

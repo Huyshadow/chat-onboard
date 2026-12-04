@@ -244,7 +244,7 @@ func MountReacts(mux *http.ServeMux, cfg ReactsConfig) {
 	h := httpchat.NewReacts(httpchat.ReactsConfig{
 		Catalogue:  appreaction.NewCatalogueService(cfg.Store),
 		Custom:     appreaction.NewCustomService(cfg.Store, media),
-		Pull:       appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(cfg.Store)}),
+		Log:        appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(cfg.Store)}),
 		AuthSecret: cfg.AuthSecret,
 	}).Handler()
 	for _, pattern := range httpchat.ReactsRoutes {
@@ -285,8 +285,8 @@ func NewUpdatePruner(st *postgres.Pool) *appchat.UpdatePruner {
 	return appchat.NewUpdatePruner(st, time.Now)
 }
 
-// NewReactLogPruner builds the react log retention job (reactions SIGNAL + pull, spec §4): react_ops
-// rows older than 7 days, hourly.
+// NewReactLogPruner builds the react log retention job (spec 2026-12-03-react-log-design): react_ops rows
+// older than 7 days, hourly.
 func NewReactLogPruner(st *postgres.Pool) *appreaction.ReactLogPrune {
 	return appreaction.NewReactLogPrune(postgres.NewFrames(st), time.Now)
 }

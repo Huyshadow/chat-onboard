@@ -1,7 +1,7 @@
 // The Page's side of reactions: it owns the sender lane and pending_reacts, hands REACT batches to the chat process (which
 // relays them), hears what the chat process tells it (ACKs, connection, my message ACKed) and draws a message's reactions as
 // the database set with the lane's overlay on top. The overlay is the only place a tap shows before the store has it; it goes
-// when the page has read the ACK's rev (or the ACK found a newer state), never by a rollback.
+// when the page has read the message at (or past) the ACK's log seq, never by a rollback.
 
 import type { ChatViewReacts, ReactEvent, ReactOpWire, ReactView } from '@shared/domain/chat-view';
 import type { ReactObserver } from '@shared/observe/event';
@@ -35,6 +35,10 @@ export interface PageReactsDeps {
   newId(): string;
   /** The test harness's observer (built only for ?observe=1); the lane emits its action events to it. */
   observe?: ReactObserver;
+  /** Harness only (given while observing): a pull applied a change that a SIGNAL (reaching the chat process at `at`) announced; `effect` says its big effect rides along. */
+  signalSeen?(conv: number, msg: number, at: number, effect: boolean): void;
+  /** Runs `cb` after the next paint (the harness's hook, given only while observing): the lane stamps `t_paint_optimistic` / `t_paint_ack` with it. */
+  afterPaint?(cb: () => void): void;
 }
 
 /** What a tap is: an `add` names its react; a `clear` with a react removes that one, without one all of mine on the message. */
@@ -94,14 +98,14 @@ function withOverlay(rows: ChatViewReacts['rows'], me: string, entries: readonly
 export function createPageReacts(d: PageReactsDeps): PageReacts {
   const listeners = new Set<(convId: number) => void>();
   const notify = (convId: number) => { for (const l of listeners) l(convId); };
-  // What I have on each message, for the merge ("clear with nothing to remove is dropped"): the rows the page read from the store
-  // and the `mine` of the ACKs, each at its rev, so an older answer never replaces a newer one.
-  const mineByMsg = new Map<string, { rev: number; emojis: Set<string> }>();
-  const setMine = (convId: number, serverId: number, rev: number, emojis: Iterable<string>) => {
+  // What I have on each message, for the merge ("clear with nothing to remove is dropped") and a clear's amount hint: the rows the page
+  // read from the store, each at its rev (the seq of the last log row applied), so an older read never replaces a newer one.
+  const mineByMsg = new Map<string, { rev: number; emojis: Set<string>; counts: Map<string, number> }>();
+  const setMine = (convId: number, serverId: number, rev: number, taps: ReadonlyMap<string, number>) => {
     const k = revKey(convId, serverId);
     const held = mineByMsg.get(k);
     if (held && held.rev > rev) return;
-    mineByMsg.set(k, { rev, emojis: new Set(emojis) });
+    mineByMsg.set(k, { rev, emojis: new Set(taps.keys()), counts: new Map(taps) });
   };
   // view() reads the lane's overlay after telling it what the page read; the lane's own "changed" must not notify from inside a render.
   let inView = 0;
@@ -131,8 +135,6 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
   let lane: ReactLane | null = null;
   let up = false;
 
-  // The store's verdict on an ACK's messages comes with the `ack` event; the lane asks for it in the same tick it is handed the ACK.
-  let appliedNow: Map<number, boolean> | undefined;
   let started = false;
 
   /** The connection is up (and, for a first time, so is this lane): app start, or a reconnect. */
@@ -161,15 +163,15 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
         return true;
       },
       mine: (convId, serverId) => mineByMsg.get(revKey(convId, serverId))?.emojis ?? new Set<string>(),
-      applyAck: (_convId, msgs) => Promise.resolve(msgs.map((m) => ({ msg: m.msg, applied: appliedNow?.get(m.msg) ?? true }))),
+      mineCount: (convId, serverId, emoji) => mineByMsg.get(revKey(convId, serverId))?.counts.get(emoji) ?? 0,
       pull: () => d.pull?.() ?? Promise.resolve(),
       overlayChanged: (convId) => { if (inView === 0) notify(convId); },
       newId: d.newId,
-      ...(d.observe && { observe: d.observe }),
+      ...(d.observe && { observe: d.observe, ...(d.afterPaint && { afterPaint: d.afterPaint }) }),
     });
     lane.hydrate();
     if (up) connectLane();
-    else lane.onDisconnect();
+    else lane.onDisconnect('not_connected');
   };
 
   const stopLane = () => {
@@ -207,20 +209,15 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       up = now;
       if (!lane) return;
       if (now) connectLane();
-      else lane.onDisconnect();
+      else lane.onDisconnect(state);
     },
 
     event(e) {
       switch (e.type) {
         case 'ack': {
           if (!lane) return;
-          // What I have on each message after an OK answer, for the next merge (the rev rule keeps an older answer out).
-          if (e.ack.status === 'OK') for (const m of e.ack.msgs) setMine(e.ack.conv, m.msg, m.rev, m.mine);
-          appliedNow = e.applied ? new Map(e.applied.map((a) => [a.msg, a.applied])) : undefined;
-          // The lane asks the store's verdict (appliedNow) in the first tick of onAck: it is only valid for this call.
-          const done = lane.onAck(e.ack);
-          appliedNow = undefined;
-          void done;
+          // An ACK names seqs and no counts: what I have on a message is only what the page reads back from the store.
+          lane.onAck(e.ack);
           return;
         }
         case 'reactsPulled': {
@@ -238,6 +235,8 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
           // messages (the delta after `changed`) draws whatever the write made different. A second redraw per pull costs long tasks.
           const playing = new Set<number>();
           for (const a of e.applied) {
+            // Before the rev rule below: a SIGNAL's time is owed to the list row and the play even when this page already has the rev.
+            if (a.signalAt !== undefined) d.signalSeen?.(a.conv, a.serverId, a.signalAt, a.effect === 'big');
             const k = revKey(a.conv, a.serverId);
             const reactKey = a.added.at(-1);
             if (reactKey === undefined || a.rev <= (playedRevs.get(k) ?? 0)) continue;
@@ -292,7 +291,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       }
       if (m.seq !== null && dbRev !== undefined) {
         // What the page read is what the store holds: it clears the ACKed overlay up to that rev and is what I have on the message.
-        if (who) setMine(m.convId, m.seq, dbRev, (db?.rows ?? []).filter((r) => r.userId === who!.user).map((r) => r.reactKey));
+        if (who) setMine(m.convId, m.seq, dbRev, new Map((db?.rows ?? []).filter((r) => r.userId === who!.user).map((r) => [r.reactKey, r.count])));
         inView += 1;
         try {
           lane?.observed(m.convId, m.seq, dbRev);

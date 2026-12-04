@@ -1,6 +1,5 @@
-import type { ConvState, ReactSaved, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
+import type { ConvState, ReceiptRow, StoredMessage } from '@shared/domain/chat-domain';
 import type { ChatEvent, ChatEngine, ChatEngineDeps, ChatEngineState, ConvHeadIn, DifferencePageIn, EnginePhase, Receipt } from './chat-engine';
-import { applyReactAck, reactSetsOf } from './react-apply';
 import { createReceipts } from './receipts';
 import { createInboundQueue, type InboundQueue, type Update } from './inbound-queue';
 import { isStorageFull, StorageFull, toUnsentRow, type OutboxEntry } from './persistence';
@@ -236,25 +235,20 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
         continue;
       }
       if (u.kind !== 'message' || !u.message) continue;
-      // The reaction set rides in `reactSets` (once per message), not twice inside the row.
-      const { reactions: _set, ...m } = u.message;
+      const m = u.message;
       messages.push(m);
       if (u.recalled) recalls.push({ convId: m.convId, serverId: m.serverId });
       // G6: my own message (from any of my devices) is read; the server counts it so too.
       if (m.sender === deps.user) readIds.set(m.convId, Math.max(readIds.get(m.convId) ?? 0, m.serverId));
       else fromOthers.set(m.convId, Math.max(fromOthers.get(m.convId) ?? 0, m.serverId));
     }
-    // The page's reaction sets (message updates that carry reactions) go in its one transaction.
-    const reactSets = reactSetsOf(updates);
     const page = {
       messages, syncedIds: raised, pts: newPts,
       ...(readIds.size > 0 && { readIds }),
       ...(recalls.length > 0 && { recalls }),
-      ...(reactSets.length > 0 && { reactSets }),
     };
-    let stored: ReactSaved[];
     try {
-      stored = (await deps.applyUpdates(page)) ?? [];
+      await deps.applyUpdates(page);
     } catch (err) {
       if (isStorageFull(err)) stop('storage_full');
       return false;
@@ -290,8 +284,6 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     // An ACKed row whose own save failed, brought back without its client_msg_id: synced_id now covers it.
     if (settleAcked()) void deps.persistState();
     deps.received?.(updates);
-    // After the commit the Page re-reads the chats whose reaction sets were stored.
-    for (const r of stored) touched.add(r.convId);
     for (const convId of touched) deps.changed(convId);
     return true;
   }
@@ -458,20 +450,11 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
   }
 
   /**
-   * REACT_ACK_BATCH (v10): an OK answer puts its message states into the store first (rev rule, one tx), then the Page's lane
-   * hears the ACK with what was applied. Nothing is relayed when the write fails: the lane gets no ACK, resends the same batch and
-   * the server answers it again with the current state. Everything else (RATE_LIMITED, RETRY) is relayed as it came.
+   * REACT_ACK_BATCH (v11): relayed to the Page's lane as it came. It carries each op's log seq and no counts, so it writes nothing:
+   * the rows (mine included) come from the next log pull, and only that pull moves `reaction_rev` and `react_last_seq`.
    */
-  async function takeReactAck(ack: Extract<ChatEvent, { type: 'reactAck' }>['ack']) {
-    let applied: { msg: number; applied: boolean }[] | undefined;
-    if (ack.status === 'OK' && deps.applyReactState) {
-      try {
-        applied = await applyReactAck({ applyReactState: deps.applyReactState }, ack);
-      } catch {
-        return;
-      }
-    }
-    if (isCurrent() && !stopped) deps.react?.({ type: 'ack', ack, ...(applied && { applied }) });
+  function takeReactAck(ack: Extract<ChatEvent, { type: 'reactAck' }>['ack']) {
+    if (isCurrent() && !stopped) deps.react?.({ type: 'ack', ack });
   }
 
   function scheduleAckRefresh() {
@@ -590,10 +573,10 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
           takeBatchAck(event);
           return;
         case 'reactAck':
-          void takeReactAck(event.ack);
+          takeReactAck(event.ack);
           return;
         case 'reactSignal':
-          // v10: other devices' reaction changes (no counts); the receiver collects them and pulls by rev.
+          // v11: other devices' reaction changes (no counts); the receiver pulls the chat's log.
           if (isCurrent() && !stopped) deps.reactSignal?.(event.signal);
           return;
         default:

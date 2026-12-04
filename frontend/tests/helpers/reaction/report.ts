@@ -34,6 +34,8 @@ export interface LedgerSummary {
   lost: string[];
   doubled: string[];
   neverConverged: Array<[number, number]>;
+  /** Absent from a ledger of an older reconcile. */
+  diverged?: Array<{ device: string; msg: number; local_rev: number; server_rev: number }>;
   convergeP: { p50: number | null; p95: number | null; p99: number | null };
   backendLines: number;
 }
@@ -77,9 +79,9 @@ export function summarize(checks: Check[], expected: Record<Row, string[]>): Row
   });
 }
 
-/** `lost 0 · doubled 0 · never converged 0`: the line a runner prints after the KR table. */
+/** `lost 0 · doubled 0 · never converged 0 · diverged 0`: the line a runner prints after the KR table. */
 export function ledgerLine(l: LedgerSummary): string {
-  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length}`;
+  return `lost ${l.lost.length} · doubled ${l.doubled.length} · never converged ${l.neverConverged.length}${l.diverged ? ` · diverged ${l.diverged.length}` : ''}`;
 }
 
 const SHOWN_IDS = 5;
@@ -97,25 +99,45 @@ export function renderLedger(l: LedgerSummary): string {
     `| lost | ${withIds(l.lost.length, l.lost)} |`,
     `| doubled | ${withIds(l.doubled.length, l.doubled)} |`,
     `| never converged | ${withIds(l.neverConverged.length, l.neverConverged.map(([m, r]) => `${m}@${r}`))} |`,
+    ...(l.diverged ? [`| diverged | ${withIds(l.diverged.length, l.diverged.map((d) => `${d.device}:${d.msg}@${d.local_rev}→${d.server_rev}`))} |`] : []),
     `| converge p50 / p95 / p99 | ${ms(l.convergeP.p50)} / ${ms(l.convergeP.p95)} / ${ms(l.convergeP.p99)} ms |`,
   ];
   if (l.backendLines === 0) lines.push('', 'no backend log lines were read: `applied` counts the ACKs, and a commit no core wrote cannot show as lost');
   return `${lines.join('\n')}\n\n${ledgerLine(l)}\n`;
 }
 
-export function renderMarkdown(rows: RowSummary[], ledger?: LedgerSummary): string {
-  const lines = ['| KR1 line | Status | Details |', '| --- | --- | --- |'];
-  for (const r of rows) lines.push(`| ${r.row} | ${r.status} | ${r.details.replace(/\|/g, '\\|')} |`);
-  return `${lines.join('\n')}\n${ledger ? `\n${renderLedger(ledger)}` : ''}`;
+export type ReactFormat = 'lottie' | 'svg';
+
+/** Which built-in react set the run used: OKR_REACT_FORMAT from the runner (common.sh), else the marker the import script left in
+ * the assets folder (run by hand), else undefined (a folder filled before the marker existed says nothing, so nothing is claimed). */
+export function reactFormat(): ReactFormat | undefined {
+  const from = process.env.OKR_REACT_FORMAT;
+  if (from === 'lottie' || from === 'svg') return from;
+  try {
+    const marker = readFileSync(resolve(dirname(process.argv[1] ?? ''), '../../../src/renderer/assets/reactions/.format'), 'utf8').trim();
+    return marker === 'lottie' || marker === 'svg' ? marker : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-export function writeReport(outDir: string, rows: RowSummary[], checks: Check[], ledger?: LedgerSummary): void {
+/** The line under the KR table that says which react set the numbers came from: an svg run measures still icons, so its KR1 is not comparable to a Lottie run's. */
+export const formatLine = (f: ReactFormat): string =>
+  `React format: ${f}${f === 'svg' ? ' (built-ins drawn from idle.svg, no Lottie: KR1 checks that no play started and the icons are images)' : ' (Lottie animations)'}`;
+
+export function renderMarkdown(rows: RowSummary[], ledger?: LedgerSummary, format?: ReactFormat): string {
+  const lines = ['| KR1 line | Status | Details |', '| --- | --- | --- |'];
+  for (const r of rows) lines.push(`| ${r.row} | ${r.status} | ${r.details.replace(/\|/g, '\\|')} |`);
+  return `${lines.join('\n')}\n${format ? `\n${formatLine(format)}\n` : ''}${ledger ? `\n${renderLedger(ledger)}` : ''}`;
+}
+
+export function writeReport(outDir: string, rows: RowSummary[], checks: Check[], ledger?: LedgerSummary, format?: ReactFormat): void {
   mkdirSync(outDir, { recursive: true });
   // Infinity (a never-converged sample in a percentile) is not JSON: it is written as "never".
   const json = ledger && { ...ledger, convergeP: Object.fromEntries(Object.entries(ledger.convergeP).map(([k, v]) => [k, v === Infinity ? 'never' : v])) };
-  const report = { generatedAt: new Date().toISOString(), rows, checks, ...(json && { ledger: json }) };
+  const report = { generatedAt: new Date().toISOString(), ...(format && { reactFormat: format }), rows, checks, ...(json && { ledger: json }) };
   writeFileSync(join(outDir, 'kr1-report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  writeFileSync(join(outDir, 'kr1-report.md'), renderMarkdown(rows, ledger));
+  writeFileSync(join(outDir, 'kr1-report.md'), renderMarkdown(rows, ledger, format));
 }
 
 /** The ledger of the run: scripts/okr/ledger.mjs over the run's event stream. Loaded here, not at the top, so a spec that only
@@ -149,11 +171,12 @@ async function main(): Promise<void> {
     process.stderr.write(`ledger: ${e instanceof Error ? e.message : String(e)}\n`);
     return undefined;
   });
-  process.stdout.write(renderMarkdown(rows, ledger));
+  const format = reactFormat();
+  process.stdout.write(renderMarkdown(rows, ledger, format));
   const outIdx = process.argv.indexOf('--out');
   const outDir = outIdx >= 0 ? process.argv[outIdx + 1] : undefined;
   if (outIdx >= 0 && !outDir) throw new Error('--out requires a directory');
-  if (outDir) writeReport(outDir, rows, checks, ledger);
+  if (outDir) writeReport(outDir, rows, checks, ledger, format);
   process.exit(rows.every((r) => r.status === 'pass' || r.status === 'deferred') ? 0 : 1);
 }
 

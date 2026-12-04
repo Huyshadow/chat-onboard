@@ -193,6 +193,15 @@ func (p *Pool) OutboxSize(ctx context.Context) (int64, error) {
 	return n, err
 }
 
+// OutboxBacklog is OutboxSize plus the age in ms of the oldest waiting row (0 when empty): the
+// outbox_backlog_age_ms gauge. Size says how much is stuck, age says for how long; an old row in a
+// small outbox is a sweeper that cannot deliver one conversation, which the count alone hides.
+func (p *Pool) OutboxBacklog(ctx context.Context) (n, ageMs int64, err error) {
+	err = p.pgx.QueryRow(ctx, `SELECT count(*),
+		COALESCE((EXTRACT(EPOCH FROM now() - min(created_at)) * 1000)::bigint, 0) FROM outbox`).Scan(&n, &ageMs)
+	return n, ageMs, err
+}
+
 // OutboxBatcher groups successful fast-path deliveries into cleanup transactions. Hints are
 // bounded; failed cleanup leaves the durable rows for the sweeper, so no delivery is lost.
 type OutboxBatcher struct {

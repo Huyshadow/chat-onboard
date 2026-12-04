@@ -48,7 +48,6 @@ export const WebChatSnapshot = z.object({
   reacts: z.optional(WebReacts),
   receipts: z.optional(z.nullable(WebReceipts)),
   unread: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(1)))),
-  reactUnread: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(1)))),
   reactLast: z.optional(z.record(z.string(), WebReactLast)),
 });
 export type WebChatSnapshot = ChatViewSnapshot;

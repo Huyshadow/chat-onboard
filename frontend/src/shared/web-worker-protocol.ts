@@ -13,15 +13,16 @@ const Digits = z.string().check(z.regex(/^\d{1,20}$/));
 const Ts = z.number().check(z.int(), z.minimum(0));
 const Rev = z.number().check(z.int(), z.minimum(0));
 const ReactOpMsg = z.object({
-  client_react_id: Text(64), msg: Id, op: z.enum(['add', 'clear']), emoji: z.optional(Text(64)), effect: z.optional(z.literal('big')),
+  client_react_id: Text(64), msg: Id, op: z.enum(['add', 'clear']), emoji: z.optional(Text(64)), effect: z.optional(z.literal('big')), amount: z.optional(Rev),
 }).check(z.refine((o) => o.op === 'clear' || o.emoji !== undefined, 'an add names its react'));
 // The answer to a REACT batch as the Worker's engine relays it (the same shapes as the desktop's).
 const ReactAckMsg = z.discriminatedUnion('status', [
   z.object({
     conv: Id, ids: z.array(Text(64)), status: z.literal('OK'),
-    msgs: z.array(z.object({ msg: Id, rev: Rev, counts: z.record(z.string(), Id), mine: z.array(Text(64)), mine_counts: z.optional(z.record(z.string(), Id)) })),
+    seqs: z.array(z.object({ clientReactId: Text(64), seq: Id })),
     rejected: z.optional(z.array(z.object({ client_react_id: Text(64), code: Text(64) }))),
     server_ts: z.optional(Ts),
+    ack_enqueued_ms: z.optional(Ts),
   }),
   z.object({ conv: Id, ids: z.array(Text(64)), status: z.literal('RATE_LIMITED'), retry_after_ms: Rev }),
   z.object({ conv: Id, ids: z.array(Text(64)), status: z.literal('RETRY') }),
@@ -34,12 +35,12 @@ const ReactPulledMsg = z.object({
 // What the Worker's engine tells the page's reaction lane (see ReactEvent in the domain); the same shapes as the desktop's.
 const ReactEventMsg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reactsPulled'), conv: Id, msgs: z.array(ReactPulledMsg).check(z.maxLength(MAX_REACT_VIEW_MSGS)) }),
-  z.object({ type: z.literal('ack'), ack: ReactAckMsg, applied: z.optional(z.array(z.object({ msg: Id, applied: z.boolean() }))) }),
+  z.object({ type: z.literal('ack'), ack: ReactAckMsg }),
   z.object({ type: z.literal('caughtUp') }),
   z.object({ type: z.literal('messageAcked'), clientMsgId: Text(64), serverId: Id }),
   z.object({
     type: z.literal('reactsApplied'),
-    applied: z.array(z.object({ conv: Id, serverId: Id, rev: Id, added: z.array(Text(64)), effect: z.optional(z.literal('big')) })).check(z.maxLength(MAX_REACT_APPLIED)),
+    applied: z.array(z.object({ conv: Id, serverId: Id, rev: Id, added: z.array(Text(64)), effect: z.optional(z.literal('big')), signalAt: z.optional(Ts) })).check(z.maxLength(MAX_REACT_APPLIED)),
   }),
 ]);
 
@@ -139,7 +140,7 @@ export type FromWorker =
   // The shown conversation's receipts changed (or were first known).
   | { type: 'receipts'; convId: number; receipts: ChatViewReceipts | null }
   // Unread counts changed (a message came, or a device read up to it); the whole map, only conversations above zero.
-  | { type: 'unread'; counts: Record<string, number>; reactCounts?: Record<string, number>; reactLast?: Record<string, ReactLast> }
+  | { type: 'unread'; counts: Record<string, number>; reactLast?: Record<string, ReactLast> }
   // The answer to `older` (a failure is a `reply` with ok false): rows below what the page shows, oldest first, and
   // whether the server may still hold older ones.
   | { type: 'older'; id: number; convId: number; messages: ChatViewMessage[]; more: boolean }
@@ -173,7 +174,7 @@ export const FromWorker = z.discriminatedUnion('type', [
     })),
   }),
   z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
-  z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))), reactCounts: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(1)))), reactLast: z.optional(z.record(z.string(), WebReactLast)) }),
+  z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))), reactLast: z.optional(z.record(z.string(), WebReactLast)) }),
   z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, messages: z.array(WebMessage).check(z.maxLength(CHAT_PAGE)), more: z.boolean() }),
   z.object({
     type: z.literal('engineReady'), last: Ts, serverOffset: z.number().check(z.int()),
