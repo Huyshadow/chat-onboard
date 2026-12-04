@@ -272,3 +272,56 @@ describe('observe http sink: leaving the page', () => {
     expect(sink.buffered()).toBe(0);
   });
 });
+
+describe('observe http sink: observe.refused', () => {
+  const refusing = (status: number, extra: { onRefused?: (i: { status: number; dropped: number }) => void } = {}) => {
+    let calls = 0;
+    const warns: string[] = [];
+    const refused: { status: number; dropped: number }[] = [];
+    const sink = createHttpSink({
+      url: 'http://127.0.0.1:7090',
+      fetch: (async () => { calls += 1; return new Response('no', { status }); }) as typeof fetch,
+      setTimer: () => 0, clearTimer: () => undefined, warn: (e) => warns.push(e),
+      onRefused: extra.onRefused ?? ((i) => refused.push(i)),
+    });
+    return { sink, warns, refused, calls: () => calls };
+  };
+
+  it('a 413 reports the status and the dropped event count, every time, and is not retried', async () => {
+    const { sink, warns, refused, calls } = refusing(413);
+    for (let i = 0; i < 3; i++) sink.push(event(i));
+    await sink.flush();
+    sink.push(event(9));
+    await sink.flush();
+    expect(refused).toEqual([{ status: 413, dropped: 3 }, { status: 413, dropped: 1 }]);
+    expect(calls()).toBe(2); // one try per batch: no retry
+    expect(sink.buffered()).toBe(0);
+    expect(warns).toEqual(['observe.sink_rejected']); // the once-per-outage warning is unchanged
+  });
+
+  it('a retryable answer (500, 429) is not a refusal: it keeps its retry cap and reports nothing', async () => {
+    for (const status of [500, 429]) {
+      const { sink, refused, calls } = refusing(status);
+      sink.push(event(1));
+      for (let i = 0; i < OBSERVE_MAX_ATTEMPTS; i++) await sink.flush();
+      expect(calls()).toBe(OBSERVE_MAX_ATTEMPTS);
+      expect(refused).toEqual([]);
+      expect(sink.buffered()).toBe(0); // dropped after the cap, as before
+    }
+  });
+
+  it('a batch made only of observe.refused events is not reported again (the report must not feed itself)', async () => {
+    const { sink, refused } = refusing(400);
+    sink.push(makeEvent('observe.refused', { status: 413, dropped: 3 }, {}));
+    await sink.flush();
+    expect(refused).toEqual([]);
+  });
+
+  it('a throwing onRefused never reaches the caller', async () => {
+    const { sink } = refusing(400, { onRefused: () => { throw new Error('boom'); } });
+    sink.push(event(1));
+    await expect(sink.flush()).resolves.toBeUndefined();
+    expect(sink.buffered()).toBe(0);
+  });
+});
+

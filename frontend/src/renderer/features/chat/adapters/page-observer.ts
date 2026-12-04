@@ -43,7 +43,7 @@ export function createPageObserver(search: string | undefined = pageSearch(), se
   const on = observeFromSearch(search);
   let who: { user: string; device: string } | null = null;
   const queues: PageObserver['queues'] = {};
-  const http = on && createHttpSink({ ...(on.url && { url: on.url }), warn: (event, fields) => console.warn(event, fields ?? ''), ...seams.sink });
+  const http = on && createHttpSink({ ...(on.url && { url: on.url }), warn: (event, fields) => console.warn(event, fields ?? ''), onRefused: (info) => observe?.emit('observe.refused', info), ...seams.sink });
   // A reload or a closed tab ends the page before the 1 s batch timer: what is buffered goes out through the beacon as it hides.
   const hearer = seams.target ?? (typeof (globalThis as { addEventListener?: unknown }).addEventListener === 'function' ? (globalThis as unknown as NonNullable<PageObserverSeams['target']>) : undefined);
   if (http) hearer?.addEventListener('pagehide', () => http.flushNow());

@@ -1,11 +1,14 @@
 // The observe collector (test harness only): a local Node process the app's sink POSTs its events to.
 //   POST /events   NDJSON body, one event per line (the envelope of src/shared/observe/event.ts). 204 when taken.
 //   GET  /stream   Server-Sent Events: every event, as it arrives (the last RING events first, so a late page is not empty).
-//   GET  /metrics  Prometheus text: the latest perf gauges per device and the tap-to-paint histogram.
+//   GET  /metrics  Prometheus text: the latest perf gauges per device, the tap-to-paint histogram and `chat_collector_refused_total{reason}`.
 //   GET  /         the live page (live.html).
 //   GET  /okr      the OKR board (okr.html): every KR check of a run, and the app's fps live from /stream.
 //   GET  /okr/state[?run=<id>]  JSON of a run (default: the latest, which .run/kr1 points to): each KR script's state from the
 //                  runner's status.ndjson, the check files the specs wrote, and the checks each KR is expected to write.
+// What the collector refuses is counted by reason and logged, one line per reason per request, never silently:
+//   too_large  a POST body over MAX_BODY (the whole request, 413)      bad_json   a line that is not JSON (that line only; the rest is taken)
+//   bad_event  JSON that is not an event object with a string `event` (that line only)      error  anything else that failed the request (500)
 // Every event is also appended to <dir>/runs/<run_id>.ndjson (no run_id: adhoc.ndjson), so a run can be read back after.
 // Plain `node:http`, no dependency. It binds 127.0.0.1 only and never reads a message body: events carry ids, counts and times.
 import http from 'node:http';
@@ -20,6 +23,8 @@ export const DEFAULT_DIR = '.run/observe';
 export const DEFAULT_OKR_DIR = '.run';
 /** Largest POST body taken (a 200-event batch is about 100 KB). */
 const MAX_BODY = 4 * 1024 * 1024;
+/** The reasons a refusal is counted under; /metrics lists each (0 until it happens) so `rate()` sees the first one. */
+export const REFUSAL_REASONS = ['too_large', 'bad_json', 'bad_event', 'error'];
 /** Events kept for a page that connects late. */
 const RING = 500;
 /** `chat_client_tap_to_paint_ms_bucket{le}` bounds, ms. */
@@ -74,12 +79,18 @@ export const DEVICE_STALE_MS = 30_000;
 export function createMetrics({ now = Date.now, staleMs = DEVICE_STALE_MS } = {}) {
   const devices = new Map();
   const tap = { buckets: TAP_BUCKETS.map(() => 0), inf: 0, sum: 0, count: 0 };
+  const refused = new Map(REFUSAL_REASONS.map((r) => [r, 0]));
   const device = (id) => {
     let d = devices.get(id);
     if (!d) devices.set(id, (d = { cpu: new Map(), react_q: new Map(), send_q: new Map(), seen: 0 }));
     return d;
   };
   return {
+    /** `n` events (or one request) were refused for `reason`; an unknown reason is counted as `error`, so the label set stays small. */
+    refuse(reason, n = 1) {
+      const key = refused.has(reason) ? reason : 'error';
+      refused.set(key, refused.get(key) + n);
+    },
     add(ev) {
       if (!ev || typeof ev !== 'object') return;
       const d = device(typeof ev.device_id === 'string' && ev.device_id ? ev.device_id : 'unknown');
@@ -128,16 +139,26 @@ export function createMetrics({ now = Date.now, staleMs = DEVICE_STALE_MS } = {}
         TAP_BUCKETS.forEach((le, i) => out.push(`chat_client_tap_to_paint_ms_bucket{le="${le}"} ${tap.buckets[i]}`));
         out.push(`chat_client_tap_to_paint_ms_bucket{le="+Inf"} ${tap.inf}`, `chat_client_tap_to_paint_ms_sum ${tap.sum}`, `chat_client_tap_to_paint_ms_count ${tap.count}`);
       }
+      out.push('# HELP chat_collector_refused_total Events or POST bodies the collector refused, by reason.', '# TYPE chat_collector_refused_total counter');
+      for (const [reason, n] of refused) out.push(`chat_collector_refused_total{reason="${esc(reason)}"} ${n}`);
       return `${out.join('\n')}\n`;
     },
   };
 }
 
 /** Starts the collector. `port: 0` takes a free port (tests). Resolves once it listens. */
-export async function startCollector({ port = DEFAULT_PORT, dir = DEFAULT_DIR, host = '127.0.0.1', okrDir = DEFAULT_OKR_DIR } = {}) {
+export async function startCollector({
+  port = DEFAULT_PORT, dir = DEFAULT_DIR, host = '127.0.0.1', okrDir = DEFAULT_OKR_DIR, maxBody = MAX_BODY,
+  log = (line) => process.stderr.write(`${line}\n`),
+} = {}) {
   const runsDir = path.join(dir, 'runs');
   await mkdir(runsDir, { recursive: true });
   const metrics = createMetrics();
+  /** One refusal: counted for /metrics and said once, so a harness run that loses events can be told why. */
+  const refuse = (reason, n, detail) => {
+    metrics.refuse(reason, n);
+    try { log(`observe collector: refused ${reason} x${n}${detail ? ` (${detail})` : ''}`); } catch { /* a logger that throws must not fail the request */ }
+  };
   const ring = [];
   const streams = new Set();
   // One append chain per file: lines of one run never interleave, and `close()` waits for them.
@@ -157,7 +178,7 @@ export async function startCollector({ port = DEFAULT_PORT, dir = DEFAULT_DIR, h
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > MAX_BODY) throw Object.assign(new Error('too large'), { status: 413 });
+      if (size > maxBody) throw Object.assign(new Error('too large'), { status: 413 });
       chunks.push(chunk);
     }
     return Buffer.concat(chunks).toString('utf8');
@@ -166,12 +187,13 @@ export async function startCollector({ port = DEFAULT_PORT, dir = DEFAULT_DIR, h
   function take(text) {
     const byRun = new Map();
     let taken = 0;
-    let bad = 0;
+    let badJson = 0;
+    let badEvent = 0;
     for (const line of text.split('\n')) {
       if (line.trim() === '') continue;
       let ev;
-      try { ev = JSON.parse(line); } catch { bad += 1; continue; }
-      if (!ev || typeof ev !== 'object' || Array.isArray(ev) || typeof ev.event !== 'string') { bad += 1; continue; }
+      try { ev = JSON.parse(line); } catch { badJson += 1; continue; }
+      if (!ev || typeof ev !== 'object' || Array.isArray(ev) || typeof ev.event !== 'string') { badEvent += 1; continue; }
       // The collector's clock: the envelope's ts_server is never set by the client.
       ev.ts_server = Date.now();
       const run = typeof ev.run_id === 'string' && RUN_ID_OK.test(ev.run_id) ? ev.run_id : 'adhoc';
@@ -184,7 +206,10 @@ export async function startCollector({ port = DEFAULT_PORT, dir = DEFAULT_DIR, h
       taken += 1;
     }
     for (const [run, lines] of byRun) append(path.join(runsDir, `${run}.ndjson`), lines);
-    return { taken, bad };
+    // A bad line is dropped on its own (the request still answers 204: its good lines landed), but never silently.
+    if (badJson > 0) refuse('bad_json', badJson, `${taken} taken`);
+    if (badEvent > 0) refuse('bad_event', badEvent, `${taken} taken`);
+    return { taken, bad: badJson + badEvent };
   }
 
   const server = http.createServer(async (req, res) => {
@@ -240,6 +265,8 @@ export async function startCollector({ port = DEFAULT_PORT, dir = DEFAULT_DIR, h
       res.end('not found');
     } catch (err) {
       const status = err && typeof err === 'object' && 'status' in err ? err.status : 500;
+      if (status === 413) refuse('too_large', 1, `body over ${maxBody} bytes`);
+      else refuse('error', 1, `status ${status}`);
       if (!res.headersSent) res.writeHead(status);
       res.end();
     }

@@ -5,7 +5,8 @@
 // path, keeps at most OBSERVE_BUFFER_CAP events (the oldest go first) and says so ONCE per outage, not once per event. While the
 // collector is down it retries with a growing pause (1 s, 2 s, ... 30 s) so a dead collector costs one failed request every so often,
 // and a batch is tried at most OBSERVE_MAX_ATTEMPTS times: then it is dropped (and that is said once). A permanent 4xx answer drops the
-// batch at once, since sending the same bytes again cannot change it.
+// batch at once, since sending the same bytes again cannot change it. Every such refusal is also reported through `onRefused` (the composition
+// root turns it into an `observe.refused {status, dropped}` event), so the events a run lost are named in the run, not only in a console.
 import type { ObserveEvent } from './event';
 
 export const DEFAULT_OBSERVE_URL = 'http://127.0.0.1:7090';
@@ -39,6 +40,11 @@ export interface HttpSinkOptions {
   clearTimer?(handle: unknown): void;
   /** One call per outage. Default: console.warn. */
   warn?(event: string, fields?: Record<string, unknown>): void;
+  /**
+   * Every batch the collector refused for good (a 4xx other than 408/429), with its status and how many events were dropped; unlike `warn` it is
+   * not once per outage. Not called for a batch made only of `observe.refused` events (reporting a refusal must not feed itself).
+   */
+  onRefused?(info: { status: number; dropped: number }): void;
   /** Hands a body to the browser to send even as the page unloads; false when it refuses. Default: `navigator.sendBeacon`. */
   beacon?(url: string, body: string): boolean;
 }
@@ -119,6 +125,9 @@ export function createHttpSink(opts: HttpSinkOptions = {}): HttpSink {
       }
       if (out.result === 'reject') {
         // The same bytes would get the same answer: drop the batch, say so once, carry on with what came after it.
+        if (opts.onRefused && !batch.every((e) => e.event === 'observe.refused')) {
+          try { opts.onRefused({ status: out.status, dropped: batch.length }); } catch { /* observing must never break what it watches */ }
+        }
         if (!rejected) {
           rejected = true;
           warn('observe.sink_rejected', { url: target, status: out.status, dropped: batch.length });

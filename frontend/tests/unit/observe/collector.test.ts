@@ -216,3 +216,57 @@ describe('observe collector', () => {
     });
   });
 });
+
+describe('observe collector: what it refuses is counted and said', () => {
+  let dir: string;
+  let stop: (() => Promise<void>) | undefined;
+  beforeEach(async () => { dir = await mkdtemp(path.join(os.tmpdir(), 'observe-')); });
+  afterEach(async () => { await stop?.(); stop = undefined; await rm(dir, { recursive: true, force: true }); });
+  const refusedLine = (metrics: string, reason: string) => metrics.split('\n').find((l) => l.startsWith(`chat_collector_refused_total{reason="${reason}"}`));
+
+  it('a body over the limit is a 413, counted as too_large on /metrics, with one log line', async () => {
+    const lines: string[] = [];
+    const c = await startCollector({ port: 0, dir, maxBody: 1024, log: (l: string) => lines.push(l) });
+    stop = () => c.close();
+    const res = await fetch(`${c.url}/events`, { method: 'POST', body: ndjson(Array.from({ length: 20 }, (_, i) => ev('ui.click', { i, pad: 'x'.repeat(100) }))) });
+    expect(res.status).toBe(413);
+    const metrics = await (await fetch(`${c.url}/metrics`)).text();
+    expect(metrics).toContain('# TYPE chat_collector_refused_total counter');
+    expect(refusedLine(metrics, 'too_large')).toBe('chat_collector_refused_total{reason="too_large"} 1');
+    expect(refusedLine(metrics, 'bad_json')).toBe('chat_collector_refused_total{reason="bad_json"} 0');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('refused too_large');
+    // Nothing of the refused body was taken.
+    expect(await readdir(path.join(dir, 'runs'))).toEqual([]);
+  });
+
+  it('a line that is not JSON is counted as bad_json, one that is not an event as bad_event; the good line still lands (204)', async () => {
+    const lines: string[] = [];
+    const c = await startCollector({ port: 0, dir, log: (l: string) => lines.push(l) });
+    stop = () => c.close();
+    const res = await fetch(`${c.url}/events`, { method: 'POST', body: `not json\n{broken\n${JSON.stringify(ev('ui.click'))}\n{"no":"event"}\n` });
+    expect(res.status).toBe(204);
+    const metrics = await (await fetch(`${c.url}/metrics`)).text();
+    expect(refusedLine(metrics, 'bad_json')).toBe('chat_collector_refused_total{reason="bad_json"} 2');
+    expect(refusedLine(metrics, 'bad_event')).toBe('chat_collector_refused_total{reason="bad_event"} 1');
+    expect(refusedLine(metrics, 'too_large')).toBe('chat_collector_refused_total{reason="too_large"} 0');
+    // One line per reason per request, not one per bad line.
+    expect(lines).toHaveLength(2);
+    expect(lines.join('\n')).toMatch(/refused bad_json x2/);
+    expect(lines.join('\n')).toMatch(/refused bad_event x1/);
+  });
+
+  it('createMetrics lists every known reason at 0, counts more, and folds an unknown reason into error', () => {
+    const m = createMetrics();
+    for (const r of ['too_large', 'bad_json', 'bad_event', 'error']) expect(m.text()).toContain(`chat_collector_refused_total{reason="${r}"} 0`);
+    m.refuse('too_large');
+    m.refuse('bad_json', 3);
+    m.refuse('something_new');
+    const text = m.text();
+    expect(text).toContain('chat_collector_refused_total{reason="too_large"} 1');
+    expect(text).toContain('chat_collector_refused_total{reason="bad_json"} 3');
+    expect(text).toContain('chat_collector_refused_total{reason="error"} 1');
+    expect(text).not.toContain('something_new');
+  });
+});
+
