@@ -8,8 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +35,7 @@ type fakeCS struct {
 	manual  bool
 	diffs   chan diffReq                 // every GET /difference the client made
 	answers chan *proto.DifferenceResult // manual: the answer to the next call (nil = HTTP 503)
+	keys    http.HandlerFunc             // when set, answers the E2EE key directory calls (/keys/...) instead of a 404
 }
 
 // diffReq is one GET /difference seen by the fake core.
@@ -79,6 +83,10 @@ func startManualCS(t *testing.T) *fakeCS {
 // serveDifference is the fake core's GET /difference.
 func (f *fakeCS) serveDifference(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/difference" {
+		if f.keys != nil && strings.HasPrefix(r.URL.Path, "/keys/") {
+			f.keys(w, r)
+			return
+		}
 		http.NotFound(w, r) // the client's E2EE key loading also tries this base
 		return
 	}
@@ -338,6 +346,95 @@ func TestPendingSurvivesRestart(t *testing.T) {
 	<-f.conns
 	if again := f.nextSend(t).Items[0]; again.ClientMsgID != first.ClientMsgID || again.Body != "survive me" {
 		t.Fatalf("after restart got %+v, want the same pending message", again)
+	}
+}
+
+// TestRunWaitsForKeyLoading: when Run returns, the E2EE key loading that HELLO_OK started is over
+// too. It used to run on its own goroutine with a background context: it outlived Run, kept
+// creating <user>-<device>.keys.json(.lock) in the state directory (so t.TempDir's RemoveAll
+// failed with "directory not empty", about 1 run in 30 of TestPendingSurvivesRestart) and held
+// the key file lock for as long as the process lived. Here the key directory never answers, so
+// the load is certain to be in flight when the client quits.
+func TestRunWaitsForKeyLoading(t *testing.T) {
+	f := startFakeCS(t)
+	reached := make(chan struct{}, 1)
+	release := make(chan struct{})
+	f.keys = func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+		select { // a client that gives up cancels the request; otherwise the test frees it
+		case <-r.Context().Done():
+		case <-release:
+		}
+		http.Error(w, "no keys", http.StatusServiceUnavailable)
+	}
+	t.Cleanup(func() { close(release) }) // runs before f.http.Close, which waits for handlers
+
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	in, w := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Run(ctx, Options{User: "alice", Device: "phone", Addrs: []string{f.ln.Addr().String()},
+			StatePath: filepath.Join(dir, "s.json"), In: in, Out: io.Discard})
+	}()
+	select {
+	case <-reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client never asked the key directory")
+	}
+	cancel()
+	w.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after quit: key loading ignores the context")
+	}
+
+	// Nothing may still be working in the state directory: the key file lock is free again.
+	lock, err := os.OpenFile(filepath.Join(dir, "alice-phone.keys.json.lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("key lock file: %v", err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("Run returned while key loading still holds the key file lock: %v", err)
+	}
+}
+
+// TestRunLeavesNoCatchUpWritingAfterQuit: a getDifference that is still waiting for the core when
+// the client quits must be abandoned, not applied later. It used to run on a detached goroutine
+// with a background context: its answer reached the engine after Run returned and SaveLazy
+// created s.json in a directory the caller already considered finished (the second cause of
+// TestPendingSurvivesRestart's "directory not empty", about 1 run in 300).
+func TestRunLeavesNoCatchUpWritingAfterQuit(t *testing.T) {
+	f := startManualCS(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	in, w := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Run(ctx, Options{User: "alice", Device: "phone", Addrs: []string{f.ln.Addr().String()},
+			StatePath: path, In: in, Out: io.Discard})
+	}()
+	f.nextDiff(t) // the catch-up is on the wire and unanswered
+	cancel()
+	w.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after quit: the pending getDifference holds it")
+	}
+	// The core answers only now, after Run returned. The answer must change nothing.
+	f.answers <- &proto.DifferenceResult{Updates: []proto.Update{}, Pts: 5}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("the state file was written after Run returned: a late getDifference answer was applied")
 	}
 }
 
