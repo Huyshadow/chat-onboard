@@ -10,7 +10,8 @@ export type ChatCommand =
   | { type: 'read'; convId: number; upTo: number }
   // One frame for many chats (at most DELIVERED_MAX_CHATS).
   | { type: 'delivered'; items: { convId: number; upTo: number }[] }
-  // v10: the Page's REACT batch, relayed unchanged (every merged op of one chat, tap order, the same ids and content on a resend).
+  // v11: the Page's REACT batch, relayed unchanged (the ops of one chat the Page's lane kept after its merge, tap order, the same ids
+  // and content on a resend).
   | { type: 'react'; convId: number; ops: ReactOpWire[] };
 
 /** One member's progress in a conversation (ZL-M4): every message up to deliveredId is on a device of theirs, up to readId read at readAt (ms, null: never said). */
@@ -43,7 +44,8 @@ export type ChatEvent =
   // v7: where my READ landed in my own log; pts 0 means nothing moved.
   | { type: 'readAck'; convId: number; upTo: number; pts: number; ptsCount: number }
   | { type: 'ackBatch'; convId: number; items: AckItem[]; status?: 'rate_limited' | 'retry'; retryAfterMs?: number }
-  // v10: the answer to my REACT batch: the counts of its messages go into the store (rev rule), then the Page's lane hears it.
+  // v11: the answer to my REACT batch: each op's log seq and no counts. It writes nothing; the Page's lane hears it and holds its
+  // overlay until a log pull brings the store to that seq.
   | { type: 'reactAck'; ack: ReactAck }
   // v11: other devices' reaction changes (no counts): the receiver pulls the chat's react log.
   | { type: 'reactSignal'; signal: ReactSignal }
@@ -179,7 +181,7 @@ export interface ChatEngine {
   retry(clientMsgId: string): boolean;
   recordAttachmentHash(clientMsgId: string, sha256: string): Promise<boolean>;
   /**
-   * v10: sends the Page's REACT batch as it is. False when the socket is not up: the lane resends it with the same ids and
+   * v11: sends the Page's REACT batch as it is (the Page merged it). False when the socket is not up: the lane resends it with the same ids and
    * content. The engine keeps nothing of it (pending_reacts is the Page's).
    */
   sendReacts(convId: number, ops: ReactOpWire[]): boolean;

@@ -35,7 +35,7 @@ import (
 // held back until the horizon moves on (a few milliseconds for a tap). That alone is not enough if the
 // seq order and the xid order differ (a transaction with a lower xid but higher ids, committing first,
 // would still be passed by a cursor): so a row's id is txid * 4096 + its ordinal in the transaction (see
-// insertOp), which makes the seq order the xid order. Then a row that appears later always has a higher seq
+// opWriter), which makes the seq order the xid order. Then a row that appears later always has a higher seq
 // than everything already returned. The cursor follows the rule that completes it: LastSeq is the seq of
 // the last row RETURNED, and with no row returned it is `since`, never a number past a held row.
 //
@@ -143,4 +143,18 @@ func opKindOf(op string) reaction.OpKind {
 		return reaction.OpClear
 	}
 	return reaction.OpAdd
+}
+
+// OldestXactMs is how long the oldest transaction that holds an xid has been open, in ms (0 when none):
+// the pg_oldest_xact_ms gauge on /debug/vars. A log read returns only rows below pg_snapshot_xmin, the
+// oldest such transaction in the whole cluster, so while one stays open every reaction committed after it
+// is held back from every reader, whatever that transaction does. A high value is the first thing to
+// read when reactions stop arriving but REACT is ACKed. pg_stat_activity shows other roles' sessions only
+// to a role with pg_read_all_stats (or a superuser): without it the gauge sees only this role's sessions.
+func (p *Pool) OldestXactMs(ctx context.Context) (int64, error) {
+	var ms int64
+	err := p.pgx.QueryRow(ctx,
+		`SELECT COALESCE((EXTRACT(EPOCH FROM clock_timestamp() - min(xact_start)) * 1000)::bigint, 0)
+		   FROM pg_stat_activity WHERE backend_xid IS NOT NULL AND pid <> pg_backend_pid()`).Scan(&ms)
+	return ms, err
 }

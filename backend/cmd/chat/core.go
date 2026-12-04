@@ -120,6 +120,16 @@ func runCore(ctx context.Context, args []string) error {
 		}
 		return n
 	})
+	// A transaction left open anywhere in the cluster holds every reaction log read back (OldestXactMs).
+	metrics.Gauge("pg_oldest_xact_ms", func() any {
+		c, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		ms, err := st.OldestXactMs(c)
+		if err != nil {
+			return -1
+		}
+		return ms
+	})
 	checks := map[string]check{"postgres": st.Ping, "redis": func(c context.Context) error { return rdb.Ping(c).Err() },
 		"draining": draining}
 	// One port, two APIs: /media/* is the media service (ZL-M3), everything else the chat API.

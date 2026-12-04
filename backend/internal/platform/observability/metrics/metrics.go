@@ -65,6 +65,12 @@ var (
 	ReactPulls = expvar.NewMap("react_pulls")
 	// ReactPullBytes counts the response bytes of /reacts/log.
 	ReactPullBytes = expvar.NewInt("react_pull_bytes")
+	// ReactHeldReads counts the core's held-count reads (one per message transaction of a REACT batch).
+	ReactHeldReads = expvar.NewInt("react_held_reads")
+	// ReactHeldRows counts the add rows those reads went through: all of the actor's adds on the message,
+	// the ones before a clear included. react_held_rows / react_held_reads is the average read, which
+	// grows with taps on one message; react.held_scan logs the large ones.
+	ReactHeldRows = expvar.NewInt("react_held_rows")
 	// BreakerOpen counts calls skipped because a peer's circuit breaker was open (ZL-M6 WP5).
 	BreakerOpen = expvar.NewInt("breaker_open")
 	// RetryBudgetExhausted counts CS calls that stopped failing over because retries already

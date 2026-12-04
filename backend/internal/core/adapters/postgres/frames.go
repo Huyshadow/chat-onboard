@@ -10,7 +10,7 @@ import (
 var _ appreaction.FrameStore = (*Frames)(nil)
 
 // Frames is the react store: an append-only log. Every decided op is one row of react_ops (its id is
-// the seq of the chat's log: txid * 4096 + the row's ordinal in its transaction, see insertOp; migration
+// the seq of the chat's log: txid * 4096 + the row's ordinal in its transaction, see opWriter; migration
 // 004). A tap inserts a row without locking the message. Clients compute totals from the log.
 // Migration 006 removes the legacy totals. (The name is from the shared-frame design it replaced.)
 type Frames struct {

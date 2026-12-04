@@ -12,7 +12,7 @@ import (
 
 // pgFixture sets up members and messages with the same SQL and Append the app uses.
 type pgFixture struct {
-	t *testing.T
+	t testing.TB
 	p *Pool
 }
 
@@ -66,7 +66,7 @@ func (f pgFixture) Delivered(conv int64) {
 	f.exec(`DELETE FROM outbox WHERE conv_id = $1`, conv)
 }
 
-func openFrames(t *testing.T) (*Frames, pgFixture) {
+func openFrames(t testing.TB) (*Frames, pgFixture) {
 	t.Helper()
 	p, err := Open(context.Background(), testenv.PGURL(t))
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/huydang/backend/internal/platform/observability"
 	"slices"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ var (
 	reactDave   = reaction.Actor{User: "dave", Device: "pc"}
 )
 
-func reactSetup(t *testing.T) (*Frames, pgFixture) {
+func reactSetup(t testing.TB) (*Frames, pgFixture) {
 	t.Helper()
 	f, fx := openFrames(t)
 	for _, u := range []string{"alice", "bob", "carol"} {
@@ -369,8 +370,11 @@ func TestApplyMessageLogsEachRow(t *testing.T) {
 	if got := strings.Count(logs.String(), "react.logged"); got != 4 { // two adds and a clear row per emoji
 		t.Fatalf("react.logged lines = %d, want 4:\n%s", got, logs.String())
 	}
-	if !strings.Contains(logs.String(), fmt.Sprintf("seq=%d", fx.seqOfRow("a"))) || !strings.Contains(logs.String(), "op=clear") || !strings.Contains(logs.String(), "user=alice") {
-		t.Fatalf("react.logged lacks seq, op or user:\n%s", logs.String())
+	if !strings.Contains(logs.String(), fmt.Sprintf("seq=%d", fx.seqOfRow("a"))) || !strings.Contains(logs.String(), "op=clear") || !strings.Contains(logs.String(), "user_hash="+observability.UserHash("alice")) {
+		t.Fatalf("react.logged lacks seq, op or user_hash:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "user=alice") {
+		t.Fatalf("react.logged carries the user id:\n%s", logs.String())
 	}
 }
 
