@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 )
@@ -16,17 +17,17 @@ func TestPruneReactLogDeletesOlderThan7d(t *testing.T) {
 	fx.exec(`UPDATE react_ops SET created_at = now() - interval '6 days' WHERE client_react_id = 'mid'`)
 	cut := time.Now().Add(-7 * 24 * time.Hour)
 
-	n, err := f.PruneReactLog(context.Background(), cut, 2)
-	if err != nil || n != 2 {
-		t.Fatalf("first batch (limit 2) = %d, %v, want 2", n, err)
+	p, err := f.PruneReactLog(context.Background(), cut, 2)
+	if n := p.Rows; err != nil || n != 2 {
+		t.Fatalf("first batch (limit 2) = %+v, %v, want 2 rows", p, err)
 	}
-	n, err = f.PruneReactLog(context.Background(), cut, 5000)
-	if err != nil || n != 1 {
-		t.Fatalf("second batch = %d, %v, want 1", n, err)
+	p, err = f.PruneReactLog(context.Background(), cut, 5000)
+	if n := p.Rows; err != nil || n != 1 {
+		t.Fatalf("second batch = %+v, %v, want 1 row", p, err)
 	}
-	n, err = f.PruneReactLog(context.Background(), cut, 5000)
-	if err != nil || n != 0 {
-		t.Fatalf("third batch = %d, %v, want 0", n, err)
+	p, err = f.PruneReactLog(context.Background(), cut, 5000)
+	if n := p.Rows; err != nil || n != 0 {
+		t.Fatalf("third batch = %+v, %v, want 0 rows", p, err)
 	}
 	if got := fx.n(`SELECT count(*) FROM react_ops WHERE client_react_id IN ('mid', 'new')`); got != 2 {
 		t.Fatalf("kept rows = %d, want mid and new", got)
@@ -34,8 +35,8 @@ func TestPruneReactLogDeletesOlderThan7d(t *testing.T) {
 	if got := fx.n(`SELECT count(*) FROM react_ops`); got != 2 {
 		t.Fatalf("react_ops rows = %d, want 2", got)
 	}
-	if n, err := f.PruneReactLog(context.Background(), cut, 0); err != nil || n != 0 {
-		t.Fatalf("limit 0 = %d, %v", n, err)
+	if p, err := f.PruneReactLog(context.Background(), cut, 0); err != nil || p.Rows != 0 || len(p.Convs) != 0 {
+		t.Fatalf("limit 0 = %+v, %v", p, err)
 	}
 }
 
@@ -57,15 +58,23 @@ func TestPruneReactLogMovesTheWatermark(t *testing.T) {
 		t.Fatal("a chat that was never pruned must have watermark 0")
 	}
 	cut := time.Now().Add(-7 * 24 * time.Hour)
-	if n, err := f.PruneReactLog(context.Background(), cut, 1); err != nil || n != 1 {
-		t.Fatalf("batch of 1 = %d, %v", n, err)
+	if p, err := f.PruneReactLog(context.Background(), cut, 1); err != nil || p.Rows != 1 || len(p.Convs) != 1 {
+		t.Fatalf("batch of 1 = %+v, %v, want 1 row of 1 chat", p, err)
 	}
 	first := watermark(reactConv) + watermark(92) // exactly one chat has moved
 	if first == 0 {
 		t.Fatal("the first batch did not move a watermark")
 	}
-	if n, err := f.PruneReactLog(context.Background(), cut, 5000); err != nil || n != 4 {
-		t.Fatalf("rest = %d, %v, want 4", n, err)
+	rest, err := f.PruneReactLog(context.Background(), cut, 5000)
+	if err != nil || rest.Rows != 4 {
+		t.Fatalf("rest = %+v, %v, want 4 rows", rest, err)
+	}
+	// What react_log.retention logs: the chats whose watermark this batch set, and the highest one.
+	if !slices.Equal(rest.Convs, []int64{reactConv, 92}) && !slices.Equal(rest.Convs, []int64{92, reactConv}) {
+		t.Fatalf("convs = %v, want %d and 92", rest.Convs, reactConv)
+	}
+	if want := max(watermark(reactConv), watermark(92)); rest.MaxSeq != want {
+		t.Fatalf("max seq = %d, want the highest watermark set, %d", rest.MaxSeq, want)
 	}
 	if got := watermark(reactConv); got != ids[3] {
 		t.Fatalf("watermark of the chat = %d, want its newest pruned id %d", got, ids[3])
@@ -74,7 +83,7 @@ func TestPruneReactLogMovesTheWatermark(t *testing.T) {
 		t.Fatalf("watermark of the other chat = %d, want its own", got)
 	}
 	before := watermark(reactConv)
-	if n, err := f.PruneReactLog(context.Background(), cut, 5000); err != nil || n != 0 || watermark(reactConv) != before {
-		t.Fatalf("a prune that deleted nothing = %d, %v, watermark %d -> %d, want it unchanged", n, err, before, watermark(reactConv))
+	if p, err := f.PruneReactLog(context.Background(), cut, 5000); err != nil || p.Rows != 0 || len(p.Convs) != 0 || p.MaxSeq != 0 || watermark(reactConv) != before {
+		t.Fatalf("a prune that deleted nothing = %+v, %v, watermark %d -> %d, want it unchanged", p, err, before, watermark(reactConv))
 	}
 }

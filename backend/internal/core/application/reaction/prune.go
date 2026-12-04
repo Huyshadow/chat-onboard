@@ -3,6 +3,7 @@ package reaction
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/huydang/backend/internal/domain/reaction"
@@ -15,9 +16,9 @@ const (
 )
 
 // ReactLogPruner is the part of the react log the retention job needs: delete at most limit rows older
-// than before and say how many went.
+// than before and say how many went and which chats' watermarks moved.
 type ReactLogPruner interface {
-	PruneReactLog(ctx context.Context, before time.Time, limit int) (int64, error)
+	PruneReactLog(ctx context.Context, before time.Time, limit int) (reaction.Pruned, error)
 }
 
 // ReactLogPrune is the react log retention job: react_ops rows older than
@@ -40,11 +41,13 @@ func (p *ReactLogPrune) Run(ctx context.Context) {
 	t := time.NewTicker(PruneEvery)
 	defer t.Stop()
 	for {
-		n, err := p.PruneOnce(ctx)
+		r, err := p.PruneOnce(ctx)
 		if err != nil && ctx.Err() == nil {
-			slog.Warn("react log prune failed", "pruned", n, "err", err)
-		} else if n > 0 {
-			slog.Info("react_log.retention", "pruned", n, "retention", reaction.LogRetention)
+			slog.Warn("react log prune failed", "pruned", r.Rows, "err", err)
+		} else if r.Rows > 0 {
+			// chats: how many chats' react_pruned_seq this run moved; max_pruned_seq: the highest it set.
+			slog.Info("react_log.retention", "pruned", r.Rows, "chats", len(r.Convs), "max_pruned_seq", r.MaxSeq,
+				"retention", reaction.LogRetention)
 		}
 		select {
 		case <-ctx.Done():
@@ -55,16 +58,32 @@ func (p *ReactLogPrune) Run(ctx context.Context) {
 }
 
 // PruneOnce deletes what is older than the retention, PruneBatch rows at a time until a batch comes back
-// short, and returns how many rows went (also when a later batch failed).
-func (p *ReactLogPrune) PruneOnce(ctx context.Context) (int64, error) {
+// short, and returns what went (also when a later batch failed): the rows summed, each chat whose
+// watermark moved once (sorted), and the highest watermark set.
+func (p *ReactLogPrune) PruneOnce(ctx context.Context) (reaction.Pruned, error) {
 	before := p.now().Add(-reaction.LogRetention)
-	var total int64
-	for ctx.Err() == nil {
-		n, err := p.log.PruneReactLog(ctx, before, PruneBatch)
-		total += n
-		if err != nil || n < PruneBatch {
-			return total, err
+	var total reaction.Pruned
+	seen := map[int64]bool{}
+	add := func(b reaction.Pruned) {
+		total.Rows += b.Rows
+		total.MaxSeq = max(total.MaxSeq, b.MaxSeq)
+		for _, c := range b.Convs {
+			if !seen[c] {
+				seen[c] = true
+				total.Convs = append(total.Convs, c)
+			}
 		}
 	}
-	return total, ctx.Err()
+	done := func(err error) (reaction.Pruned, error) {
+		slices.Sort(total.Convs)
+		return total, err
+	}
+	for ctx.Err() == nil {
+		b, err := p.log.PruneReactLog(ctx, before, PruneBatch)
+		add(b)
+		if err != nil || b.Rows < PruneBatch {
+			return done(err)
+		}
+	}
+	return done(ctx.Err())
 }

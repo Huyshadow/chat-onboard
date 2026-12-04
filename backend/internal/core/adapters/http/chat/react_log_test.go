@@ -182,8 +182,8 @@ func TestHandlerLogResync(t *testing.T) {
 	if _, err := conn.Exec(ctx, `UPDATE react_ops SET created_at = now() - interval '8 days' WHERE id = $1`, since+1); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := postgres.NewFrames(e.st).PruneReactLog(ctx, time.Now().Add(-reaction.LogRetention), 5000); err != nil || n != 1 {
-		t.Fatalf("prune = %d, %v, want 1", n, err)
+	if p, err := postgres.NewFrames(e.st).PruneReactLog(ctx, time.Now().Add(-reaction.LogRetention), 5000); err != nil || p.Rows != 1 {
+		t.Fatalf("prune = %+v, %v, want 1 row", p, err)
 	}
 	var reply logReply
 	var code int

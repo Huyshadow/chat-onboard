@@ -221,8 +221,8 @@ func TestLogResyncWhenPruned(t *testing.T) {
 	f, fx := reactSetup(t)
 	ids := fx.logRows(10)
 	fx.exec(`UPDATE react_ops SET created_at = now() - interval '8 days' WHERE id = ANY ($1)`, ids[:5])
-	if n, err := f.PruneReactLog(context.Background(), time.Now().Add(-reaction.LogRetention), 5000); err != nil || n != 5 {
-		t.Fatalf("prune = %d, %v, want 5", n, err)
+	if p, err := f.PruneReactLog(context.Background(), time.Now().Add(-reaction.LogRetention), 5000); err != nil || p.Rows != 5 {
+		t.Fatalf("prune = %+v, %v, want 5 rows", p, err)
 	}
 
 	if got := fx.n(`SELECT react_pruned_seq FROM conversations WHERE conv_id = $1`, reactConv); int64(got) != ids[4] {
