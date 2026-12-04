@@ -3,16 +3,21 @@
 //   GET  /stream   Server-Sent Events: every event, as it arrives (the last RING events first, so a late page is not empty).
 //   GET  /metrics  Prometheus text: the latest perf gauges per device and the tap-to-paint histogram.
 //   GET  /         the live page (live.html).
+//   GET  /okr      the OKR board (okr.html): every KR check of a run, and the app's fps live from /stream.
+//   GET  /okr/state[?run=<id>]  JSON of a run (default: the latest, which .run/kr1 points to): each KR script's state from the
+//                  runner's status.ndjson, the check files the specs wrote, and the checks each KR is expected to write.
 // Every event is also appended to <dir>/runs/<run_id>.ndjson (no run_id: adhoc.ndjson), so a run can be read back after.
 // Plain `node:http`, no dependency. It binds 127.0.0.1 only and never reads a message body: events carry ids, counts and times.
 import http from 'node:http';
-import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_PORT = 7090;
 export const DEFAULT_DIR = '.run/observe';
+/** Where scripts/okr keeps its runs (okr-runs/<id>/) and the kr1 link to the latest. */
+export const DEFAULT_OKR_DIR = '.run';
 /** Largest POST body taken (a 200-event batch is about 100 KB). */
 const MAX_BODY = 4 * 1024 * 1024;
 /** Events kept for a page that connects late. */
@@ -23,6 +28,41 @@ export const TAP_BUCKETS = [8, 16, 33, 50, 100, 200, 500, 1000];
 // The web client runs on another local port, and the desktop window on app://deskflow: these origins may POST.
 const ORIGIN_OK = /^(https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?|app:\/\/deskflow)$/;
 const RUN_ID_OK = /^[A-Za-z0-9._-]{1,80}$/;
+
+/** The checks each KR row must write (the report's own list). */
+const EXPECTED_CHECKS = path.join(HERE, '../../tests/helpers/reaction/kr1-checks.json');
+
+/** One run of scripts/okr as the board shows it. A run that has not written a file yet is empty, never an error. */
+export async function readOkrRun(okrDir, run) {
+  let id = run;
+  if (!id) {
+    // .run/kr1 -> okr-runs/<id>/checks: the latest run (common.sh moves the link when a run starts).
+    // An old real .run/kr1 folder (from before okr-runs) is no run.
+    try {
+      const runDir = path.dirname(await realpath(path.join(okrDir, 'kr1')));
+      id = path.basename(path.dirname(runDir)) === 'okr-runs' ? path.basename(runDir) : null;
+    } catch { id = null; }
+  }
+  const expected = JSON.parse(await readFile(EXPECTED_CHECKS, 'utf8'));
+  if (!id) return { run: null, krs: {}, checks: [], expected };
+  const runDir = path.join(okrDir, 'okr-runs', id);
+  const krs = {};
+  try {
+    for (const line of (await readFile(path.join(runDir, 'status.ndjson'), 'utf8')).split('\n')) {
+      try {
+        const s = JSON.parse(line);
+        if (s && typeof s.kr === 'string') krs[s.kr] = { ...krs[s.kr], ...s };
+      } catch { /* a half-written last line */ }
+    }
+  } catch { /* no runner status: a single kr*.sh, or the run has not started a KR yet */ }
+  const checks = [];
+  let files = [];
+  try { files = await readdir(path.join(runDir, 'checks')); } catch { /* no check written yet */ }
+  for (const f of files.filter((n) => n.endsWith('.json')).sort()) {
+    try { checks.push(JSON.parse(await readFile(path.join(runDir, 'checks', f), 'utf8'))); } catch { /* being written */ }
+  }
+  return { run: id, krs, checks, expected };
+}
 
 const esc = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
@@ -88,7 +128,7 @@ export function createMetrics() {
 }
 
 /** Starts the collector. `port: 0` takes a free port (tests). Resolves once it listens. */
-export async function startCollector({ port = DEFAULT_PORT, dir = DEFAULT_DIR, host = '127.0.0.1' } = {}) {
+export async function startCollector({ port = DEFAULT_PORT, dir = DEFAULT_DIR, host = '127.0.0.1', okrDir = DEFAULT_OKR_DIR } = {}) {
   const runsDir = path.join(dir, 'runs');
   await mkdir(runsDir, { recursive: true });
   const metrics = createMetrics();
@@ -169,6 +209,22 @@ export async function startCollector({ port = DEFAULT_PORT, dir = DEFAULT_DIR, h
         res.end(metrics.text());
         return;
       }
+      if (req.method === 'GET' && url.pathname === '/okr/state') {
+        const run = url.searchParams.get('run');
+        if (run !== null && !RUN_ID_OK.test(run)) {
+          res.writeHead(400, { 'Content-Type': 'text/plain' });
+          res.end('bad run id');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(await readOkrRun(okrDir, run)));
+        return;
+      }
+      if (req.method === 'GET' && (url.pathname === '/okr' || url.pathname === '/okr.html')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(await readFile(path.join(HERE, 'okr.html')));
+        return;
+      }
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(await readFile(path.join(HERE, 'live.html')));
@@ -202,7 +258,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(process.env.CHAT_OBSERVE_PORT ?? DEFAULT_PORT);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('CHAT_OBSERVE_PORT must be 0-65535.');
   const dir = process.env.CHAT_OBSERVE_DIR ?? DEFAULT_DIR;
-  const c = await startCollector({ port, dir });
-  process.stdout.write(`observe collector: ${c.url}  (live page at /, runs in ${path.join(dir, 'runs')})\n`);
+  const c = await startCollector({ port, dir, okrDir: process.env.CHAT_OKR_DIR ?? DEFAULT_OKR_DIR });
+  process.stdout.write(`observe collector: ${c.url}  (live page at /, OKR board at /okr, runs in ${path.join(dir, 'runs')})\n`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void c.close().then(() => process.exit(0)); });
 }

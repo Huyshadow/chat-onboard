@@ -9,7 +9,11 @@ trap 'bash "$APP/scripts/test-live.sh" down; okr_observe_stop' EXIT
 export OKR_KEEP_STACK=1
 failed=()
 for kr in kr1-animation kr2-spam kr3-sync kr4-o2o kr5-dal; do
-  bash "$here/$kr.sh" || failed+=("$kr")
+  okr_mark "$kr" running
+  rc=0
+  bash "$here/$kr.sh" || rc=$?
+  okr_mark "$kr" done "$rc"
+  ((rc == 0)) || failed+=("$kr")
 done
 report_rc=0
 node --experimental-strip-types tests/helpers/reaction/report.ts || report_rc=$?

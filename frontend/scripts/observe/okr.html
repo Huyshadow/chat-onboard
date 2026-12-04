@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reaction OKRs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Condensed:wght@400;500&family=Roboto+Mono:wght@400&display=swap">
+<style>
+  /* Layout: sticky app bar, then one tile per KR (the working list), then two columns: every check (main) | the app's live fps (rail).
+     Tokens follow ZaUI: Zalo Blue as the only accent, cool grays, white cards on a gray-15 canvas, status colors only for state. */
+  :root {
+    --bg: #EBEDEF; --surface: #FFFFFF; --surface-2: #F7F7F8; --pressed: #EBEDEF; --selected: #F0F7FF;
+    --ink: #0D0D0D; --ink-2: #6F7071; --ink-3: #909498; --divider: #EBEDEF; --border: #D3D6DA;
+    --brand: #0068FF; --brand-ink: #0068FF; --brand-soft: rgba(0, 104, 255, .12);
+    --ok: #269E54; --ok-bg: #E6FAED; --ok-ink: #1C7840;
+    --warn: #E8BA02; --warn-bg: #FFF8DB; --warn-ink: #0D0D0D;
+    --bad: #F50000; --bad-bg: #FFF0F0; --bad-ink: #AD0000;
+    --info-bg: #F0F7FF; --info-ink: #0045AD;
+    --shadow: 0 1px 2px rgba(20, 20, 21, .06), 0 1px 1px rgba(20, 20, 21, .09);
+    --font-sans: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --font-cond: "Roboto Condensed", "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    --font-mono: "Roboto Mono", ui-monospace, Menlo, Consolas, monospace;
+    --u1: 4px; --u2: 8px; --u3: 12px; --u4: 16px; --u6: 24px;
+    --r-sm: 8px; --r-md: 12px; --r-full: 9999px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #000000; --surface: #212121; --surface-2: #2E2E2E; --pressed: #3D3D3D; --selected: #002152;
+      --ink: #F7F7F8; --ink-2: #A9ADB2; --ink-3: #909498; --divider: #2E2E2E; --border: #3D3D3D;
+      --brand: #0068FF; --brand-ink: #5CA0FF; --brand-soft: rgba(92, 160, 255, .18);
+      --ok: #5ECC89; --ok-bg: rgba(94, 204, 137, .14); --ok-ink: #5ECC89;
+      --warn: #F7D14A; --warn-bg: rgba(247, 209, 74, .14); --warn-ink: #F7F7F8;
+      --bad: #FF5C5C; --bad-bg: rgba(255, 92, 92, .15); --bad-ink: #FF8F8F;
+      --info-bg: rgba(92, 160, 255, .14); --info-ink: #8FBFFF;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #000000; --surface: #212121; --surface-2: #2E2E2E; --pressed: #3D3D3D; --selected: #002152;
+    --ink: #F7F7F8; --ink-2: #A9ADB2; --ink-3: #909498; --divider: #2E2E2E; --border: #3D3D3D;
+    --brand: #0068FF; --brand-ink: #5CA0FF; --brand-soft: rgba(92, 160, 255, .18);
+    --ok: #5ECC89; --ok-bg: rgba(94, 204, 137, .14); --ok-ink: #5ECC89;
+    --warn: #F7D14A; --warn-bg: rgba(247, 209, 74, .14); --warn-ink: #F7F7F8;
+    --bad: #FF5C5C; --bad-bg: rgba(255, 92, 92, .15); --bad-ink: #FF8F8F;
+    --info-bg: rgba(92, 160, 255, .14); --info-ink: #8FBFFF;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 400 14px/18px var(--font-sans); -webkit-font-smoothing: antialiased; }
+  .num { font-family: var(--font-cond); font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--font-mono); }
+
+  /* App bar */
+  .bar { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--divider); }
+  .bar-in { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u4); padding: 10px 16px; }
+  .brand { display: flex; align-items: center; gap: var(--u2); }
+  .brand .mark { width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--brand); color: #fff; display: grid; place-items: center; font: 700 13px/1 var(--font-sans); }
+  .brand h1 { margin: 0; font: 500 18px/24px var(--font-sans); }
+  .run { color: var(--ink-2); font: 400 12px/16px var(--font-mono); overflow-wrap: anywhere; }
+  .bar .end { margin-left: auto; display: flex; align-items: center; gap: var(--u2); flex-wrap: wrap; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--r-full); font: 500 12px/16px var(--font-sans); background: var(--surface-2); color: var(--ink-2); white-space: nowrap; }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+  .pill[data-s="pass"] { background: var(--ok-bg); color: var(--ok-ink); } .pill[data-s="pass"] .dot { background: var(--ok); }
+  .pill[data-s="fail"] { background: var(--bad-bg); color: var(--bad-ink); } .pill[data-s="fail"] .dot { background: var(--bad); }
+  .pill[data-s="running"] { background: var(--info-bg); color: var(--info-ink); } .pill[data-s="running"] .dot { background: var(--brand-ink); animation: blink 1s infinite; }
+  .pill[data-s="deferred"], .pill[data-s="missing"] { background: var(--warn-bg); color: var(--warn-ink); } .pill[data-s="deferred"] .dot, .pill[data-s="missing"] .dot { background: var(--warn); }
+  @keyframes blink { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .pill .dot, .kr[data-s="running"] .kr-s { animation: none !important; } }
+
+  main { padding: var(--u3) 16px var(--u6); display: grid; gap: var(--u3); max-width: 1440px; margin: 0 auto; }
+  .card { background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow); min-width: 0; }
+  .card-h { display: flex; align-items: center; flex-wrap: wrap; gap: var(--u2) var(--u3); padding: var(--u3) var(--u4); border-bottom: 1px solid var(--divider); }
+  .card-h h2 { margin: 0; font: 500 15px/20px var(--font-sans); }
+  .card-h .sub { color: var(--ink-2); font: 400 12px/16px var(--font-sans); }
+  .card-h .end { margin-left: auto; }
+
+  /* The working list: one tile per KR */
+  .krs { display: grid; gap: var(--u3); grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .kr { padding: var(--u3) var(--u4); display: grid; gap: 6px; border-top: 4px solid var(--border); }
+  .kr[data-s="pass"] { border-top-color: var(--ok); } .kr[data-s="fail"] { border-top-color: var(--bad); }
+  .kr[data-s="running"] { border-top-color: var(--brand); } .kr[data-s="deferred"], .kr[data-s="missing"] { border-top-color: var(--warn); }
+  .kr-top { display: flex; align-items: center; justify-content: space-between; gap: var(--u2); }
+  .kr-n { font: 700 13px/16px var(--font-cond); color: var(--ink-2); letter-spacing: .04em; }
+  .kr-s { font: 500 12px/16px var(--font-sans); color: var(--ink-2); }
+  .kr[data-s="pass"] .kr-s { color: var(--ok-ink); } .kr[data-s="fail"] .kr-s { color: var(--bad-ink); } .kr[data-s="running"] .kr-s { color: var(--info-ink); animation: blink 1s infinite; }
+  .kr-t { font: 500 15px/20px var(--font-sans); }
+  .kr-c { color: var(--ink-2); font: 400 12px/16px var(--font-cond); }
+
+  .cols { display: grid; gap: var(--u3); grid-template-columns: minmax(0, 1fr); align-items: start; }
+  @media (min-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr) 420px; } .rail { position: sticky; top: 64px; } }
+  @media (max-width: 1099px) { .rail { order: -1; } }
+
+  /* Checks */
+  .group + .group { border-top: 1px solid var(--divider); }
+  .group-h { display: flex; gap: var(--u2); align-items: baseline; padding: var(--u3) var(--u4) var(--u1); }
+  .group-h b { font: 700 12px/16px var(--font-cond); color: var(--ink-2); letter-spacing: .04em; }
+  .group-h span { font: 500 14px/18px var(--font-sans); }
+  .check { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: var(--u1) var(--u2); padding: var(--u2) var(--u4); }
+  .check .ic { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 700 12px/1 var(--font-sans); background: var(--surface-2); color: var(--ink-3); margin-top: 1px; }
+  .check[data-s="pass"] .ic { background: var(--ok-bg); color: var(--ok-ink); }
+  .check[data-s="fail"] .ic { background: var(--bad-bg); color: var(--bad-ink); }
+  .check[data-s="running"] .ic { background: var(--info-bg); color: var(--info-ink); }
+  .check[data-s="deferred"] .ic, .check[data-s="missing"] .ic { background: var(--warn-bg); color: var(--warn-ink); }
+  .check .t { font: 500 14px/18px var(--font-sans); }
+  .check .t small { font: 400 12px/16px var(--font-mono); color: var(--ink-3); margin-left: 6px; }
+  .check .m, .check .need { grid-column: 2; font: 400 12px/16px var(--font-sans); color: var(--ink-2); overflow-wrap: anywhere; }
+  .check .need { color: var(--ink-3); }
+  .check .m.clip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+
+  /* Live rail */
+  .devs { display: flex; flex-wrap: wrap; gap: 6px; padding: var(--u2) var(--u4) 0; }
+  .dev { border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-full); height: 26px; padding: 0 10px; font: 400 12px/16px var(--font-cond); cursor: pointer; color: var(--ink-2); }
+  .dev[aria-pressed="true"] { background: var(--selected); border-color: var(--brand-ink); color: var(--brand-ink); }
+  .big { display: flex; align-items: baseline; gap: var(--u2); padding: var(--u3) var(--u4) 0; }
+  .big .v { font: 500 56px/56px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .big .u { font: 500 16px/20px var(--font-sans); color: var(--ink-2); }
+  .big[data-s="pass"] .v { color: var(--ok-ink); } .big[data-s="fail"] .v { color: var(--bad-ink); }
+  .big .goal { margin-left: auto; color: var(--ink-3); font: 400 12px/16px var(--font-sans); text-align: right; }
+  .chart { padding: var(--u2) var(--u3) 0; }
+  .chart svg { display: block; width: 100%; height: auto; }
+  .chart .bar-ok { fill: var(--ok); } .chart .bar-bad { fill: var(--bad); } .chart .lt { fill: var(--warn); }
+  .chart .goal-line { stroke: var(--bad); stroke-dasharray: 4 3; stroke-width: 1; }
+  .chart text { fill: var(--ink-3); font: 400 13px var(--font-cond); }
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--divider); margin-top: var(--u2); }
+  .stat { padding: var(--u2) var(--u4) var(--u3); }
+  .stat + .stat { border-left: 1px solid var(--divider); }
+  .stat .k { color: var(--ink-2); font: 400 12px/16px var(--font-sans); }
+  .stat .v { font: 500 20px/26px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .empty { padding: var(--u4); color: var(--ink-3); font: 400 13px/18px var(--font-sans); }
+  .note { padding: 0 var(--u4) var(--u3); color: var(--ink-3); font: 400 12px/16px var(--font-sans); }
+</style>
+</head>
+<body>
+<header class="bar"><div class="bar-in">
+  <div class="brand"><div class="mark">KR</div><h1>Reaction OKRs</h1></div>
+  <span class="run" id="run">no run yet</span>
+  <div class="end">
+    <span class="pill" id="overall"><span class="dot"></span><span>Waiting</span></span>
+    <span class="pill" id="conn"><span class="dot"></span><span>Connecting</span></span>
+  </div>
+</div></header>
+
+<main>
+  <section class="krs" id="krs" aria-label="Key results"></section>
+  <div class="cols">
+    <section class="card" aria-labelledby="checks-h">
+      <div class="card-h"><h2 id="checks-h">Checks</h2><span class="sub">Each check is written by its test when it finishes, with what it measured and the bar it had to pass.</span></div>
+      <div id="checks"></div>
+    </section>
+    <aside class="card rail" aria-labelledby="live-h">
+      <div class="card-h"><h2 id="live-h">Live from the app</h2><span class="sub" id="live-sub">frames per 1 s window, from the app's own sampler</span></div>
+      <div class="devs" id="devs"></div>
+      <div id="live"><div class="empty">Waiting for the app to send its first second of frames. KR1 and KR2 drive the app hardest; KR5 has no app window.</div></div>
+    </aside>
+  </div>
+</main>
+
+<script>
+// The OKR board. Polls /okr/state (the runner's KR states and the check files the specs write) and listens to /stream for the
+// app's `perf.sample` (one per device per second: fps over that 1 s window, long tasks, tap-to-paint p95). Reads only; changes nothing.
+const KRS = [
+  { id: 'kr1-animation', row: 'animation', n: 'KR1', title: 'Smooth animation under load', what: '54 msg/s arrive while reactions play' },
+  { id: 'kr2-spam', row: 'spam', n: 'KR2', title: 'Spam taps stay bounded', what: 'every tap counted, few frames sent' },
+  { id: 'kr3-sync', row: 'sync', n: 'KR3', title: 'Devices agree fast', what: 'all screens match the server' },
+  { id: 'kr4-o2o', row: 'o2o', n: 'KR4', title: 'Offline → online catch-up', what: 'no loss, no replayed animation' },
+  { id: 'kr5-dal', row: 'dal', n: 'KR5', title: 'Local storage never blocks', what: 'correct and no long task' },
+];
+const LABELS = {
+  'fps-noise': 'FPS ≥ 50 in every second', 'longtasks-noise': 'No task blocks the page > 50 ms',
+  'req-per-sec': 'REACT frames per second stay bounded', 'taps-counted': 'Every tap is counted once', 'fps-during-spam': 'FPS while spamming',
+  'sim-convergence': 'Converges (simulation)', 'p95-convergence': 'p95 time until every device agrees',
+  'sim-catchup': 'Catch-up (simulation)', 'e2e-catchup': 'Catch-up in the real app', 'no-replay-animation': 'Old reactions do not replay',
+  'offline-taps-committed-once': 'Offline taps saved exactly once', 'offline-taps-survive-reload': 'Offline taps survive a reload',
+  'conformance': 'Storage contract and IndexedDB cases', 'no-longtask-during-writes': 'No long task while writing',
+};
+const ICON = { pass: '✓', fail: '✕', running: '▸', deferred: '!', missing: '?', waiting: '·' };
+const WORD = { pass: 'Pass', fail: 'Fail', running: 'Running', deferred: 'Not valid', missing: 'Missing', waiting: 'Waiting' };
+const FPS_GOAL = 50, WINDOW = 60;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+let state = { run: null, krs: {}, checks: [], expected: {} };
+const devices = new Map(); // device_id -> { run, samples: [{at, fps, lt, tap}] }
+let focus = null;
+
+function checkState(row, name, kr) {
+  const c = state.checks.find((x) => x.row === row && x.name === name);
+  if (c) return { s: c.status, c };
+  const k = state.krs[kr];
+  if (k?.state === 'running') return { s: 'running' };
+  if (k?.state === 'done') return { s: 'missing' };
+  return { s: 'waiting' };
+}
+function krState(k) {
+  const names = state.expected[k.row] ?? [];
+  const each = names.map((n) => checkState(k.row, n, k.id).s);
+  const run = state.krs[k.id];
+  if (each.includes('fail') || (run?.state === 'done' && run.rc && !each.length)) return 'fail';
+  if (run?.state === 'running') return 'running';
+  if (each.length && each.every((s) => s === 'pass')) return 'pass';
+  if (each.includes('deferred')) return 'deferred';
+  if (run?.state === 'done' && each.includes('missing')) return 'missing';
+  if (each.some((s) => s !== 'waiting')) return 'running';
+  return 'waiting';
+}
+function pill(el, s, text) { el.dataset.s = s; el.lastElementChild.textContent = text; }
+
+function render() {
+  $('run').textContent = state.run ? `run ${state.run}` : 'no run yet';
+  const ks = KRS.map((k) => ({ k, s: krState(k) }));
+  $('krs').innerHTML = ks.map(({ k, s }) => {
+    const names = state.expected[k.row] ?? [];
+    const passed = names.filter((n) => checkState(k.row, n, k.id).s === 'pass').length;
+    return `<article class="card kr" data-s="${s}"><div class="kr-top"><span class="kr-n">${k.n}</span><span class="kr-s">${WORD[s]}</span></div>`
+      + `<div class="kr-t">${esc(k.title)}</div><div class="kr-c">${esc(k.what)} · ${passed}/${names.length} checks</div></article>`;
+  }).join('');
+  const fails = ks.filter((x) => x.s === 'fail').length;
+  const running = ks.find((x) => x.s === 'running');
+  if (fails) pill($('overall'), 'fail', `${fails} KR failing`);
+  else if (running) pill($('overall'), 'running', `Running ${running.k.n}`);
+  else if (ks.every((x) => x.s === 'pass')) pill($('overall'), 'pass', 'All KRs pass');
+  else if (ks.some((x) => x.s !== 'waiting')) pill($('overall'), 'deferred', 'Incomplete');
+  else pill($('overall'), '', 'Waiting');
+
+  $('checks').innerHTML = KRS.map((k) => {
+    const names = state.expected[k.row] ?? [];
+    return `<div class="group"><div class="group-h"><b>${k.n}</b><span>${esc(k.title)}</span></div>` + names.map((n) => {
+      const { s, c } = checkState(k.row, n, k.id);
+      const m = c ? `<div class="m clip" title="Click to expand">${esc(c.measured)}</div><div class="need">needs: ${esc(c.threshold)}</div>`
+        : `<div class="need">${s === 'running' ? 'measuring…' : s === 'missing' ? 'the test ended without writing this check' : 'not started'}</div>`;
+      return `<div class="check" data-s="${s}"><div class="ic" aria-label="${WORD[s]}">${ICON[s]}</div><div class="t">${esc(LABELS[n] ?? n)}<small>${esc(n)}</small></div>${m}</div>`;
+    }).join('') + '</div>';
+  }).join('');
+}
+$('checks').addEventListener('click', (e) => { const m = e.target.closest('.m'); if (m) m.classList.toggle('clip'); });
+
+function renderLive() {
+  const ids = [...devices.keys()].filter((id) => !state.run || devices.get(id).run === state.run || !devices.get(id).run);
+  if (!ids.length) return;
+  if (!focus || !ids.includes(focus)) focus = ids.reduce((a, b) => (devices.get(b).last > devices.get(a).last ? b : a));
+  $('devs').innerHTML = ids.map((id) => `<button class="dev" aria-pressed="${id === focus}" data-id="${esc(id)}">${esc(id)}</button>`).join('');
+  const d = devices.get(focus);
+  const now = Date.now();
+  const recent = d.samples.filter((x) => now - x.at < WINDOW * 1000);
+  const last = d.samples.at(-1);
+  const stale = !last || now - last.at > 3000;
+  const fpsNow = stale ? null : last.fps;
+  const withFps = recent.filter((x) => x.fps != null);
+  const minFps = withFps.length ? Math.min(...withFps.map((x) => x.fps)) : null;
+  const under = withFps.filter((x) => x.fps < FPS_GOAL).length;
+  const lt = recent.reduce((n, x) => n + (x.lt ?? 0), 0);
+  const top = Math.max(70, ...withFps.map((x) => x.fps));
+  const W = 600, H = 150, pad = 18, bw = W / WINDOW;
+  const y = (v) => H - pad - (v / top) * (H - pad - 6);
+  const bars = recent.map((x) => {
+    const i = WINDOW - 1 - Math.floor((now - x.at) / 1000);
+    if (i < 0 || x.fps == null) return '';
+    const h = H - pad - y(x.fps);
+    const ltMark = x.lt ? `<rect class="lt" x="${i * bw + 1}" y="${H - pad + 3}" width="${bw - 2}" height="4"/>` : '';
+    return `<rect class="${x.fps >= FPS_GOAL ? 'bar-ok' : 'bar-bad'}" x="${i * bw + 1}" y="${y(x.fps)}" width="${bw - 2}" height="${h}" rx="1"/>${ltMark}`;
+  }).join('');
+  $('live').innerHTML = `
+    <div class="big" data-s="${fpsNow == null ? '' : fpsNow >= FPS_GOAL ? 'pass' : 'fail'}"><span class="v">${fpsNow ?? '–'}</span><span class="u">fps now</span>
+      <span class="goal">goal ≥ ${FPS_GOAL} fps<br>in every 1 s window</span></div>
+    <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="FPS per second, last ${WINDOW} seconds">
+      <line class="goal-line" x1="0" x2="${W}" y1="${y(FPS_GOAL)}" y2="${y(FPS_GOAL)}"/><text x="4" y="${y(FPS_GOAL) - 4}">${FPS_GOAL} fps</text>
+      ${bars}<text x="${W - 4}" y="${H - 2}" text-anchor="end">now</text><text x="4" y="${H - 2}">−${WINDOW} s</text></svg></div>
+    <div class="stats">
+      <div class="stat"><div class="k">Lowest second</div><div class="v">${minFps ?? '–'}</div></div>
+      <div class="stat"><div class="k">Seconds &lt; ${FPS_GOAL}</div><div class="v">${under}</div></div>
+      <div class="stat"><div class="k">Long tasks</div><div class="v">${lt}</div></div>
+    </div>
+    <div class="note">Last ${WINDOW} s of ${esc(focus)}${stale ? ' (no sample in the last 3 s: the window is idle or closed)' : ''}. Yellow ticks mark seconds with a long task. The pass/fail on the left comes from the tests' own probe, not from this chart.</div>`;
+}
+$('devs').addEventListener('click', (e) => { const b = e.target.closest('.dev'); if (b) { focus = b.dataset.id; renderLive(); } });
+
+async function poll() {
+  try {
+    const q = new URLSearchParams(location.search).get('run');
+    const res = await fetch(`/okr/state${q ? `?run=${encodeURIComponent(q)}` : ''}`, { cache: 'no-store' });
+    if (res.ok) { state = await res.json(); render(); }
+  } catch { /* collector restarting; the next poll tries again */ }
+}
+
+function connect() {
+  const es = new EventSource('/stream');
+  es.onopen = () => pill($('conn'), 'pass', 'Live');
+  es.onerror = () => pill($('conn'), 'deferred', 'Reconnecting');
+  es.onmessage = (m) => {
+    let ev; try { ev = JSON.parse(m.data); } catch { return; }
+    if (ev.event !== 'perf.sample' || (ev.fps == null && ev.long_tasks == null)) return;
+    const id = ev.device_id || 'unknown';
+    let d = devices.get(id);
+    if (!d) devices.set(id, (d = { run: ev.run_id, samples: [], last: 0 }));
+    const at = ev.ts_server ?? Date.now();
+    d.samples.push({ at, fps: ev.fps, lt: ev.long_tasks, tap: ev.tap_to_paint_p95 });
+    if (d.samples.length > WINDOW * 3) d.samples.splice(0, d.samples.length - WINDOW * 3);
+    d.last = at; d.run = ev.run_id ?? d.run;
+  };
+}
+
+render();
+poll();
+setInterval(poll, 1000);
+setInterval(renderLive, 1000);
+connect();
+</script>
+</body>
+</html>

@@ -19,6 +19,13 @@ if [[ ${new_run:-0} == 1 && $KR1_DIR == ".run/okr-runs/$OKR_RUN_ID/checks" ]]; t
   ln -sfn "okr-runs/$OKR_RUN_ID/checks" .run/kr1
 fi
 
+# The runner's view of the run for the OKR board ($CHAT_OBSERVE_URL/okr): one JSON line per KR script state change.
+#   okr_mark <kr> running | okr_mark <kr> done <exit code>
+okr_mark() {
+  local rc=${3:-}
+  printf '{"kr":"%s","state":"%s"%s,"at":%s}\n' "$1" "$2" "${rc:+,\"rc\":$rc}" "$(($(date +%s) * 1000))" >> ".run/okr-runs/$OKR_RUN_ID/status.ndjson"
+}
+
 # The observe collector (scripts/observe/collector.mjs): events of the run go to .run/observe/runs/$OKR_RUN_ID.ndjson, and the live page
 # is at $CHAT_OBSERVE_URL/. The app emits them because CHAT_OBSERVE=1 (the Electron app reads it from the environment; a web page
 # needs ?observe=1 and a web server told the collector's origin). The first script of a run starts it; the ones it calls find it

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -148,5 +148,56 @@ describe('observe collector', () => {
     expect(metrics).toContain('chat_client_fps{device="desktop-alice"} 58');
     expect(metrics).toContain('chat_client_cpu_percent{device="desktop-alice",proc="main"} 5');
     expect(metrics).toContain('chat_client_gpu_percent{device="desktop-alice"} 11');
+  });
+
+  describe('OKR board', () => {
+    const check = (row: string, name: string, status: string) => ({ row, name, status, measured: `${name} measured`, threshold: 'needs x', tier: 'playwright' });
+    const startOkr = async () => {
+      const c = await startCollector({ port: 0, dir, okrDir: dir });
+      stop = () => c.close();
+      return c;
+    };
+    const writeRun = async (run: string) => {
+      const checks = path.join(dir, 'okr-runs', run, 'checks');
+      await mkdir(checks, { recursive: true });
+      await writeFile(path.join(checks, 'animation--fps-noise.json'), JSON.stringify(check('animation', 'fps-noise', 'pass')));
+      await writeFile(path.join(checks, 'spam--req-per-sec.json'), JSON.stringify(check('spam', 'req-per-sec', 'fail')));
+      await writeFile(path.join(dir, 'okr-runs', run, 'status.ndjson'), [
+        { kr: 'kr1-animation', state: 'running', at: 1 }, { kr: 'kr1-animation', state: 'done', rc: 0, at: 2 }, { kr: 'kr2-spam', state: 'running', at: 3 },
+      ].map((l) => JSON.stringify(l)).join('\n'));
+    };
+
+    it('/okr/state reads the latest run (the kr1 link): its checks, each KR state and the expected checks', async () => {
+      await writeRun('2026-12-04T10-00-00-ab12');
+      await symlink('okr-runs/2026-12-04T10-00-00-ab12/checks', path.join(dir, 'kr1'));
+      const c = await startOkr();
+      const state = await (await fetch(`${c.url}/okr/state`)).json() as {
+        run: string; krs: Record<string, { state: string; rc?: number }>; checks: { row: string; name: string; status: string }[]; expected: Record<string, string[]>;
+      };
+      expect(state.run).toBe('2026-12-04T10-00-00-ab12');
+      expect(state.krs['kr1-animation']).toMatchObject({ state: 'done', rc: 0 });
+      expect(state.krs['kr2-spam']).toMatchObject({ state: 'running' });
+      expect(state.checks.map((x) => `${x.row}/${x.name}=${x.status}`).sort()).toEqual(['animation/fps-noise=pass', 'spam/req-per-sec=fail']);
+      expect(state.expected.animation).toContain('fps-noise');
+      expect(Object.keys(state.expected)).toEqual(['animation', 'spam', 'sync', 'o2o', 'dal']);
+    });
+
+    it('/okr/state?run= picks a run; a bad id is refused, and no run yet is an empty state, not an error', async () => {
+      await writeRun('r-older');
+      const c = await startOkr();
+      expect((await (await fetch(`${c.url}/okr/state?run=r-older`)).json() as { checks: unknown[] }).checks).toHaveLength(2);
+      expect((await fetch(`${c.url}/okr/state?run=..%2F..%2Fetc`)).status).toBe(400);
+      const none = await (await fetch(`${c.url}/okr/state`)).json() as { run: string | null; checks: unknown[]; krs: object };
+      expect(none).toMatchObject({ run: null, checks: [], krs: {} });
+    });
+
+    it('serves the board at /okr, which polls /okr/state and listens to /stream', async () => {
+      const c = await startOkr();
+      const page = await fetch(`${c.url}/okr`);
+      expect(page.headers.get('content-type')).toContain('text/html');
+      const html = await page.text();
+      expect(html).toContain('/okr/state');
+      expect(html).toContain('EventSource');
+    });
   });
 });
