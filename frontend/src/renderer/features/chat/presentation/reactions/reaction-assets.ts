@@ -2,8 +2,11 @@
  * The reaction files on this build: `src/renderer/assets/reactions/<key>/<file>`, filled by
  * `pnpm assets:reactions` and never committed (the Telegram files are stand-ins for the team's own). The folder may
  * be empty or missing (CI, a fresh clone): then every lookup is null and the icons fall back to glyphs.
+ *
+ * A build holds one of two sets (`import-reaction-assets.mjs --format`): the Lottie set (idle.webp + the JSON clips) or the
+ * SVG set (idle.svg only, so nothing animates). The glob below is baked in at build time, so changing the set needs a clean build.
  */
-export type ReactionFile = 'idle.webp' | 'hover.json' | 'center.json' | 'around.json' | 'effect.json' | 'activate.json';
+export type ReactionFile = 'idle.svg' | 'idle.webp' | 'hover.json' | 'center.json' | 'around.json' | 'effect.json' | 'activate.json';
 
 // The renderer has no vite/client types; this is the one `import.meta.glob` form used here.
 declare global {
@@ -12,7 +15,7 @@ declare global {
   }
 }
 
-// `no-inline`: a small idle.webp would otherwise become a data: URL, which the CSP (`img-src 'self'`) refuses.
+// `no-inline`: a small idle.webp or idle.svg would otherwise become a data: URL, which the CSP (`img-src 'self'`) refuses.
 const urls = new Map<string, string>(
   Object.entries(import.meta.glob('../../../../assets/reactions/*/*', { eager: true, query: '?url&no-inline', import: 'default' }))
     .map(([file, url]) => [file.split('/').slice(-2).join('/'), url]),
