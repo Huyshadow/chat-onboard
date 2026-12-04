@@ -35,6 +35,8 @@ export interface PageReactsDeps {
   newId(): string;
   /** The test harness's observer (built only for ?observe=1); the lane emits its action events to it. */
   observe?: ReactObserver;
+  /** Harness only (given while observing): a pull applied a change that a SIGNAL (reaching the chat process at `at`) announced; `effect` says its big effect rides along. */
+  signalSeen?(conv: number, msg: number, at: number, effect: boolean): void;
   /** Runs `cb` after the next paint (the harness's hook, given only while observing): the lane stamps `t_paint_optimistic` / `t_paint_ack` with it. */
   afterPaint?(cb: () => void): void;
 }
@@ -233,6 +235,8 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
           // messages (the delta after `changed`) draws whatever the write made different. A second redraw per pull costs long tasks.
           const playing = new Set<number>();
           for (const a of e.applied) {
+            // Before the rev rule below: a SIGNAL's time is owed to the list row and the play even when this page already has the rev.
+            if (a.signalAt !== undefined) d.signalSeen?.(a.conv, a.serverId, a.signalAt, a.effect === 'big');
             const k = revKey(a.conv, a.serverId);
             const reactKey = a.added.at(-1);
             if (reactKey === undefined || a.rev <= (playedRevs.get(k) ?? 0)) continue;

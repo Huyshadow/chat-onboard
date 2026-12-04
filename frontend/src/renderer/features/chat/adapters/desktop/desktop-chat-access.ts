@@ -8,6 +8,7 @@ import { createDesktopDirectory } from './desktop-directory';
 import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/message-submission';
 import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/page-reacts';
 import { createPageObserver, withObserverIdentity } from '../page-observer';
+import { noteSignalAt } from '@renderer/observe/probe';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
 
 export type DesktopSendResult = Awaited<ReturnType<DesktopApi['chat']['send']>>;
@@ -42,7 +43,7 @@ function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendRes
   const observer = createPageObserver();
   const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: windowStorage(),
-    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint }),
+    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint, signalSeen: noteSignalAt }),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.chat.reactBatch({ convId, ops }).catch(() => undefined); },
     view: (v) => { void api.chat.reactView(v).catch(() => undefined); },

@@ -40,7 +40,7 @@ const ReactEventMsg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('messageAcked'), clientMsgId: Text(64), serverId: Id }),
   z.object({
     type: z.literal('reactsApplied'),
-    applied: z.array(z.object({ conv: Id, serverId: Id, rev: Id, added: z.array(Text(64)), effect: z.optional(z.literal('big')) })).check(z.maxLength(MAX_REACT_APPLIED)),
+    applied: z.array(z.object({ conv: Id, serverId: Id, rev: Id, added: z.array(Text(64)), effect: z.optional(z.literal('big')), signalAt: z.optional(Ts) })).check(z.maxLength(MAX_REACT_APPLIED)),
   }),
 ]);
 

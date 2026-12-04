@@ -346,10 +346,10 @@
   var FAMILIES = [
     ['Send', ['react.tap', 'react.coalesced', 'react.merged_away', 'react.sent', 'react.acked', 'react.refused', 'react.latency', 'resend']],
     ['Sync', ['react.signal_recv', 'react.signal_skipped', 'react.pull_start', 'react.pull_end', 'react.verify', 'react.converged', 'react.diverged', 'react.resync_required', 'react.restore', 'react.clear_mismatch', 'apply.batch', 'ui.recv']],
-    ['Animation', ['anim.start', 'anim.end', 'worker.render']],
-    ['UI', ['ui.click', 'ui.open_conv', 'ui.send']],
+    ['Animation', ['anim.start', 'anim.end', 'worker.render', 'react.effect_play']],
+    ['UI', ['ui.click', 'ui.open_conv', 'ui.send', 'chat_list.update']],
     ['Transport', ['ws.connect', 'ws.disconnect', 'offline.enter', 'offline.exit', 'replay']],
-    ['Health', ['perf.sample', 'longtask', 'error']]
+    ['Health', ['perf.sample', 'longtask', 'error', 'observe.refused']]
   ];
   var FAMILY_OF = {}; FAMILIES.forEach(function (f) { f[1].forEach(function (n) { FAMILY_OF[n] = f[0]; }); });
   // "Transport and errors": a plain label and a level per event; the summary strip shows these, in this order.

@@ -290,12 +290,14 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         for (const conv of unique) deps.post({ type: 'changed', convId: conv });
       }).catch(() => undefined);
     };
-    const postApplied = (applied: AppliedReact[], effects: Map<string, 'big'>) => {
+    const postApplied = (applied: AppliedReact[], effects: Map<string, 'big'>, signalAt?: Map<string, number>) => {
       postReactionChange({
         type: 'reactsApplied',
         applied: applied.map((a) => ({
           conv: a.conv, serverId: a.serverId, rev: a.rev, added: a.added,
           ...(effects.has(`${a.conv}:${a.serverId}`) && { effect: 'big' as const }),
+          // Harness only (the puller names it while observing): when the SIGNAL reached this process, for the page's `ms_since_signal`.
+          ...(signalAt?.has(`${a.conv}:${a.serverId}`) && { signalAt: signalAt.get(`${a.conv}:${a.serverId}`)! }),
         })),
       }, applied.map((a) => a.conv));
     };
@@ -309,7 +311,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       deps.post({ type: 'reactEvent', event });
     };
     // The events also go to the collector (HTTP, batched, never throws); the sink is built only when observing is on.
-    const observeSink = deps.observe ? (deps.createObserveSink ?? createHttpSink)({ ...(deps.observe.url && { url: deps.observe.url }), warn: (event, fields) => deps.log.warn(event, fields) }) : null;
+    const observeSink = deps.observe ? (deps.createObserveSink ?? createHttpSink)({ ...(deps.observe.url && { url: deps.observe.url }), warn: (event, fields) => deps.log.warn(event, fields), onRefused: (info) => observer.emit('observe.refused', info) }) : null;
     const observer = deps.observe ? createReactObserver({ log: deps.log, user: () => user, device, runId: deps.observe.runId, ...(observeSink && { sink: (e) => observeSink.push(e) }) }) : noopObserver;
     // ui.recv rows and receive_p95: a message another member sent, as it arrives.
     const receiveProbe = deps.observe ? createReceiveProbe({ observe: observer, me: () => user, now: () => Date.now(), setTimer: schedule }) : null;

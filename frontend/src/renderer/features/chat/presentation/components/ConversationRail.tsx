@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
 import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from '../utils/rail-rows';
+import { useChatListObserve } from '../hooks/useChatListObserve';
 import { LoadingState } from './LoadingState';
 import { ReactIcon } from './ReactIcon';
 
@@ -81,6 +82,7 @@ const latestTime = (c: RailRow) => (c.lastReact ? Math.max(c.lastTs ?? 0, c.last
 /** The conversation list both apps draw: a search box with New chat, the All / Unread / Groups tabs, then the rows or the search hits. */
 export function ConversationRail({ rows, selected, onSelect, onNew, creating, search, presence }: ConversationRailProps) {
   const [tab, setTab] = useState<RailTab>('all');
+  useChatListObserve(rows);
   const shown = rows === null ? null : filterRows(rows, tab);
   return (
     <nav aria-label="Conversations">

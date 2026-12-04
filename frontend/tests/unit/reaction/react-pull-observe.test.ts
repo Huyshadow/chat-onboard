@@ -533,3 +533,61 @@ describe('observation off', () => {
     expect(t.applied).toHaveLength(1);
   });
 });
+
+// `signalAt`: when the SIGNAL reached this process, handed to `applied` as a third argument only while observing, so the page can say
+// `ms_since_signal` on `react.effect_play` and `chat_list.update`.
+describe('applied() names when the SIGNAL arrived (observing only)', () => {
+  const signalOf = (seq: number, msg = 901, effect?: 'big') => ({ type: 'REACT_SIGNAL' as const, conv: 1, msgs: [{ msg, seq, by: 'alice', ...(effect && { effect }), commit_ms: WALL - 10 }] });
+
+  it('an open chat: the third argument maps conv:msg to the SIGNAL recv time, with the big effect beside it', async () => {
+    const seen: { signals: Map<string, number> | undefined; effects: Map<string, 'big'> }[] = [];
+    const t = setup({ 901: 2 }, {
+      serve: (_c, since) => (since === 0 ? ok([]) : ok([row(3, 901)])),
+      deps: { applied: (_a, effects, signals) => seen.push({ signals, effects }) },
+    });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.cursor.set(1, 2);
+    t.clock.advance(50);
+    t.puller.signal(signalOf(3, 901, 'big'), 'bob');
+    t.clock.advance(300);
+    await flush();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.effects.get('1:901')).toBe('big');
+    expect(seen[0]!.signals).toEqual(new Map([['1:901', WALL + 50]]));
+  });
+
+  it('a closed chat: its one background catch-up carries the time of the first SIGNAL', async () => {
+    const seen: (Map<string, number> | undefined)[] = [];
+    const t = setup({ 901: 2 }, {
+      serve: (_c, since) => (since === 0 ? ok([row(3, 901)]) : ok([])),
+      deps: { applied: (_a, _e, signals) => seen.push(signals) },
+    });
+    t.clock.advance(20);
+    t.puller.signal(signalOf(3), 'bob'); // no view: the chat is closed
+    t.clock.advance(10);
+    t.puller.signal(signalOf(3), 'bob'); // a second one folds into the same catch-up; the first is the one timed
+    await flush();
+    t.clock.advance(1000);
+    await flush();
+    expect(seen).toEqual([new Map([['1:901', WALL + 20]])]);
+  });
+
+  it('observing off: applied is called with its two arguments only, as before', async () => {
+    const calls: unknown[][] = [];
+    const t = setup({ 901: 2 }, {
+      observe: noopObserver,
+      serve: (_c, since) => (since === 0 ? ok([]) : ok([row(3, 901)])),
+      deps: { applied: (...args: unknown[]) => { calls.push(args); } },
+    });
+    t.puller.view({ active: 1, open: [1], visible: {} });
+    await flush();
+    t.cursor.set(1, 2);
+    t.puller.signal(signalOf(3), 'bob');
+    t.clock.advance(300);
+    await flush();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toHaveLength(2);
+  });
+});
+

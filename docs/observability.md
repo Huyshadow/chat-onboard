@@ -15,7 +15,8 @@ core / CS ──expvar──▶ /metrics (core port, CS --admin port) ───�
                                                          Loki + Prometheus ──▶ Grafana :3000
 ```
 
-The list of events, with why each exists, is the Notion page *Reaction Log Catalog*. Add every new event there too.
+The list of events, with why each exists, is the Notion page *Reaction Log Catalog*. Add every new event there too. The events
+and the collector metric that closed the catalogue's gaps are in section 8.
 
 ---
 
@@ -282,3 +283,22 @@ with a threshold.
 - [ ] A unit test asserts the fields, and the code works with observing off.
 - [ ] Seen once for real: live page or Loki for events and lines, `/metrics` and Prometheus for metrics.
 - [ ] The Notion *Reaction Log Catalog* entry is added or updated (status 🟢 / 🟡 / 🔴, fields, why).
+
+---
+
+## 8. Reference: the events added for the catalogue gaps
+
+| Event | Process | Fields (besides the envelope) | Emitted when |
+| --- | --- | --- | --- |
+| `react.effect_play` | page | `conv_id`, `msg_id`, `react_key`, `source` (`local` my own long press, `signal` another member's pulled change), `ms_since_signal` (only when the SIGNAL's arrival is known) | a reaction's BIG effect (`effect.json`, the long press's layer) started on a surface (`ReactionLottie` `onEffect`, wired in `MessageRow`). Not for a tap, not for an animation without that layer (the SVG set has none), not for a play the renderer refused. `anim.start` is every animation; this one is the effect |
+| `chat_list.update` | page | `conv_id`, `reason` (`react`, `message`, `load`), `has_react_line`, `ms_since_signal` (a `react` change that follows a known SIGNAL, e.g. a closed chat's one background catch-up) | the "X reacted to your message" line of a chat in the list changed (`useChatListObserve`, `src/renderer/observe/chat-list-watch.ts`). Never who reacted, with what, or text |
+| `observe.refused` | page, chat process | `status`, `dropped` (events in the refused batch) | the collector answered a batch with a permanent 4xx (not 408/429): the sink drops the batch without a retry. Transient failures keep their retry cap (`OBSERVE_MAX_ATTEMPTS`) |
+
+`ms_since_signal` is `Date.now()` at the page minus `Date.now()` when the SIGNAL reached the chat process (same device, so the clocks agree).
+The chat process names that time on `reactsApplied` (`signalAt`) only while observing, and the page keeps it in `src/renderer/observe/probe.ts`.
+
+The collector counts what it refuses, by reason, and logs one line per reason per request:
+
+| Metric | Labels | Meaning |
+| --- | --- | --- |
+| `chat_collector_refused_total` | `reason`: `too_large` (a POST body over 4 MB, the request got 413), `bad_json` (a line that is not JSON), `bad_event` (JSON that is not an event), `error` (the request failed another way) | Events or bodies the collector did not take. A bad line is dropped alone and the request still answers 204 |

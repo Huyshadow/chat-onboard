@@ -18,7 +18,7 @@ const db = (...rows: [string, string, number][]): ChatViewReacts => ({ rows: row
 const theirs = (seq: number): MessageRef => ({ convId: 1, seq, clientMsgId: null, mine: false });
 const heart = { reactKey: 'heart', op: 'add' as const };
 
-async function rig(extra: { afterPaint?: (cb: () => void) => void } = {}) {
+async function rig(extra: { afterPaint?: (cb: () => void) => void; signalSeen?: (conv: number, msg: number, at: number, effect: boolean) => void } = {}) {
   const clock = createFakeScheduler();
   const events: Seen[] = [];
   const observe: ReactObserver = { emit: (event, fields) => events.push({ event, ...fields }) };
@@ -50,3 +50,22 @@ describe('the paint hook', () => {
     expect(paints).toHaveLength(1);
   });
 });
+
+describe('signalSeen: what the chat process says about the SIGNAL behind a pull', () => {
+  it('reactsApplied entries with signalAt are handed to the hook, with whether the big effect rides along', async () => {
+    const seen: unknown[][] = [];
+    const t = await rig({ signalSeen: (...a) => { seen.push(a); } });
+    t.reacts.event({ type: 'reactsApplied', applied: [
+      { conv: 1, serverId: 3, rev: 5, added: ['heart'], effect: 'big', signalAt: START + 7 },
+      { conv: 1, serverId: 4, rev: 6, added: ['like'], signalAt: START + 9 },
+      { conv: 1, serverId: 5, rev: 7, added: ['like'] }, // the scheduled sync, no SIGNAL: nothing to say
+    ] });
+    expect(seen).toEqual([[1, 3, START + 7, true], [1, 4, START + 9, false]]);
+  });
+
+  it('without the hook (not observing) the event is handled as before', async () => {
+    const t = await rig();
+    expect(() => t.reacts.event({ type: 'reactsApplied', applied: [{ conv: 1, serverId: 3, rev: 5, added: ['heart'], signalAt: START }] })).not.toThrow();
+  });
+});
+

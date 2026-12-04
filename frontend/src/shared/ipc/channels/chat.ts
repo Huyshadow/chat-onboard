@@ -423,6 +423,7 @@ export const ReactEventWire = z.discriminatedUnion('type', [
     applied: z.array(z.object({
       conv: ConvId, serverId: z.number().int().positive(), rev: z.number().int().positive(),
       added: z.array(z.string().min(1).max(64)).max(MAX_REACT_ROWS), effect: z.literal('big').optional(),
+      signalAt: z.number().int().nonnegative().optional(),
     }).strict()).max(MAX_REACT_APPLIED),
   }).strict(),
 ]) satisfies z.ZodType<ReactEvent>;

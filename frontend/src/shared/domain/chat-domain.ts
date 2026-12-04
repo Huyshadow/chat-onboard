@@ -236,7 +236,7 @@ export type ReactEvent =
    * v11: a log pull stored newer reaction states (a seq-ordered fold of the log rows). `added` lists the emojis whose count went up (empty for a clear: it
    * never plays) and `effect` is `big` when the REACT_SIGNAL for that seq said so (long press). The Page plays only what is added.
    */
-  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big' }[] }
+  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big'; /** Harness only: when the SIGNAL that caused this reached the chat process (Date.now()), for `ms_since_signal`. */ signalAt?: number }[] }
   /**
    * R4: a pull answer's states that are newer than what the device holds, sent before the store has written them, as the rows the
    * chat view draws (`rows`: what `reactViewRows` makes of the stored rows). The Page draws them under the rev rule (a state older

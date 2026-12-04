@@ -16,6 +16,11 @@ export interface ReactionLottieProps {
   loop?: boolean;
   /** Once per play that ran to its end, was stopped by the renderer, or could not run (then the icon stays still). */
   onDone?(outcome: 'ended' | 'stopped' | 'failed'): void;
+  /**
+   * Once per play whose effect layer (`effect.json`, the long press's) was taken by the renderer, as it starts. Not called for a play without
+   * that layer (the SVG set has none; a missing file falls back to `center`) or one the renderer refused. The harness's `react.effect_play`.
+   */
+  onEffect?(): void;
 }
 
 /** CSS px of a long-press play: a square centred on the pill (spec §5.3 said ~240 px; 160, then 112 per review, 25 Nov). */
@@ -69,13 +74,15 @@ const outcomeOf = (results: PlayResult[]): PlayResult['outcome'] =>
  * the renderer a host `<span>`, and the renderer mounts its own surface there (ThorVG a canvas, CSS its elements).
  * Anything that stops a play (missing file, renderer refused, an exception) leaves the static icon; never throws.
  */
-export function ReactionLottie({ reactKey, size, clip, loop = false, onDone }: ReactionLottieProps) {
+export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onEffect }: ReactionLottieProps) {
   const renderer = useReactionRenderer();
   const host = useRef<HTMLSpanElement>(null);
   const wrap = useRef<HTMLSpanElement>(null);
   const [playing, setPlaying] = useState(false);
   const done = useRef(onDone);
   done.current = onDone;
+  const effect = useRef(onEffect);
+  effect.current = onEffect;
   const groupBase = useId();
   const plays = useRef(0);
 
@@ -94,6 +101,7 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone }: R
       stopAll();
       done.current?.('failed');
     };
+    let hasEffect: boolean;
     try {
       const plan = filesOf(reactKey, clip);
       if (!plan) {
@@ -111,11 +119,14 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone }: R
         }
         handles.push(handle);
       }
+      hasEffect = plan.files.some((f) => f.file === 'effect.json');
     } catch {
       fail('play threw');
       return;
     }
     setPlaying(true);
+    // Every layer of the play was taken: the effect one (if the plan has it) is on a surface now.
+    if (hasEffect) effect.current?.();
     void Promise.all(handles.map((h) => h.done))
       .then(outcomeOf, () => { logOnce('done rejected'); return 'failed' as const; })
       .then((outcome) => {

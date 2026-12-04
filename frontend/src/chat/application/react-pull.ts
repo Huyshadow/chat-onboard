@@ -78,7 +78,7 @@ export interface ReactPullDeps {
   now(): number;
   me(): string;
   /** What a pull applied, and which messages carry the SIGNAL's big effect (`${conv}:${serverId}`). Called only when something applied. */
-  applied(applied: AppliedReact[], effects: Map<string, 'big'>): void;
+  applied(applied: AppliedReact[], effects: Map<string, 'big'>, signalAt?: Map<string, number>): void;
   /**
    * R4, the draw: the folded state of the messages a page moves, as the rows the chat view draws, handed over the moment the page
    * arrives and not after its save. The save runs beside the draw; the window keeps the state until the store shows the same or a newer rev.
@@ -92,7 +92,13 @@ export interface ReactPullDeps {
   queueDepth?(): number;
 }
 
-interface Dirty { seq: number; effect: 'big' | undefined; by: string; /** The core's clock when that seq committed (observability). */ commit: number | undefined }
+interface Dirty {
+  seq: number; effect: 'big' | undefined; by: string;
+  /** The core's clock when that seq committed (observability). */
+  commit: number | undefined;
+  /** When the SIGNAL reached this process (`now()`), for `ms_since_signal` on the page's events (observability). */
+  recv: number;
+}
 
 interface Chat {
   /** What SIGNALs named, newest seq (and the effect of that one) per message. */
@@ -135,6 +141,8 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   // Closed chats with a catch-up waiting on the background queue (queueClosed), and whether stop() ran.
   const closedQueued = new Set<number>();
   let halted = false;
+  // Observability: when the first SIGNAL of each message of a closed chat reached us, until its one background catch-up has applied.
+  const closedRecv = new Map<number, Map<number, number>>();
   const observe = deps.observe ?? noopObserver;
   const observing = observe !== noopObserver;
 
@@ -323,7 +331,11 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         },
         onApplied: (applied) => {
           for (const a of applied) if (dirty.get(a.serverId)?.effect === 'big') effects.set(`${a.conv}:${a.serverId}`, 'big');
-          if (applied.length > 0) deps.applied(applied, effects);
+          if (applied.length === 0) return;
+          // Only while observing, and only with something to say: the page's `ms_since_signal` starts from when the SIGNAL reached us.
+          const signalAt = observing ? new Map(applied.flatMap((a): [string, number][] => { const d = dirty.get(a.serverId); return d ? [[`${a.conv}:${a.serverId}`, d.recv]] : []; })) : null;
+          if (signalAt && signalAt.size > 0) deps.applied(applied, effects, signalAt);
+          else deps.applied(applied, effects);
         },
       });
       if (result.status === 'aborted') {
@@ -493,7 +505,14 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         await catchUp(conv, {
           reason: 'signal_closed', stamp: false,
           gate: () => !halted && !open.has(conv),
-          onApplied: (applied) => { if (applied.length > 0) deps.applied(applied.map((a) => ({ ...a, added: [] })), new Map()); },
+          onApplied: (applied) => {
+            const recv = closedRecv.get(conv);
+            closedRecv.delete(conv);
+            if (applied.length === 0) return;
+            const signalAt = observing && recv ? new Map(applied.flatMap((a): [string, number][] => (recv.has(a.serverId) ? [[`${a.conv}:${a.serverId}`, recv.get(a.serverId)!]] : []))) : null;
+            if (signalAt && signalAt.size > 0) deps.applied(applied.map((a) => ({ ...a, added: [] })), new Map(), signalAt);
+            else deps.applied(applied.map((a) => ({ ...a, added: [] })), new Map());
+          },
         });
       } catch (err) {
         deps.failed?.(conv, err);
@@ -516,6 +535,11 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         // If a pull of this chat is applying, its answer may clear the mark: it is repeated after.
         const c = chats.get(s.conv);
         if (c?.flight) for (const i of items) c.late.set(i.msg, { seq: i.seq, by: i.by });
+        if (observing) {
+          const recv = closedRecv.get(s.conv) ?? new Map<number, number>();
+          for (const i of items) if (!recv.has(i.msg)) recv.set(i.msg, now()); // the first SIGNAL waits longest: that is the one timed
+          closedRecv.set(s.conv, recv);
+        }
         void markStale(s.conv, items, me);
         queueClosed(s.conv);
         return;
@@ -526,7 +550,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         // A SIGNAL for a message that is already waiting for its pull is folded into it: the older seq is throttled (never pulled for itself).
         if (held) observe.emit('react.signal_skipped', { conv_id: s.conv, msg_id: i.msg, rev: Math.min(i.seq, held.seq), seq: Math.min(i.seq, held.seq), reason: 'throttled' });
         // The newest seq wins, with its own effect and commit time (a merged SIGNAL keeps the last effect per message).
-        if (!held || i.seq >= held.seq) c.dirty.set(i.msg, { seq: i.seq, effect: i.effect, by: i.by, commit: i.commit });
+        if (!held || i.seq >= held.seq) c.dirty.set(i.msg, { seq: i.seq, effect: i.effect, by: i.by, commit: i.commit, recv: now() });
       }
       kick(s.conv);
     },

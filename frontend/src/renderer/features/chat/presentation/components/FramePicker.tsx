@@ -92,7 +92,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
  * nothing (a tap goes through the round react button or the bar). Pending while my taps are on their way. `flash` plays
  * once per nonce; if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight, onClear }: {
+export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight, onEffectPlay, onClear }: {
   reacts: ChatViewReacts;
   viewer: string | null;
   /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
@@ -103,6 +103,8 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   onUnplayedSeen?(rev: number): void;
   /** Another member's long press started its big play here: the row puts the message in the spotlight. */
   onSpotlight?(): void;
+  /** A big play's effect layer started on its surface: `local` for my own long press, `signal` for another member's. Absent (not observing): nothing is reported. */
+  onEffectPlay?(e: { reactKey: string; source: 'local' | 'signal' }): void;
   /** Removes one react of mine from the message; the dialog offers it on each of mine. Without it the dialog only shows. */
   onClear?(reactKey: string): void;
 }) {
@@ -153,7 +155,8 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
       {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClear={onClear} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
       {live?.size === 'big' && burstAt?.nonce === live.nonce && createPortal(
         <span className="chat-react-burst" data-testid="reaction-burst" aria-hidden="true" style={{ left: `${burstAt.x}px`, top: `${burstAt.y}px` }}>
-          <ReactionLottie key={live.nonce} reactKey={live.reactKey} size={CHIP_ICON_PX} clip="big" onDone={end(live.nonce)} />
+          <ReactionLottie key={live.nonce} reactKey={live.reactKey} size={CHIP_ICON_PX} clip="big" onDone={end(live.nonce)}
+            onEffect={onEffectPlay && (() => onEffectPlay({ reactKey: live.reactKey, source: live.nonce < 0 ? 'signal' : 'local' }))} />
         </span>,
         document.body,
       )}
