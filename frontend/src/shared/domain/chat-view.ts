@@ -126,8 +126,6 @@ export interface ChatViewSnapshot {
   /** Unread messages by conversation id (JSON object keys), only the ones above zero: last seq minus read seq, as the
    * desktop counts them. Absent where the runtime keeps no read state. */
   unread?: Record<string, number>;
-  /** v1/5 (R8): my messages with a reaction not read yet, by conversation id (only above zero): the reaction badge. */
-  reactUnread?: Record<string, number>;
   /** v12: the newest reaction by someone else on a message of mine, by conversation id: the chat list's reaction line and time. */
   reactLast?: Record<string, ReactLast>;
   /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */

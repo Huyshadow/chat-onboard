@@ -16,7 +16,8 @@ export type { ReactView };
  * A REACT_SIGNAL carries no counts. For a chat that is open its message ids go into that chat's dirty set and ONE pull follows in the
  * next microtask, so the signals of one tick go together; an idle receiver never waits for more work. One pull in flight per chat: what
  * arrives during it is collected and flushes at the next eligible start, at least 100 ms apart. For a chat that is not open the messages
- * become `react_stale` (and the badge for another member's reaction on my message) and nothing is pulled; opening the chat pulls its log
+ * become `react_stale` and ONE catch-up of the chat goes on the background queue (deduped per chat, no animation), so the chat
+ * list's reaction line ("X reacted to your message", made from the stored rows) shows without opening the chat; opening the chat pulls its log
  * from the cursor, which brings everything missed. A log page of 500 rows is the unit: pages follow while `more` is true. Each page is
  * folded once in memory and drawn at once (`early`), while the store writes it (one transaction: rows, rev, cursor); a failed write
  * leaves the cursor where it was, so the retry takes the same page again and `seq <= reaction_rev` keeps the counts from doubling.
@@ -27,7 +28,7 @@ export type { ReactView };
  *
  * Two queues (react-queues): everything above for a chat that is open is priority work and runs at once; `pullPriority()` is the one a
  * reconnect or app start waits for before it resends. The chats that are not open are the scheduled sync's (react-sync-schedule): its
- * pulls run on the background queue, which does not start while priority has work.
+ * pulls run on the background queue, which does not start while priority has work; so does the catch-up a SIGNAL queues for a closed chat.
  */
 
 /** What a log catch-up gives back: how it ended, where the cursor is, and which messages the rows named (newest seq each). */
@@ -76,8 +77,6 @@ export interface ReactPullDeps {
    * arrives and not after its save. The save runs beside the draw; the window keeps the state until the store shows the same or a newer rev.
    */
   early?(conv: number, msgs: { msg: number; rev: number; rows: ReactCount[] }[]): void;
-  /** Messages of this chat were marked stale (the badge may have moved): the list reads its counts again. */
-  marked?(conv: number): void;
   /** A pull or its store write failed. */
   failed?(conv: number, err: unknown): void;
   /** Sync events for the test harness (signal_recv, signal_skipped, pull_start/end, verify, converged, resync_required, restore, clear_mismatch). Absent: nothing is emitted. */
@@ -124,6 +123,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   let lastView: ReactView = { active: null, open: [], visible: {} };
   const now = deps.now;
   const queues = createReactQueues({ setTimer: deps.setTimer });
+  // Closed chats with a catch-up waiting on the background queue (queueClosed), and whether stop() ran.
+  const closedQueued = new Set<number>();
+  let halted = false;
   const observe = deps.observe ?? noopObserver;
   const observing = observe !== noopObserver;
 
@@ -136,16 +138,13 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     return c;
   };
 
-  /** A chat that is not open: its messages become stale, and the badge when somebody else reacted. The store skips what it does not hold. */
+  /** A chat that is not open: its messages become stale. The store skips what it does not hold. */
   async function markStale(conv: number, items: { msg: number; seq: number; by: string }[], me: string): Promise<void> {
     if (items.length === 0) return;
     try {
       const known = new Map((await deps.store.knownRevs(conv, items.map((i) => i.msg))).map((k) => [k.msg, k.rev]));
-      const stale = items.filter((i) => known.has(i.msg) && known.get(i.msg)! < i.seq).map((i) => ({ serverId: i.msg, badge: i.by !== me }));
-      if (stale.length > 0) {
-        await deps.store.markReactStale(conv, stale);
-        deps.marked?.(conv);
-      }
+      const stale = items.filter((i) => known.has(i.msg) && known.get(i.msg)! < i.seq).map((i) => i.msg);
+      if (stale.length > 0) await deps.store.markReactStale(conv, stale);
     } catch (err) {
       deps.failed?.(conv, err);
     }
@@ -447,6 +446,28 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     return Promise.all(flights).then(() => undefined);
   }
 
+  /**
+   * A SIGNAL for a chat that is not open: one catch-up of it on the background queue, so the list's reaction line comes from the rows
+   * it stores. SIGNALs that come while it waits fold into it. Nothing animates (`added` is emptied), like the scheduled sync.
+   */
+  function queueClosed(conv: number): void {
+    if (closedQueued.has(conv)) return;
+    closedQueued.add(conv);
+    queues.background(async () => {
+      closedQueued.delete(conv);
+      if (halted || open.has(conv)) return;
+      try {
+        await catchUp(conv, {
+          reason: 'signal_closed', stamp: false,
+          gate: () => !halted && !open.has(conv),
+          onApplied: (applied) => { if (applied.length > 0) deps.applied(applied.map((a) => ({ ...a, added: [] })), new Map()); },
+        });
+      } catch (err) {
+        deps.failed?.(conv, err);
+      }
+    });
+  }
+
   return {
     signal(s, me) {
       const items = s.msgs.map((m) => ({ msg: m.msg, seq: m.seq, by: m.by, effect: m.effect, commit: m.commit_ms }));
@@ -458,6 +479,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         const c = chats.get(s.conv);
         if (c?.flight) for (const i of items) c.late.set(i.msg, { seq: i.seq, by: i.by });
         void markStale(s.conv, items, me);
+        queueClosed(s.conv);
         return;
       }
       const c = chatOf(s.conv);
@@ -487,6 +509,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       return catchUp(conv, { reason: opts.reason, stamp: opts.stamp, ...(opts.gate && { gate: opts.gate }), ...(opts.onApplied && { onApplied: opts.onApplied }) });
     },
     stop() {
+      halted = true;
       const previous = open;
       open = new Set();
       for (const conv of previous) close(conv, deps.me());

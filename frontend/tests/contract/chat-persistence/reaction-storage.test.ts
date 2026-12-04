@@ -59,7 +59,6 @@ function sqlite(): Harness & { file: string } {
     reactStates: async (c, ids) => db.reactions.reactStates(c, ids),
     markReactStale: async (c, items) => db.reactions.markReactStale(c, items),
     staleReacts: async (c) => db.reactions.staleReacts(c),
-    reactBadge: async (c) => db.reactions.reactBadge(c),
     dueReactChats: async (now, limit) => db.reactions.dueReactChats(now, limit),
     knownRevs: async (c, ids) => db.reactions.knownRevs(c, ids),
   };
@@ -109,7 +108,6 @@ async function indexeddb(): Promise<Harness> {
     reactStates: (c, ids) => current.reactStates(c, ids),
     markReactStale: (c, items) => current.markReactStale(c, items),
     staleReacts: (c) => current.staleReacts(c),
-    reactBadge: (c) => current.reactBadge(c),
     dueReactChats: (now, limit) => current.dueReactChats(now, limit),
     knownRevs: (c, ids) => current.knownRevs(c, ids),
   };
@@ -163,7 +161,6 @@ async function dal(): Promise<Harness> {
     reactStates: (c, ids) => reaction().reactStates(c, ids),
     markReactStale: (c, items) => reaction().markReactStale(c, items),
     staleReacts: (c) => reaction().staleReacts(c),
-    reactBadge: (c) => reaction().reactBadge(c),
     dueReactChats: (now, limit) => reaction().dueReactChats(now, limit),
     knownRevs: (c, ids) => reaction().knownRevs(c, ids),
   };
@@ -396,31 +393,27 @@ describe.each([
     expect(await h.store.applyReactLog(1, [add(8, 'tom', '👍')], 8, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 8, added: [] }]);
   });
 
-  it('markReactStale: badge only counts my messages with a reaction by someone else; applyReactLog clears react_stale of what it applies', async () => {
+  it('markReactStale marks only the messages the device holds; marking twice is one mark; applyReactLog clears react_stale of what it applies', async () => {
     const h = await setup();
     await h.append(1, [other(42), mineMsg(43), mineMsg(44)], 44);
     await h.store.applyReactLog(1, [add(1, 'tom', 'heart', 43), add(2, 'tom', 'heart', 44)], 2);
-    await h.store.markReactStale(1, [{ serverId: 42, badge: true }, { serverId: 43, badge: true }, { serverId: 44, badge: false }, { serverId: 99, badge: true }]);
-    expect(await h.store.reactBadge(1)).toBe(1);
+    await h.store.markReactStale(1, [42, 43, 44, 99]);
     expect(await h.store.staleReacts(1)).toEqual([{ serverId: 42, rev: 0 }, { serverId: 43, rev: 1 }, { serverId: 44, rev: 2 }]);
-    // A plain stale mark never lowers the badge.
-    await h.store.markReactStale(1, [{ serverId: 43, badge: false }]);
-    expect(await h.store.reactBadge(1)).toBe(1);
+    await h.store.markReactStale(1, [43]);
+    expect(await h.store.staleReacts(1)).toEqual([{ serverId: 42, rev: 0 }, { serverId: 43, rev: 1 }, { serverId: 44, rev: 2 }]);
     await h.store.applyReactLog(1, [add(3, 'tom', 'heart', 43)], 3);
-    expect(await h.store.reactBadge(1)).toBe(0);
     expect((await h.store.staleReacts(1)).map((r) => r.serverId)).toEqual([42, 44]);
   });
 
-  it('markReactResync marks the chat\'s messages stale (a badge stays) and moves the cursor to log_start_seq - 1; the next page folds on top of what is held', async () => {
+  it('markReactResync marks the chat\'s messages stale and moves the cursor to log_start_seq - 1; the next page folds on top of what is held', async () => {
     const h = await setup();
     await h.append(1, [other(42), mineMsg(43)], 43);
     await h.append(2, [msg(2, 7)], 7);
     await h.store.applyReactLog(1, [add(1, 'tom', 'heart', 42), add(2, 'tom', 'heart', 43)], 2);
-    await h.store.markReactStale(1, [{ serverId: 43, badge: true }]);
+    await h.store.markReactStale(1, [43]);
     await h.store.markReactResync(1, 100);
     expect(await h.store.reactLastSeq(1)).toBe(99);
     expect(await h.store.staleReacts(1)).toEqual([{ serverId: 42, rev: 1 }, { serverId: 43, rev: 2 }]);
-    expect(await h.store.reactBadge(1)).toBe(1);
     expect(await h.store.staleReacts(2)).toEqual([]);
     expect(await h.store.reactLastSeq(2)).toBe(0);
     await h.store.applyReactLog(1, [add(101, 'huy', 'heart', 42)], 101);

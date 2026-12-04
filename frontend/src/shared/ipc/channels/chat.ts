@@ -53,8 +53,6 @@ export const Conversation = z
     lastSeq: z.number().int().nonnegative(),
     readSeq: z.number().int().nonnegative(),
     unread: z.number().int().nonnegative(),
-    // v1/5 (R8): my messages with a reaction not read yet (the reaction badge). Absent reads as 0.
-    reactUnread: z.number().int().nonnegative().optional(),
     // v12: the newest reaction by someone else on a message of mine (the list's reaction line and time).
     lastReact: z.object({ at: z.number().int().nonnegative(), by: z.string().min(1).max(64), emoji: z.string().min(1).max(64) }).strict().optional(),
     preview: z.string().max(80).nullable(),

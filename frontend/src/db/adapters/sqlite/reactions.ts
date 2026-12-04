@@ -120,10 +120,9 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   const staleAll = db.prepare('UPDATE messages SET react_stale = 1 WHERE conv_id = ? AND server_id IS NOT NULL AND react_stale = 0');
   const selectStates = db.prepare('SELECT sender, reaction_rev FROM messages WHERE conv_id = ? AND server_id = ?');
   const selectStateRows = db.prepare('SELECT user_id, react_key, count, reacted_at FROM message_reacts WHERE conv_id = ? AND server_id = ?');
-  const selectForStale = db.prepare('SELECT sender, react_stale FROM messages WHERE conv_id = ? AND server_id = ?');
+  const selectForStale = db.prepare('SELECT react_stale FROM messages WHERE conv_id = ? AND server_id = ?');
   const setStale = db.prepare('UPDATE messages SET react_stale = ? WHERE conv_id = ? AND server_id = ?');
   const selectStale = db.prepare('SELECT server_id, reaction_rev FROM messages WHERE conv_id = ? AND server_id IS NOT NULL AND react_stale > 0 ORDER BY server_id');
-  const countBadge = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conv_id = ? AND sender = ? AND recalled = 0 AND react_stale = 2');
   const selectDue = db.prepare(
     'SELECT conv_id, last_react_sync_at FROM conv_state WHERE last_react_sync_at IS NULL OR last_react_sync_at < ? ORDER BY last_react_sync_at IS NOT NULL, last_react_sync_at, conv_id LIMIT ?',
   );
@@ -209,7 +208,7 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
 
     /**
      * The server no longer keeps the rows between this device's cursor and its log start (RESYNC_REQUIRED): the chat's messages are
-     * marked stale (1; a badge 2 stays) and the cursor moves to `logStartSeq - 1`, so the next pull takes what the log still holds.
+     * marked stale (1) and the cursor moves to `logStartSeq - 1`, so the next pull takes what the log still holds.
      */
     markReactResync(convId: number, logStartSeq: number): void {
       if (!Number.isSafeInteger(logStartSeq) || logStartSeq < 0) throw new Error('invalid log start');
@@ -232,24 +231,21 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
       return out;
     },
 
-    /** A SIGNAL for a message that is not on screen: stale (1), or 2 when it is my message and somebody else reacted (the badge). */
-    markReactStale(convId: number, items: { serverId: number; badge: boolean }[]): void {
+    /**
+     * A SIGNAL for a message that is not on screen: stale (1) until a pull brings its rows. There is no reaction badge: the chat list
+     * shows the newest reaction on my messages (`lastReact`, from the stored rows) instead. A 2 kept from v13 reads as stale too.
+     */
+    markReactStale(convId: number, serverIds: number[]): void {
       transaction(() => {
-        for (const it of items) {
-          const row = selectForStale.get(convId, it.serverId) as { sender: string; react_stale: number } | undefined;
-          if (!row) continue;
-          const next = it.badge && row.sender === me ? 2 : Math.max(1, row.react_stale);
-          if (next !== row.react_stale) setStale.run(next, convId, it.serverId);
+        for (const id of serverIds) {
+          const row = selectForStale.get(convId, id) as { react_stale: number } | undefined;
+          if (row && row.react_stale === 0) setStale.run(1, convId, id);
         }
       });
     },
 
     staleReacts(convId: number): { serverId: number; rev: number }[] {
       return (selectStale.all(convId) as unknown as { server_id: number; reaction_rev: number }[]).map((r) => ({ serverId: r.server_id, rev: r.reaction_rev }));
-    },
-
-    reactBadge(convId: number): number {
-      return (countBadge.get(convId, me) as { n: number }).n;
     },
 
     /** Chats whose last scheduled sync is older than 24 h (never synced first, then the oldest). */

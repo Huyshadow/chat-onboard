@@ -38,8 +38,8 @@ export interface MessageRow {
   reactionRev?: number;
   reactionPlayedRev?: number;
   /**
-   * v10: a newer reaction state is known but not pulled yet. 1 stale, 2 stale and someone else reacted on my message (the
-   * chat's badge). Absent when fresh, so the `byReactStale` index holds the stale messages only.
+   * v10: a newer reaction state is known but not pulled yet (1). A 2 (the old reaction badge, gone: the chat list shows the newest
+   * reaction on my messages instead) still reads as stale. Absent when fresh, so the `byReactStale` index holds the stale messages only.
    */
   reactStale?: 1 | 2;
   /** G5: the message was recalled (its body and attachment are gone); not counted as unread. Absent reads as false. */
@@ -123,7 +123,7 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   const messages = db.createObjectStore('messages', { keyPath: ['sender', 'senderDeviceId', 'clientMsgId'] });
   messages.createIndex('byServer', ['convId', 'serverId'], { unique: true });
   messages.createIndex('unsent', ['status', 'clientMsgId']);
-  // v10: only stale messages carry `reactStale`, so this index lists them (and counts the badge) per chat.
+  // v10: only stale messages carry `reactStale`, so this index lists them per chat.
   messages.createIndex('byReactStale', ['convId', 'reactStale']);
   db.createObjectStore('convs', { keyPath: 'convId' });
   db.createObjectStore('meta', { keyPath: 'k' });

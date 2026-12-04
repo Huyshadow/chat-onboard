@@ -178,11 +178,10 @@ export const dalReactStates = dalChannel('dal:reactStates',
     rows: z.array(z.object({ userId: z.string().max(64), reactKey: z.string().min(1).max(64), count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), reactedAt: z.number().finite().nullable() }).strict()).max(MAX_REACT_ROWS),
   }).strict()).max(MAX_SYNC_PULL_MSGS));
 export const dalMarkReactStale = dalChannel('dal:markReactStale',
-  z.object({ convId: ConvId, items: z.array(z.object({ serverId: z.number().int().positive(), badge: z.boolean() }).strict()).max(MAX_SYNC_PULL_MSGS) }).strict(),
+  z.object({ convId: ConvId, serverIds: z.array(z.number().int().positive()).max(MAX_SYNC_PULL_MSGS) }).strict(),
   z.object({ saved: z.literal(true) }).strict());
 export const dalStaleReacts = dalChannel('dal:staleReacts', z.object({ convId: ConvId }).strict(),
   z.array(z.object({ serverId: z.number().int().positive(), rev: Revision }).strict()).max(MAX_SYNC_PULL_MSGS));
-export const dalReactBadge = dalChannel('dal:reactBadge', z.object({ convId: ConvId }).strict(), z.object({ count: z.number().int().nonnegative() }).strict());
 export const dalDueReactChats = dalChannel('dal:dueReactChats',
   z.object({ now: z.number().finite(), limit: z.number().int().min(1).max(MAX_DAL_CONVS) }).strict(),
   z.array(z.object({ conv: ConvId, lastReactSyncAt: z.number().finite().nullable() }).strict()).max(MAX_DAL_CONVS));
@@ -268,7 +267,7 @@ export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
   dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
   dalClaimWriter, dalWriteBatch, dalLoadUnsent, dalMaxClientMsgId,
-  dalMessageReacts, dalMarkReactionPlayed, dalApplyReactLog, dalReactLastSeq, dalMarkReactResync, dalReactStates, dalMarkReactStale, dalStaleReacts, dalReactBadge, dalDueReactChats, dalKnownRevs, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
+  dalMessageReacts, dalMarkReactionPlayed, dalApplyReactLog, dalReactLastSeq, dalMarkReactResync, dalReactStates, dalMarkReactStale, dalStaleReacts, dalDueReactChats, dalKnownRevs, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
   dalMyReacts, dalReactsRev, dalSetReactStill, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
 ] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];

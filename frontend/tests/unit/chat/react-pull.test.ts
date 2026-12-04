@@ -20,8 +20,8 @@ function fakeStore(held: Record<number, number[]> = { 1: [901, 905, 910] }, me =
   const msgs = new Map<number, Map<number, { rev: number; rows: MsgReactRows }>>();
   for (const [c, ids] of Object.entries(held)) msgs.set(Number(c), new Map(ids.map((id) => [id, { rev: 0, rows: [] as MsgReactRows }])));
   const cursor = new Map<number, number>();
-  const stale = new Map<number, Map<number, 1 | 2>>();
-  const marks: { conv: number; items: { serverId: number; badge: boolean }[] }[] = [];
+  const stale = new Map<number, Map<number, 1>>();
+  const marks: { conv: number; ids: number[] }[] = [];
   const writes: { conv: number; rows: LogRow[]; lastSeq: number; play?: boolean; syncedAt?: number }[] = [];
   const resyncs: { conv: number; logStartSeq: number }[] = [];
   const knobs = { failWrites: 0 };
@@ -32,9 +32,9 @@ function fakeStore(held: Record<number, number[]> = { 1: [901, 905, 910] }, me =
     rev: (conv: number, msg: number) => chat(conv).get(msg)?.rev,
     async reactLastSeq(conv: number) { return cursor.get(conv) ?? 0; },
     async knownRevs(conv: number, ids: number[]) { return ids.filter((id) => chat(conv).has(id)).map((id) => ({ msg: id, rev: chat(conv).get(id)!.rev })); },
-    async markReactStale(conv: number, items: { serverId: number; badge: boolean }[]) {
-      marks.push({ conv, items });
-      for (const i of items) staleOf(conv).set(i.serverId, i.badge ? 2 : (staleOf(conv).get(i.serverId) ?? 1));
+    async markReactStale(conv: number, ids: number[]) {
+      marks.push({ conv, ids });
+      for (const id of ids) staleOf(conv).set(id, 1);
     },
     async markReactResync(conv: number, logStartSeq: number) {
       resyncs.push({ conv, logStartSeq });
@@ -96,11 +96,10 @@ function setup(held?: Record<number, number[]>) {
   const net = fakeApi();
   const applied: { applied: AppliedReact[]; effects: Map<string, 'big'> }[] = [];
   const failed: unknown[] = [];
-  const marked: number[] = [];
   const drawn: { conv: number; msgs: { msg: number; rev: number; rows: { userId: string; reactKey: string; count: number }[] }[] }[] = [];
   const puller = createReactPuller({
     api: net.api, store, setTimer: clock.schedule, now: clock.now, me: () => 'bob',
-    applied: (a, effects) => applied.push({ applied: a, effects }), failed: (_c, err) => failed.push(err), marked: (conv) => marked.push(conv),
+    applied: (a, effects) => applied.push({ applied: a, effects }), failed: (_c, err) => failed.push(err),
     early: (conv, msgs) => drawn.push({ conv, msgs }),
   });
   const signal = (conv: number, msgs: ReactSignal['msgs']) => puller.signal({ type: 'REACT_SIGNAL', conv, msgs }, 'bob');
@@ -115,7 +114,7 @@ function setup(held?: Record<number, number[]>) {
     store.writes.length = 0;
     clock.advance(100);
   };
-  return { clock, store, net, applied, failed, marked, drawn, puller, signal, show, opened };
+  return { clock, store, net, applied, failed, drawn, puller, signal, show, opened };
 }
 
 describe('a chat on screen', () => {
@@ -333,22 +332,28 @@ describe('a pull that failed on a chat that is on screen retries by itself', () 
 });
 
 describe('a chat that is not on screen', () => {
-  it('marks the messages stale and pulls nothing; the badge only for another member on a message this device holds', async () => {
+  it('marks the messages this device holds stale and queues one background catch-up of the chat; what it applies does not play', async () => {
     const t = setup();
     t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice' }, { msg: 905, seq: 4, by: 'bob' }, { msg: 777, seq: 5, by: 'alice' }] }, 'bob');
     await flush();
-    expect(t.net.calls).toEqual([]);
-    expect(t.store.marks).toEqual([{ conv: 1, items: [{ serverId: 901, badge: true }, { serverId: 905, badge: false }] }]);
+    expect(t.store.marks).toEqual([{ conv: 1, ids: [901, 905] }]);
+    expect(t.net.calls.map((c) => [c.conv, c.since])).toEqual([[1, 0]]);
+    t.net.answer(page([row(3, 901)]));
+    await flush();
+    // The rows are stored (the list's reaction line reads them), the stale mark goes, nothing animates.
+    expect(t.store.rev(1, 901)).toBe(3);
+    expect(t.store.stale.get(1)?.has(901)).toBe(false);
+    expect(t.applied).toHaveLength(1);
+    expect(t.applied[0]!.applied.map((a) => a.added)).toEqual([[]]);
+    expect(t.applied[0]!.effects.size).toBe(0);
   });
 
-  it('says which chat it marked, so the list reads its badge again; a mark that changed nothing says nothing', async () => {
+  it('SIGNALs that come while the catch-up waits its turn fold into it', async () => {
     const t = setup();
-    t.signal(1, [{ msg: 777, seq: 5, by: 'alice' }]);
-    await flush();
-    expect(t.marked).toEqual([]);
     t.signal(1, [{ msg: 901, seq: 3, by: 'alice' }]);
+    t.signal(1, [{ msg: 905, seq: 4, by: 'alice' }]);
     await flush();
-    expect(t.marked).toEqual([1]);
+    expect(t.net.calls).toHaveLength(1);
   });
 
   it('a message whose rev this device already holds is not marked', async () => {
@@ -359,7 +364,7 @@ describe('a chat that is not on screen', () => {
     expect(t.store.marks).toEqual([]);
   });
 
-  it('closing a chat mid-pull: its answer still applies, and signals that come after are stale, with no second pull', async () => {
+  it('closing a chat mid-pull: its answer still applies; a signal that comes after is stale and its catch-up follows from the new cursor', async () => {
     const t = setup();
     await t.opened();
     t.signal(1, [{ msg: 901, seq: 3, by: 'alice' }]);
@@ -367,10 +372,12 @@ describe('a chat that is not on screen', () => {
     t.show([]);
     t.signal(1, [{ msg: 905, seq: 4, by: 'alice' }]);
     await flush();
+    expect(t.net.calls).toHaveLength(1);
     t.net.answer(page([row(3, 901), row(4, 905)]));
     await flush();
-    expect(t.net.calls).toHaveLength(1);
     expect(t.store.rev(1, 901)).toBe(3);
+    // The background catch-up waited for the priority pull, so it starts from the cursor that pull left.
+    expect(t.net.calls.map((c) => c.since)).toEqual([0, 4]);
   });
 
   it('closing a chat in the tick of a signal turns what it collected into stale marks and pulls nothing', async () => {
@@ -380,7 +387,7 @@ describe('a chat that is not on screen', () => {
     t.show([]);
     await flush();
     expect(t.net.calls).toHaveLength(0);
-    expect(t.store.marks).toEqual([{ conv: 1, items: [{ serverId: 901, badge: true }] }]);
+    expect(t.store.marks).toEqual([{ conv: 1, ids: [901] }]);
   });
 });
 

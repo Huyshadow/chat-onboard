@@ -225,4 +225,65 @@ test.describe('live OKR 4: O2O catch-up', () => {
       await world.close?.();
     }
   });
+
+  // The chat list for a chat that is not open: there is no reaction badge. A SIGNAL for a closed chat queues one background catch-up of
+  // its log, and the list's line ("A reacted to your message", made from the stored rows) shows without opening the chat. A newer
+  // message takes the line's place.
+  test('C sits in another chat while A reacts on C\'s message: the list says who reacted, then the newer message replaces it', async () => {
+    test.setTimeout(180_000);
+    const world = (await o2oWorld())!;
+    const run = runId();
+    // A group needs at least two other members (the server answers 400 otherwise): B is there and stays quiet.
+    const [c, a, b] = ['viewer', 'alice', 'bob'].map((role) => accountName(run, role)) as [string, string, string];
+    world.addUsers([c, a, b]);
+    const target = await world.group(c, [a, b], `okr-o2o-line-${run}`);
+    const other = await world.group(c, [a, b], `okr-o2o-other-${run}`);
+    const wireC = await O2oWire.connect(world, c, 'wire-c');
+    const wireA = await O2oWire.connect(world, a, 'wire-a');
+    const body = `okr o2o line ${run}`;
+    const ack = await wireC.send(target.conv, body);
+    expect(ack?.server_id, 'the message was not saved').toBeGreaterThan(0);
+    await wireC.send(other.conv, `okr o2o elsewhere ${run}`);
+    const dev = await openO2oDevice(world, c, other.rail, process.env.HEADED === '1');
+    try {
+      const { page } = dev;
+      const name = typeof target.rail === 'string' ? new RegExp(`^${target.rail}\\b`) : target.rail;
+      const row = page.getByRole('button', { name });
+      const line = row.getByTestId('react-line');
+      await expect(row).toContainText(body, { timeout: 30_000 });
+      await wireA.react(target.conv, ack!.server_id!, 'heart');
+      const reactedAt = Date.now();
+      let shownMs: number | null = null;
+      try {
+        await expect(line).toHaveText(`${a} reacted to your message`, { timeout: CATCHUP_MS });
+        shownMs = Date.now() - reactedAt;
+      } catch { /* recorded below */ }
+      const newer = `okr o2o newer ${run}`;
+      await wireA.send(target.conv, newer);
+      let replaced = false;
+      try {
+        await expect(row).toContainText(newer, { timeout: 15_000 });
+        await expect(line).toHaveCount(0);
+        replaced = true;
+      } catch { /* recorded below */ }
+      const mode = `${process.env.HEADED === '1' ? 'headed' : 'headless'} Chromium, ${world.kind} stack`;
+      const check = {
+        row: 'o2o', name: 'closed-chat-react-line', tier: 'playwright' as const,
+        measured: `${mode}: A reacted on C's message while C had another chat open; the list line "${a} reacted to your message" ${shownMs === null ? `did not show within ${CATCHUP_MS} ms` : `showed after ${shownMs} ms`}; `
+          + `a newer message ${replaced ? 'replaced it' : 'did NOT replace it'}`,
+        threshold: `the closed chat's row names who reacted within ${CATCHUP_MS} ms, and a newer message takes its place`,
+        ...(shownMs !== null && { value: shownMs }), unit: 'ms', samples: 1,
+        status: shownMs !== null && replaced ? 'pass' as const : 'fail' as const,
+      };
+      console.log(`[okr o2o] ${check.name} ${check.status}: ${check.measured}`);
+      if (LIVE) recordCheck(check);
+      expect(shownMs, 'the closed chat\'s row never named who reacted').not.toBeNull();
+      expect(replaced, 'a newer message did not take the reaction line\'s place').toBe(true);
+    } finally {
+      wireC.close();
+      wireA.close();
+      await dev.close();
+      await world.close?.();
+    }
+  });
 });

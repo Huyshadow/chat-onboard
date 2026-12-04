@@ -53,8 +53,6 @@ const isQuota = (err: unknown) => err instanceof DOMException && err.name === 'Q
 export type IndexedDbStore = ChatPersistence & ChatHistory & ReactionCache & SyncStorage & UnsentStorage & {
   /** G6: the stored unread count of every conversation that has a view row. */
   unreadCounts(): Promise<Map<number, number>>;
-  /** v10: the reaction badge per conversation: my messages with `reactStale = 2` (a newer reaction known, not pulled yet). */
-  reactUnreadCounts(): Promise<Map<number, number>>;
   /** v12: per conversation, the newest reaction by someone else on a message of mine (the chat list's reaction line and time). */
   reactLatest(): Promise<Map<number, ReactLast>>;
   /** v1/5 (Ruling R5): a custom react upload's file (and a Lottie still) kept by blob key until ready or dismissed. */
@@ -760,7 +758,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       if (!Number.isSafeInteger(logStartSeq) || logStartSeq < 0) throw new Error('invalid log start');
       await writeTx(['messages', 'convState'], (tx) => {
         const messages = tx.objectStore('messages');
-        // Every sent message of the chat becomes stale (1; a badge 2 stays).
+        // Every sent message of the chat becomes stale (1).
         const sent = messages.index('byServer').openCursor(keyRange.bound([convId, 0], [convId, []]));
         sent.onsuccess = () => {
           const cursor = sent.result;
@@ -795,16 +793,14 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
       }));
       return found.filter((f) => f !== null);
     },
-    async markReactStale(convId, items) {
+    async markReactStale(convId, serverIds) {
       await writeTx(['messages'], (tx) => {
         const messages = tx.objectStore('messages');
-        for (const it of items) {
-          const request = messages.index('byServer').get([convId, it.serverId]) as IDBRequest<MessageRow | undefined>;
+        for (const id of serverIds) {
+          const request = messages.index('byServer').get([convId, id]) as IDBRequest<MessageRow | undefined>;
           request.onsuccess = () => {
             const row = request.result;
-            if (!row) return;
-            const next: 1 | 2 = it.badge && row.sender === account.userId ? 2 : (row.reactStale ?? 0) === 2 ? 2 : 1;
-            if (next !== row.reactStale) messages.put({ ...row, reactStale: next } satisfies MessageRow);
+            if (row && !row.reactStale) messages.put({ ...row, reactStale: 1 } satisfies MessageRow);
           };
         }
         return () => undefined;
@@ -813,10 +809,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     async staleReacts(convId) {
       const rows = await read('messages', (st) => st.index('byReactStale').getAll(keyRange.bound([convId, 1], [convId, 2])) as IDBRequest<MessageRow[]>);
       return rows.filter((r) => r.serverId !== undefined).map((r) => ({ serverId: r.serverId!, rev: r.reactionRev ?? 0 })).sort((a, b) => a.serverId - b.serverId);
-    },
-    async reactBadge(convId) {
-      const rows = await read('messages', (st) => st.index('byReactStale').getAll(keyRange.only([convId, 2])) as IDBRequest<MessageRow[]>);
-      return rows.filter((r) => r.sender === account.userId && !r.recalled).length;
     },
     async dueReactChats(now, limit) {
       const tx = db.transaction(['convs', 'convState'], 'readonly');
@@ -1017,7 +1009,7 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
           const row = request.result;
           accounts.put({ userId: account.userId, deviceId: row?.deviceId ?? account.deviceId, pts: page.snapshot ? page.pts : Math.max(row?.pts ?? 0, page.pts), serverOffset: row?.serverOffset ?? 0 } satisfies AccountRow);
         };
-        // The view head, my read id and unread (G6: recounted with every apply, and the reaction badge with it), once the
+        // The view head, my read id and unread (G6: recounted with every apply), once the
         // reads above are written: they are made from callbacks, after every request placed before them.
         const finish = () => {
           // The view head, my read id and unread (G6: recounted with every apply), after everything above.
@@ -1084,12 +1076,6 @@ export async function openIndexedDbStore(deps: IndexedDbStoreDeps): Promise<Inde
     async unreadCounts() {
       const rows = await read('convs', (st) => st.getAll() as IDBRequest<ConvRow[]>);
       return new Map(rows.map((r) => [r.convId, r.unread ?? 0]));
-    },
-    async reactUnreadCounts() {
-      const rows = await read('messages', (st) => st.index('byReactStale').getAll(keyRange.bound([0, 2], [Number.MAX_SAFE_INTEGER, 2])) as IDBRequest<MessageRow[]>);
-      const counts = new Map<number, number>();
-      for (const r of rows) if (r.reactStale === 2 && r.sender === account.userId && !r.recalled) counts.set(r.convId, (counts.get(r.convId) ?? 0) + 1);
-      return counts;
     },
     async reactLatest() {
       return new Promise<Map<number, ReactLast>>((resolve, reject) => {

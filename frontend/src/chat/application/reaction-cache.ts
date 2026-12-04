@@ -34,12 +34,10 @@ export interface ReactionCache {
   markReactResync(conv: number, logStartSeq: number): Promise<void>;
   /** The stored rows and seq of these messages (a message not stored is left out): the receiver folds a page in memory with them to draw before the write. */
   reactStates(conv: number, serverIds: number[]): Promise<{ msg: number; rev: number; mine: boolean; rows: StoredReactRow[] }[]>;
-  /** SIGNALs for messages not on screen: stale (at least 1), or 2 when `badge` is set and the message is mine; a message not stored is skipped. */
-  markReactStale(conv: number, items: { serverId: number; badge: boolean }[]): Promise<void>;
+  /** SIGNALs for messages not on screen: stale until a pull brings their rows; a message not stored is skipped. */
+  markReactStale(conv: number, serverIds: number[]): Promise<void>;
   /** The chat's stale messages with the rev held for each. */
   staleReacts(conv: number): Promise<{ serverId: number; rev: number }[]>;
-  /** My messages of the chat with `react_stale = 2`: the chat's reaction badge. */
-  reactBadge(conv: number): Promise<number>;
   /** Chats due for the scheduled sync: never synced first, then the oldest, only those last synced more than 24 h ago. */
   dueReactChats(now: number, limit: number): Promise<{ conv: number; lastReactSyncAt: number | null }[]>;
   /** The stored `reaction_rev` (seq of the last applied log row) of each of these messages the device holds (a message it does not store is left out). */

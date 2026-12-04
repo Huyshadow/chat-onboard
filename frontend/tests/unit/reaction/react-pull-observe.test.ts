@@ -105,13 +105,14 @@ describe('signals', () => {
 describe('signals that no pull will answer are skipped with a reason (the ledger exempts them)', () => {
   const signal = (seq: number, msg = 901) => ({ type: 'REACT_SIGNAL' as const, conv: 1, msgs: [{ msg, seq, by: 'alice', commit_ms: WALL - 10 }] });
 
-  it('a SIGNAL for a chat that is not on screen: signal_recv, then signal_skipped chat_closed', async () => {
+  it('a SIGNAL for a chat that is not on screen: signal_recv, then signal_skipped chat_closed, and one background catch-up of the chat', async () => {
     const t = setup({ 901: 2 });
     t.puller.signal(signal(3), 'bob'); // no view: the chat is not open
     await flush();
     expect(find(t.events, 'react.signal_recv')).toHaveLength(1);
     expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, msg_id: 901, rev: 3, seq: 3, reason: 'chat_closed' }]);
-    expect(t.calls).toEqual([]);
+    // No paint is owed, but the chat's log is caught up on the background queue (the list's reaction line comes from its rows).
+    expect(t.calls).toEqual([{ conv: 1, since: 0 }]);
   });
 
   it('a SIGNAL for a message this device does not hold: signal_skipped not_held, and the held one still converges', async () => {

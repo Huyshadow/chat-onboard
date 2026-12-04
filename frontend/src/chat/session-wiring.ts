@@ -322,7 +322,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
             reactLastSeq: (conv) => persistence.reactLastSeq(conv),
             markReactResync: (conv, logStart) => persistence.markReactResync(conv, logStart),
             reactStates: (conv, ids) => persistence.reactStates(conv, ids),
-            markReactStale: (conv, items) => persistence.markReactStale(conv, items),
+            markReactStale: (conv, ids) => persistence.markReactStale(conv, ids),
             knownRevs: (conv, ids) => persistence.knownRevs(conv, ids),
           },
           setTimer: schedule,
@@ -333,12 +333,6 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           early: (conv, msgs) => {
             if (!isCurrent()) return;
             deps.post({ type: 'reactEvent', event: { type: 'reactsPulled', conv, msgs } });
-          },
-          // A stale mark can raise the chat's reaction badge: the window reads the list again once the write is durable.
-          marked: (conv) => {
-            void store.flush().then((durable) => {
-              if (durable !== false && isCurrent()) deps.post({ type: 'changed', convId: conv });
-            }).catch(() => undefined);
           },
         })
       : null;

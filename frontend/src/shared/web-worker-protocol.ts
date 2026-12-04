@@ -139,7 +139,7 @@ export type FromWorker =
   // The shown conversation's receipts changed (or were first known).
   | { type: 'receipts'; convId: number; receipts: ChatViewReceipts | null }
   // Unread counts changed (a message came, or a device read up to it); the whole map, only conversations above zero.
-  | { type: 'unread'; counts: Record<string, number>; reactCounts?: Record<string, number>; reactLast?: Record<string, ReactLast> }
+  | { type: 'unread'; counts: Record<string, number>; reactLast?: Record<string, ReactLast> }
   // The answer to `older` (a failure is a `reply` with ok false): rows below what the page shows, oldest first, and
   // whether the server may still hold older ones.
   | { type: 'older'; id: number; convId: number; messages: ChatViewMessage[]; more: boolean }
@@ -173,7 +173,7 @@ export const FromWorker = z.discriminatedUnion('type', [
     })),
   }),
   z.object({ type: z.literal('receipts'), convId: Id, receipts: z.nullable(WebReceipts) }),
-  z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))), reactCounts: z.optional(z.record(z.string(), z.number().check(z.int(), z.minimum(1)))), reactLast: z.optional(z.record(z.string(), WebReactLast)) }),
+  z.object({ type: z.literal('unread'), counts: z.record(z.string(), z.number().check(z.int(), z.minimum(1))), reactLast: z.optional(z.record(z.string(), WebReactLast)) }),
   z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, messages: z.array(WebMessage).check(z.maxLength(CHAT_PAGE)), more: z.boolean() }),
   z.object({
     type: z.literal('engineReady'), last: Ts, serverOffset: z.number().check(z.int()),

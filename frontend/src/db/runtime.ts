@@ -163,12 +163,11 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         return reactions.reactStates(convId, serverIds);
       }
       case 'dal:markReactStale': {
-        const { convId, items } = req as { convId: number; items: { serverId: number; badge: boolean }[] };
-        reactions.markReactStale(convId, items);
+        const { convId, serverIds } = req as { convId: number; serverIds: number[] };
+        reactions.markReactStale(convId, serverIds);
         return { saved: true };
       }
       case 'dal:staleReacts': return reactions.staleReacts((req as { convId: number }).convId);
-      case 'dal:reactBadge': return { count: reactions.reactBadge((req as { convId: number }).convId) };
       case 'dal:dueReactChats': {
         const { now, limit } = req as { now: number; limit: number };
         return reactions.dueReactChats(now, limit);
