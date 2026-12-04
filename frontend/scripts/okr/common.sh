@@ -13,6 +13,15 @@ case $OKR_REACT_FORMAT in
 esac
 export OKR_REACT_FORMAT
 
+# Which client the live KRs drive: OKR_CLIENT=web (default: the web client in Chromium) or desktop (the Electron app that
+# `test-live.sh ui` packages, on the same live stack: `pnpm test:okr:desktop`). KR5 runs both clients either way.
+OKR_CLIENT=${OKR_CLIENT:-web}
+case $OKR_CLIENT in
+  web|desktop) ;;
+  *) echo "okr: OKR_CLIENT must be web or desktop, not '$OKR_CLIENT'" >&2; exit 2 ;;
+esac
+export OKR_CLIENT
+
 # The reaction files are gitignored (src/renderer/assets/reactions, filled by `pnpm assets:reactions`), so a fresh worktree has
 # none: the icons fall back to glyphs and KR1 is deferred with "no animation played". Fill the folder before any build of the
 # run; if the source is missing too, say so here instead of only in KR1's row. The import script leaves `.format` at the folder's
@@ -102,11 +111,12 @@ okr_live() {
   return "$rc"
 }
 # The next live KR's stack truncates .run/live/ui-*.log, so a copy of each goes to the run's folder: scripts/okr/ledger.mjs reads
-# the CS's react.batch and the core's react.applied lines of the whole run from there.
+# the CS's react.batch and the core's react.applied lines of the whole run from there. The Playwright output of the KR
+# (electron-direct-e2e.log, also rewritten by the next KR) is kept too: a test that dies before its recordCheck leaves only that.
 okr_keep_backend_logs() {
   local dir=".run/okr-runs/$OKR_RUN_ID/backend" f
   mkdir -p "$dir"
-  for f in ui-cs ui-core; do
+  for f in ui-cs ui-core electron-direct-e2e; do
     [[ -f ".run/live/$f.log" ]] && cp ".run/live/$f.log" "$dir/$(date +%H%M%S)-$f.log"
   done
   return 0
