@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
+import { okrReactFormat, svgIconProblem } from '../../helpers/reaction/svg-icons';
 import { recordSeries } from '../../helpers/reaction/series';
 import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, liveEnv, messageRows, openBar, pageNow,
-  pause, probeControl, readPlays, readWindow, runId, runNoise, saveLiveSeries, startCsProxy, startLiveWeb, openWebDevice,
+  pause, probeControl, readPlays, readReactIcons, readWindow, runId, runNoise, saveLiveSeries, startCsProxy, startLiveWeb, openWebDevice,
 } from './live';
 
 // OKR criterion 1 (animation, under noise): the viewer has a conversation open with a reacted message while NOISE_DEVICES other
@@ -98,10 +99,23 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       expect(control, 'the long-task probe did not see an injected 120 ms block').toBe(true);
 
       const played = plays.tap + plays.big;
+      // OKR_REACT_FORMAT=svg: the build has idle.svg and no Lottie files, so nothing can animate. The fps and long-task numbers are
+      // taken above exactly as in a Lottie run (the window is over); what replaces "an animation played" is "no play started and
+      // every built-in icon is an svg image". The bar is opened only now, so the picker's six icons are on the page without
+      // touching the measured window.
+      const svg = okrReactFormat() === 'svg';
+      let svgProblem = '';
+      if (svg) {
+        await openBar(page, msg);
+        svgProblem = svgIconProblem(played, await readReactIcons(page));
+        await page.keyboard.press('Escape');
+      }
       const scenario = `probe control saw an injected 120 ms block; ${NOISE_DEVICES} devices, ${noise.perSec.toFixed(1)} msg/s saved (${noise.saved}/${noise.sent}) for ${NOISE_SECONDS} s into the open chat (${rows} rows on the page); `
-        + `viewer actions bar ${actions.bar}, bar hold ${actions.barHold}, failed ${actions.failed}; plays started tap ${plays.tap}, big ${plays.big}`;
-      const valid = noise.perSec >= NOISE_MIN_PER_SEC && played > 0;
-      const why = noise.perSec < NOISE_MIN_PER_SEC ? `noise below ${NOISE_MIN_PER_SEC} msg/s` : played === 0 ? 'no animation played (assets or renderer missing)' : '';
+        + `viewer actions bar ${actions.bar}, bar hold ${actions.barHold}, failed ${actions.failed}; plays started tap ${plays.tap}, big ${plays.big}`
+        + (svg ? '; react format svg (no Lottie plays expected, icons are svg images)' : '');
+      const animated = svg ? svgProblem === '' : played > 0;
+      const valid = noise.perSec >= NOISE_MIN_PER_SEC && animated;
+      const why = noise.perSec < NOISE_MIN_PER_SEC ? `noise below ${NOISE_MIN_PER_SEC} msg/s` : !animated ? (svg ? svgProblem : 'no animation played (assets or renderer missing)') : '';
       const mode = process.env.HEADED === '1' ? 'headed' : 'headless';
 
       const fpsOk = measured.fps.length >= NOISE_SECONDS - 1 && measured.minFps >= FPS_MIN;
@@ -110,14 +124,14 @@ test.describe('live OKR 1: reaction animation under noise', () => {
         measured: `${mode}; min ${measured.minFps} / p5 ${measured.p5Fps} fps over ${measured.fps.length} x 1 s [${measured.fps.join(', ')}]; ${scenario}${valid ? '' : `; NOT VALID: ${why}`}`,
         threshold: `every 1 s rAF window >= ${FPS_MIN} fps with >= ${NOISE_MIN_PER_SEC} msg/s of noise for ${NOISE_SECONDS} s`,
         value: measured.minFps, unit: 'fps', samples: measured.fps.length,
-        status: !valid ? 'deferred' : fpsOk ? 'pass' : 'fail',
+        status: svgProblem ? 'fail' : !valid ? 'deferred' : fpsOk ? 'pass' : 'fail',
       });
       recordCheck({
         row: 'animation', name: 'longtasks-noise', tier: 'playwright',
         measured: `${mode}; ${measured.longTasks} long tasks > ${LONG_TASK_MS} ms, worst task ${Math.round(measured.worstTaskMs)} ms in the window; ${scenario}${valid ? '' : `; NOT VALID: ${why}`}`,
         threshold: `0 long tasks > ${LONG_TASK_MS} ms with >= ${NOISE_MIN_PER_SEC} msg/s of noise for ${NOISE_SECONDS} s`,
         value: measured.longTasks, unit: 'long tasks', samples: measured.fps.length,
-        status: !valid ? 'deferred' : measured.longTasks === 0 ? 'pass' : 'fail',
+        status: svgProblem ? 'fail' : !valid ? 'deferred' : measured.longTasks === 0 ? 'pass' : 'fail',
       });
       recordSeries('kr1-fps', measured.fps.map((fps, second) => ({ second: second + 1, fps })));
       await saveLiveSeries('kr1', proxy);

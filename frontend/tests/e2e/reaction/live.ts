@@ -11,6 +11,7 @@ import { foldLogRows, TOTAL_USER, type MsgReactRows } from '../../../src/shared/
 import { devicePulls, readRunEvents } from '../../helpers/reaction/pull-trace';
 import { recordSeries } from '../../helpers/reaction/series';
 import { fpsWindows, percentile } from '../../helpers/reaction/stats';
+import { BUILTIN_KEYS, type IconReading } from '../../helpers/reaction/svg-icons';
 import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
 import { installProbes, readProbes, type Probes } from './probes';
 
@@ -564,6 +565,22 @@ export async function installPlayCounter(context: BrowserContext): Promise<void>
 }
 
 export const readPlays = (page: Page): Promise<PlayCounter> => page.evaluate(() => ({ ...(window.__okrPlays ?? { tap: 0, big: 0 }) }));
+
+/** The built-in react icons on the page now: how many are an <img> of an .svg file, and which are anything else. The SVG run asserts this
+ * where the Lottie run asserts plays. Open a message's bar first so all six keys are on the page. */
+export const readReactIcons = (page: Page): Promise<IconReading> =>
+  page.evaluate((builtin) => {
+    const out: IconReading = { keys: [], svg: 0, notSvg: [] };
+    for (const el of Array.from(document.querySelectorAll('[data-react-key]'))) {
+      const key = el.getAttribute('data-react-key') ?? '';
+      if (!builtin.includes(key)) continue;
+      if (!out.keys.includes(key)) out.keys.push(key);
+      const img = el.querySelector('img');
+      if (img && new URL(img.src, document.baseURI).pathname.endsWith('.svg')) out.svg += 1;
+      else out.notSvg.push(key);
+    }
+    return out;
+  }, [...BUILTIN_KEYS] as string[]);
 
 // ---- noise ----
 

@@ -81,13 +81,43 @@ CS admin 19101). The stack that is not running shows **down** in Targets; that i
 4. Files, without Grafana: `grep <trace_id> frontend/.run/live/*.log` and
    `grep <op_id> frontend/.run/observe/runs/<run>.ndjson`.
 
+### E. SVG version of the OKR run
+
+Same KR1 to KR5, but the six built-in reacts are drawn from SVG files instead of the Lottie set:
+
+```
+cd frontend && pnpm test:okr:svg        # = OKR_REACT_FORMAT=svg bash scripts/okr/all.sh
+```
+
+`OKR_REACT_FORMAT` is `lottie` (the default, the run described above) or `svg`. It works with any `scripts/okr/kr*.sh` too
+(`OKR_REACT_FORMAT=svg bash scripts/okr/kr1-animation.sh`).
+
+- **Files.** `scripts/import-reaction-assets.mjs --format svg` writes only `idle.svg` per react key (a small generated face, no
+  network, no Lottie JSON, no webp) into `frontend/src/renderer/assets/reactions/`, and `--format lottie` (the default) copies the
+  Telegram set. Either way it first clears the six react folders and leaves `reactions/.format` (`svg` or `lottie`) at the
+  folder root. `ReactIcon` draws `idle.svg` when the build has it, else `idle.webp`, else the emoji; always through `<img>`. A react
+  with no Lottie JSON simply never animates.
+- **Switching forces a clean build.** The files are baked into the bundle by a build-time glob, so a stale build keeps drawing the old
+  set. `scripts/okr/common.sh` compares `.format` with `OKR_REACT_FORMAT`; when they differ (or the folder is empty) it re-imports and
+  deletes `.vite`, `out`, `.run/web-chat` and `.run/okr-b/web-client`, so the next build is clean. Earlier runs under `.run/okr-runs`
+  are kept. Run the other format afterwards the same way and it switches back.
+- **KR1 under svg.** The fps and long-task checks are measured exactly as in a Lottie run (the same 20 s window with 54 msg/s of
+  noise). What changes is the "did it animate" guard: a Lottie run needs plays started > 0 (else the check is `deferred`, "no
+  animation played"). An svg run needs **0** Lottie plays started, and, after the window, the bar's icons must be SVG images: every
+  one of the six keys present, each an `<img>` whose source ends in `.svg`, none fallen back to a glyph. A violation is a `fail`, not a
+  deferral. The check text ends with `react format svg`.
+- **KR2 to KR5** are about counts, sync and the DAL and do not change. KR4's replay check counts play *requests* (the wrapper the app
+  mounts when it decides to play), which do not depend on the files.
+- **Reading the result.** The KR table printed at the end of the run has a `React format: svg` line under it, and
+  `kr1-report.json` has `reactFormat`. An svg run measures still icons: do not compare its KR1 numbers with a Lottie run's.
+
 ### Troubleshooting
 
 | You see | Why | Do |
 | --- | --- | --- |
 | Live page: negative or huge gaps (−285 s) | An old copy of the page is open | Reload (Cmd+Shift+R) |
 | Live page: "Reconnecting" | The collector stopped (an OKR run that started it stops it at the end) | `pnpm observe` |
-| KR1 "no animation played" | `src/renderer/assets/reactions` is empty (gitignored) | `pnpm assets:reactions`; the OKR scripts now do it themselves |
+| KR1 "no animation played" | `src/renderer/assets/reactions` is empty (gitignored), or holds the svg set (section E) | `pnpm assets:reactions`; the OKR scripts now do it themselves |
 | Prometheus target down | That stack is not running, or it runs without `/metrics` (an old build) | Start or rebuild it |
 | No client events in Loki | Alloy reads `frontend/.run/observe/runs` **of the worktree it was started from** | Run `observe up` from the same worktree as the app |
 | No OK `react.*` lines | They are debug level | `CHAT_LOG=debug` (the OKR stack sets it) |

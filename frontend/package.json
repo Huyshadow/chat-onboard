@@ -37,6 +37,7 @@
     "test:okr:4": "bash scripts/okr/kr4-o2o.sh",
     "test:okr:5": "bash scripts/okr/kr5-dal.sh",
     "test:okr": "bash scripts/okr/all.sh",
+    "test:okr:svg": "OKR_REACT_FORMAT=svg bash scripts/okr/all.sh",
     "test:okr:demo": "bash scripts/okr/demo.sh",
     "observe": "node scripts/observe/collector.mjs",
     "assets:reactions": "node scripts/import-reaction-assets.mjs"

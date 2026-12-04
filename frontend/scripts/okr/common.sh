@@ -3,12 +3,32 @@ APP=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$APP"
 mkdir -p .run/okr-b
 
-# The reaction animations are gitignored (src/renderer/assets/reactions, filled by `pnpm assets:reactions`), so a fresh
-# worktree has none: the icons fall back to glyphs and KR1 is deferred with "no animation played". Fill the folder before
-# any build of the run; if the source is missing too, say so here instead of only in KR1's row.
-if [[ -z $(ls -A src/renderer/assets/reactions 2>/dev/null) ]]; then
-  node scripts/import-reaction-assets.mjs \
-    || echo "okr: no reaction animations (src/renderer/assets/reactions is empty); KR1 will be deferred. Run pnpm assets:reactions --src <dir>." >&2
+# Which built-in react set the run uses: OKR_REACT_FORMAT=lottie (default: the Telegram Lottie animations) or svg (idle.svg only,
+# drawn from generated vector files, nothing animates: `pnpm test:okr:svg`). The specs read the same variable, so KR1 asserts
+# "an animation played" for lottie and "no Lottie play, every icon an svg image" for svg; KR2..KR5 do not care.
+OKR_REACT_FORMAT=${OKR_REACT_FORMAT:-lottie}
+case $OKR_REACT_FORMAT in
+  lottie|svg) ;;
+  *) echo "okr: OKR_REACT_FORMAT must be lottie or svg, not '$OKR_REACT_FORMAT'" >&2; exit 2 ;;
+esac
+export OKR_REACT_FORMAT
+
+# The reaction files are gitignored (src/renderer/assets/reactions, filled by `pnpm assets:reactions`), so a fresh worktree has
+# none: the icons fall back to glyphs and KR1 is deferred with "no animation played". Fill the folder before any build of the
+# run; if the source is missing too, say so here instead of only in KR1's row. The import script leaves `.format` at the folder's
+# root saying which set is there (a non-empty folder without it predates the marker and is a lottie set). When the folder holds
+# the other set (or none) it is (re-)imported, and the build output is deleted: the files are baked into the bundle by a build-time glob, so
+# a stale `.vite`/`out`/web client would keep drawing the old set (the e2e-clean-build trap). Only the build output goes, not
+# `.run` as a whole: that holds the earlier runs' evidence and the live stack's binary.
+reactions=src/renderer/assets/reactions
+have=$(cat "$reactions/.format" 2>/dev/null || true)
+[[ -z $have && -n $(ls -A "$reactions" 2>/dev/null) ]] && have=lottie
+if [[ $have != "$OKR_REACT_FORMAT" ]]; then
+  if node scripts/import-reaction-assets.mjs --format "$OKR_REACT_FORMAT"; then
+    rm -rf .vite out .run/web-chat .run/okr-b/web-client
+  else
+    echo "okr: no reaction files (src/renderer/assets/reactions is empty); KR1 will be deferred. Run pnpm assets:reactions --src <dir>." >&2
+  fi
 fi
 
 # One run id per `all.sh` (or per single kr*.sh): every check and series of the run goes under .run/okr-runs/<id>/, and two runs
