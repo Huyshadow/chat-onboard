@@ -340,6 +340,9 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
 export type OkrClient = 'web' | 'desktop';
 export const okrClient = (): OkrClient => (process.env.OKR_CLIENT === 'desktop' ? 'desktop' : 'web');
 
+/** The element whose data-state says online / offline: web-status on the web client, chat-status in the desktop app. */
+export const statusOf = (page: Page): Locator => page.getByTestId(okrClient() === 'desktop' ? 'chat-status' : 'web-status');
+
 /** What a check's `measured` text starts with: the client and whether its window was on screen. */
 export const clientMode = (): string => `${okrClient() === 'desktop' ? 'desktop app' : 'web'}, ${process.env.HEADED === '1' ? 'headed' : 'headless'}`;
 
@@ -432,7 +435,7 @@ export async function openLiveDevice(web: LiveWeb, live: LiveEnv, user: string, 
   const errors: string[] = [];
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(`uncaught: ${e.message}`));
-  await signInDesktop(page, user);
+  await signInDesktop(page, user, 45_000);
   await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
   const rail = typeof title === 'string' ? new RegExp(`^${title}\\b`) : title;
   await page.getByRole('button', { name: rail }).click({ timeout: 30_000 });

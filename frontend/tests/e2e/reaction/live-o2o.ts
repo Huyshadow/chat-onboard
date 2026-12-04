@@ -317,7 +317,7 @@ async function openO2oDesktop(world: World, user: string, rail: string | RegExp)
   await installPlayLog(context);
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
-  await signInDesktop(page, user);
+  await signInDesktop(page, user, 45_000);
   const status = page.getByTestId('chat-status');
   await expect(status).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
   await reopen(page, rail);

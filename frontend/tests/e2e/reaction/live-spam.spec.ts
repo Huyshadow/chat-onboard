@@ -4,7 +4,7 @@ import { recordSeries } from '../../helpers/reaction/series';
 import { maxInRollingWindow } from '../../helpers/reaction/stats';
 import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, everyMs, liveEnv, messageRows, nonZero,
-  openBar, openLiveDevice, clientMode, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals,
+  openBar, openLiveDevice, clientMode, statusOf, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals,
 } from './live';
 
 // OKR criterion 2 (spam): the viewer taps 20 times a second for 10 s on one message (50 ms apart, mixed emoji, real pointer
@@ -100,7 +100,7 @@ test.describe('live OKR 2: reaction spam', () => {
       // The page's live view is one thing, what its store holds another: a reload reads the store, so both are reported.
       const liveView = (await chipOf(msg).count()) > 0 ? await chipOf(msg).getAttribute('aria-label', { timeout: 5_000 }) : '(no chip)';
       await page.reload();
-      await expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+      await expect(statusOf(page)).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
       await page.getByRole('button', { name: new RegExp(`^${title}\\b`) }).click();
       await expect(msg).toBeVisible({ timeout: 30_000 });
       await pause(3_000);

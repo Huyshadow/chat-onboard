@@ -4,7 +4,7 @@ import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import { percentile } from '../../helpers/reaction/stats';
 import {
-  KEY_OF, LIVE_SKIP, readStoredReacts, barItem, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, liveEnv, messageWith, nonZero, openBar, openLiveDevice, clientMode, pause, pullTruth,
+  KEY_OF, LIVE_SKIP, readStoredReacts, barItem, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, liveEnv, messageWith, nonZero, openBar, okrClient, openLiveDevice, clientMode, pause, pullTruth,
   readReacts, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals, type TruthMsg, type WebDevice,
 } from './live';
 
@@ -236,7 +236,10 @@ test.describe('live OKR 3: reactions across devices', () => {
         if (!sent || !sig || !pulled) continue;
         legs.send.push(sent.at - x.clickedAt); legs.server.push(sig.at - sent.at); legs.pull.push(pulled.at - sig.at); legs.draw.push(x.seenAt - pulled.at);
       }
-      console.log(`[okr 3 legs] ${legs.send.length}/${samples.length} samples traced; p50 / p95 ms: ${(Object.keys(legs) as (keyof typeof legs)[]).map((k) => `${k} ${Math.round(percentile(legs[k], 50))} / ${Math.round(percentile(legs[k], 95))}`).join(', ')}`);
+      // The desktop app pulls from its main process, which no page request log sees: no sample has a pull leg there, so nothing is traced.
+      console.log(legs.send.length === 0
+        ? `[okr 3 legs] 0/${samples.length} samples traced (${okrClient() === 'desktop' ? 'the desktop app pulls from its main process: no page trace' : 'no sample had a SIGNAL and a pull'})`
+        : `[okr 3 legs] ${legs.send.length}/${samples.length} samples traced; p50 / p95 ms: ${(Object.keys(legs) as (keyof typeof legs)[]).map((k) => `${k} ${Math.round(percentile(legs[k], 50))} / ${Math.round(percentile(legs[k], 95))}`).join(', ')}`);
       const finalTruth = (await pullTruth(env, people[0]!, conv, [targetId])).get(targetId)!;
       const finalTotal = Object.values(finalTruth.counts).reduce((a, b) => a + b, 0);
       const p95 = percentile(latencies, 95);
