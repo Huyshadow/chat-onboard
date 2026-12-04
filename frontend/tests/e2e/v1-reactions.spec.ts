@@ -85,7 +85,8 @@ const composer = (page: Page) => page.getByLabel('Message', { exact: true });
 const messages = (page: Page) => page.getByTestId('chat-message');
 const message = (page: Page, body: string) => messages(page).filter({ has: page.getByText(body, { exact: true }) });
 const total = (msg: Locator) => msg.getByTestId('react-total');
-const sending = (msg: Locator) => msg.getByTestId('react-sending');
+/** The frame of a message whose kept tap is being resent (A8): no visible label, only data-status. */
+const sending = (msg: Locator) => msg.locator('[data-testid=message-reacts][data-status=sending]');
 
 async function send(page: Page, body: string) {
   await composer(page).fill(body);

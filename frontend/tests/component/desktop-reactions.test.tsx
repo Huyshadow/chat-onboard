@@ -101,7 +101,7 @@ describe('multi-react on the desktop', () => {
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('confirmed');
   });
 
-  it('after a restart a kept tap shows "sending…" and no +1', async () => {
+  it('after a restart a kept tap is marked sending (no label) and no +1', async () => {
     signedIn();
     localStorage.setItem(KEY, JSON.stringify([{ clientReactId: 'old-1', conv: 1, serverId: 1, emoji: 'heart', op: 'add', at: Date.now() - 60_000, seq: 1 }]));
     api.chat.messages.mockResolvedValue(page([msg(1, { reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }], pending: false, failed: false }, reactionRev: 4 })]));
@@ -109,7 +109,7 @@ describe('multi-react on the desktop', () => {
     render(<ChatPanel access={access()} />);
     await openConversation(1);
     expect(chip()?.textContent).toBe('2');
-    expect(screen.getByTestId('react-sending').textContent).toContain('sending…');
+    expect(screen.queryByText(/sending/)).toBeNull();
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('sending');
     // The chat is caught up (status online): the same id goes out.
     await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledWith({ convId: 1, ops: [{ client_react_id: 'old-1', msg: 1, op: 'add', emoji: 'heart' }] }), { timeout: 2_000 });

@@ -150,8 +150,8 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
         </button>
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
-      {/* A8: a tap kept from before a restart is being resent; it is not in the database yet and is not counted. */}
-      {reacts.sending && <small className="chat-meta chat-sending" data-testid="react-sending"> sending…</small>}
+      {/* A8: a tap kept from before a restart is being resent; it is not in the database yet and is not counted. It has no
+          visible label (the chip shows only what is saved): data-status="sending" on the frame above is the only sign of it. */}
       {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClear={onClear} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
       {live?.size === 'big' && burstAt?.nonce === live.nonce && createPortal(
         <span className="chat-react-burst" data-testid="reaction-burst" aria-hidden="true" style={{ left: `${burstAt.x}px`, top: `${burstAt.y}px` }}>
