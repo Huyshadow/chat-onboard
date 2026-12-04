@@ -690,7 +690,7 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
           onBack={() => undefined} reacts={lane} />
       </ReactionRendererContext.Provider>,
     );
-    expect(screen.getByTestId('react-sending').textContent).toContain('sending…');
+    expect(screen.queryByText(/sending/)).toBeNull();
     expect(screen.getByTestId('react-total').textContent).toBe('1');
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('sending');
   });

@@ -4,7 +4,7 @@ import { okrReactFormat, svgIconProblem } from '../../helpers/reaction/svg-icons
 import { recordSeries } from '../../helpers/reaction/series';
 import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, liveEnv, messageRows, openBar, pageNow,
-  pause, probeControl, readPlays, readReactIcons, readWindow, runId, runNoise, saveLiveSeries, startCsProxy, startLiveWeb, openWebDevice,
+  pause, probeControl, readPlays, readReactIcons, readWindow, runId, runNoise, saveLiveSeries, startCsProxy, startLiveWeb, openLiveDevice, clientMode,
 } from './live';
 
 // OKR criterion 1 (animation, under noise): the viewer has a conversation open with a reacted message while NOISE_DEVICES other
@@ -47,7 +47,7 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       await reactorWire.react(conv, target!.server_id!, 'heart');
       for (let i = 0; i < FILLERS; i += 1) await wires[i % wires.length]!.send(conv, `filler ${i}`);
 
-      const alice = await openWebDevice(web, env, viewer, title);
+      const alice = await openLiveDevice(web, env, viewer, title);
       const page = alice.page;
       const thread = page.getByRole('log', { name: 'Messages' });
       await expect(messageRows(page).first()).toContainText(`okr target ${run}`, { timeout: 30_000 });
@@ -116,7 +116,7 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       const animated = svg ? svgProblem === '' : played > 0;
       const valid = noise.perSec >= NOISE_MIN_PER_SEC && animated;
       const why = noise.perSec < NOISE_MIN_PER_SEC ? `noise below ${NOISE_MIN_PER_SEC} msg/s` : !animated ? (svg ? svgProblem : 'no animation played (assets or renderer missing)') : '';
-      const mode = process.env.HEADED === '1' ? 'headed' : 'headless';
+      const mode = clientMode();
 
       const fpsOk = measured.fps.length >= NOISE_SECONDS - 1 && measured.minFps >= FPS_MIN;
       recordCheck({

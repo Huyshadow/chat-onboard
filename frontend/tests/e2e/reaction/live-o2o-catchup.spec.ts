@@ -3,7 +3,7 @@ import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import { LIVE_SKIP, LONG_TASK_MS, accountName, liveEnv, messageRows, nonZero, probeControl, readWindow, runId } from './live';
 import {
-  KEYS, O2oWire, chipCounts, clockOffset, o2oWorld, openO2oDevice, pick, plain, playsOn, readPlayLog, reopen, wait, waitForCounts, waitOnline,
+  KEYS, O2oWire, chipCounts, clockOffset, o2oWorld, o2oClient, openO2oDevice, pick, plain, playsOn, readPlayLog, reopen, wait, waitForCounts, waitOnline,
   type O2oDevice,
 } from './live-o2o';
 
@@ -140,14 +140,14 @@ test.describe('live OKR 4: O2O catch-up', () => {
       }
       await wait(1500);
       await page.reload();
-      await expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+      await expect(dev.status).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
       await reopen(page, rail);
       const reloaded = await waitForCounts(page, await expectedNow(), 30_000);
       await wait(3000);
       const afterReload = (await readPlayLog(page)).filter((p) => p.kind === 'pill' || p.kind === 'host');
       const longControl = await probeControl(page);
 
-      const mode = `${process.env.HEADED === '1' ? 'headed' : 'headless'} Chromium, ${world.kind} stack`;
+      const mode = `${o2oClient()}, ${world.kind} stack`;
       const pull503 = r1.pulls.filter((p) => p.status !== 200).length;
       // e2e-catchup
       const fpsOk = win.fps.length >= 3 && win.minFps >= FPS_MIN;
@@ -266,9 +266,9 @@ test.describe('live OKR 4: O2O catch-up', () => {
         await expect(line).toHaveCount(0);
         replaced = true;
       } catch { /* recorded below */ }
-      const mode = `${process.env.HEADED === '1' ? 'headed' : 'headless'} Chromium, ${world.kind} stack`;
+      const mode = `${o2oClient()}, ${world.kind} stack`;
       const check = {
-        row: 'o2o', name: 'closed-chat-react-line', tier: 'playwright' as const,
+        row: 'o2o' as const, name: 'closed-chat-react-line', tier: 'playwright' as const,
         measured: `${mode}: A reacted on C's message while C had another chat open; the list line "${a} reacted to your message" ${shownMs === null ? `did not show within ${CATCHUP_MS} ms` : `showed after ${shownMs} ms`}; `
           + `a newer message ${replaced ? 'replaced it' : 'did NOT replace it'}`,
         threshold: `the closed chat's row names who reacted within ${CATCHUP_MS} ms, and a newer message takes its place`,

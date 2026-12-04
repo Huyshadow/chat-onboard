@@ -4,7 +4,7 @@ import { recordSeries } from '../../helpers/reaction/series';
 import { maxInRollingWindow } from '../../helpers/reaction/stats';
 import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, everyMs, liveEnv, messageRows, nonZero,
-  openBar, openWebDevice, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals,
+  openBar, openLiveDevice, clientMode, statusOf, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals,
 } from './live';
 
 // OKR criterion 2 (spam): the viewer taps 20 times a second for 10 s on one message (50 ms apart, mixed emoji, real pointer
@@ -42,7 +42,7 @@ test.describe('live OKR 2: reaction spam', () => {
       const msgId = sent?.server_id ?? 0;
       expect(msgId, 'the target message was not saved').toBeGreaterThan(0);
 
-      const { page, errors } = await openWebDevice(web, env, viewer, title);
+      const { page, errors } = await openLiveDevice(web, env, viewer, title);
       const msg = messageRows(page).filter({ hasText: body });
       await expect(msg).toBeVisible({ timeout: 30_000 });
       await watchTotals(page, body);
@@ -100,7 +100,7 @@ test.describe('live OKR 2: reaction spam', () => {
       // The page's live view is one thing, what its store holds another: a reload reads the store, so both are reported.
       const liveView = (await chipOf(msg).count()) > 0 ? await chipOf(msg).getAttribute('aria-label', { timeout: 5_000 }) : '(no chip)';
       await page.reload();
-      await expect(page.getByTestId('web-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+      await expect(statusOf(page)).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
       await page.getByRole('button', { name: new RegExp(`^${title}\\b`) }).click();
       await expect(msg).toBeVisible({ timeout: 30_000 });
       await pause(3_000);
@@ -112,7 +112,7 @@ test.describe('live OKR 2: reaction spam', () => {
       const wire: Record<string, number> = {};
       for (const o of new Map(frames.flatMap((f) => f.ops ?? []).map((o) => [o.id, o])).values()) if (o.op === 'add' && o.emoji) wire[o.emoji] = (wire[o.emoji] ?? 0) + 1;
       const perSec = maxInRollingWindow(frames.map((f) => f.at), 1000);
-      const mode = process.env.HEADED === '1' ? 'headed' : 'headless';
+      const mode = clientMode();
       const rate = clicks / (spamMs / 1000);
 
       // req-per-sec: the OKR says <= 2 requests a second. The sender's flush (300 ms when waived on 1 Dec, 500 ms now) makes ~2-3 a second; the user accepted that on 1 Dec,

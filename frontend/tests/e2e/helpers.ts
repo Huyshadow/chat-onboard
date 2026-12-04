@@ -43,12 +43,13 @@ export async function launchApp(
   return { app, page, userDataDir };
 }
 
-/** The login screen: account name and the fake account service's password. */
-export async function signInDesktop(page: Page, login = 'bob'): Promise<void> {
+/** The login screen: account name and the fake account service's password (the live password on the live stack). `timeout`: how long
+ * the chat may take to come up after the click (a live stack with several app windows starting is slower). */
+export async function signInDesktop(page: Page, login = 'bob', timeout = 15_000): Promise<void> {
   await page.getByLabel('Account name').fill(login);
   await page.getByLabel('Password', { exact: true }).fill(E2E_PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByTestId('chat-status')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('chat-status')).toBeVisible({ timeout });
 }
 
 export async function stubPicker(app: ElectronApplication, picked: string | null): Promise<void> {
