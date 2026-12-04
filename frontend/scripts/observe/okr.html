@@ -183,6 +183,8 @@ const ICON = { pass: '✓', fail: '✕', running: '▸', deferred: '!', missing:
 const WORD = { pass: 'Pass', fail: 'Fail', running: 'Running', deferred: 'Not valid', missing: 'Missing', waiting: 'Waiting' };
 const FPS_GOAL = 50, WINDOW = 60;
 const $ = (id) => document.getElementById(id);
+// web-f40a8faf-29f5-… → "web · f40a8f": enough to tell devices apart on a screen.
+const short = (id) => { const m = /^([a-z]+)-([0-9a-f]{6})[0-9a-f]*-/.exec(id); return m ? `${m[1]} · ${m[2]}` : id; };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 let state = { run: null, krs: {}, checks: [], expected: {} };
@@ -244,7 +246,7 @@ function renderLive() {
   const ids = [...devices.keys()].filter((id) => !state.run || devices.get(id).run === state.run || !devices.get(id).run);
   if (!ids.length) return;
   if (!focus || !ids.includes(focus)) focus = ids.reduce((a, b) => (devices.get(b).last > devices.get(a).last ? b : a));
-  $('devs').innerHTML = ids.map((id) => `<button class="dev" aria-pressed="${id === focus}" data-id="${esc(id)}">${esc(id)}</button>`).join('');
+  $('devs').innerHTML = ids.map((id) => `<button class="dev" aria-pressed="${id === focus}" data-id="${esc(id)}" title="${esc(id)}">${esc(short(id))}</button>`).join('');
   const d = devices.get(focus);
   const now = Date.now();
   const recent = d.samples.filter((x) => now - x.at < WINDOW * 1000);
@@ -258,9 +260,11 @@ function renderLive() {
   const top = Math.max(70, ...withFps.map((x) => x.fps));
   const W = 600, H = 150, pad = 18, bw = W / WINDOW;
   const y = (v) => H - pad - (v / top) * (H - pad - 6);
-  const bars = recent.map((x) => {
-    const i = WINDOW - 1 - Math.floor((now - x.at) / 1000);
-    if (i < 0 || x.fps == null) return '';
+  // One bar per sample, newest on the right: placed by order, not by arrival second, so two samples that land in the same second
+  // (network jitter) do not leave a gap and a hidden bar.
+  const bars = recent.slice(-WINDOW).map((x, k, arr) => {
+    const i = WINDOW - arr.length + k;
+    if (x.fps == null) return '';
     const h = H - pad - y(x.fps);
     const ltMark = x.lt ? `<rect class="lt" x="${i * bw + 1}" y="${H - pad + 3}" width="${bw - 2}" height="4"/>` : '';
     return `<rect class="${x.fps >= FPS_GOAL ? 'bar-ok' : 'bar-bad'}" x="${i * bw + 1}" y="${y(x.fps)}" width="${bw - 2}" height="${h}" rx="1"/>${ltMark}`;
@@ -276,7 +280,7 @@ function renderLive() {
       <div class="stat"><div class="k">Seconds &lt; ${FPS_GOAL}</div><div class="v">${under}</div></div>
       <div class="stat"><div class="k">Long tasks</div><div class="v">${lt}</div></div>
     </div>
-    <div class="note">Last ${WINDOW} s of ${esc(focus)}${stale ? ' (no sample in the last 3 s: the window is idle or closed)' : ''}. Yellow ticks mark seconds with a long task. The pass/fail on the left comes from the tests' own probe, not from this chart.</div>`;
+    <div class="note">Last ${WINDOW} s of ${esc(short(focus))}${stale ? ' (no sample in the last 3 s: the window is idle or closed)' : ''}. Yellow ticks mark seconds with a long task. The pass/fail on the left comes from the tests' own probe, not from this chart.</div>`;
 }
 $('devs').addEventListener('click', (e) => { const b = e.target.closest('.dev'); if (b) { focus = b.dataset.id; renderLive(); } });
 

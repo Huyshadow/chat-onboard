@@ -2,13 +2,14 @@
 # KR1..KR5 one after another, then the KR report. The live KRs share one stack, so they never overlap.
 # A KR that fails does not stop the run: every KR runs, the KR table and the ledger line always print, and the script
 # exits non-zero when any KR script or the report failed (the failing KRs are named on stderr).
+# OKR_KRS="kr1-animation kr3-sync" runs only those (the report then names the KRs that did not run as missing).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/common.sh"
 trap 'bash "$APP/scripts/test-live.sh" down; okr_observe_stop' EXIT
 export OKR_KEEP_STACK=1
 failed=()
-for kr in kr1-animation kr2-spam kr3-sync kr4-o2o kr5-dal; do
+for kr in ${OKR_KRS:-kr1-animation kr2-spam kr3-sync kr4-o2o kr5-dal}; do
   okr_mark "$kr" running
   rc=0
   bash "$here/$kr.sh" || rc=$?
