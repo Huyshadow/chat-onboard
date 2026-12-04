@@ -264,6 +264,20 @@ describe('worker chat api', () => {
     expect((await api.snapshot()).unread).toBeUndefined();
   });
 
+  it('keeps the reaction line the worker posts with the counts', async () => {
+    const { worker, api } = setup();
+    worker.emit(snapshotMessage([]));
+    const last = { 1: { at: 1_700_000_000_000, by: 'alice', emoji: 'heart' } };
+    const message = { type: 'unread', counts: { 1: 3 }, reactLast: last } satisfies FromWorker;
+    expect(FromWorker.safeParse(message).success).toBe(true);
+    worker.emit(message);
+    const snap = await api.snapshot();
+    expect(snap.reactLast).toEqual(last);
+    // A later post without it (no reaction) leaves none.
+    worker.emit({ type: 'unread', counts: { 1: 3 } });
+    expect((await api.snapshot()).reactLast).toEqual({});
+  });
+
   it.each(['error', 'messageerror'] as const)('turns a worker %s into an error status and fails waiting actions', async (type) => {
     const { worker, api } = setup();
     const seen: Extract<FromWorker, { type: 'status' }>[] = [];
@@ -339,19 +353,21 @@ describe('worker chat api: reacts', () => {
     const seen: unknown[] = [];
     const stop = api.onReact((e) => seen.push(e));
     const events: ReactEvent[] = [
-      { type: 'ack', convId: 1, items: [{ clientReactId: 'r1', status: 'ok', rev: 4 }] },
-      { type: 'saved', convId: 1, serverId: 2, rev: 4, ops: [{ user: 'bob', device: 'd', clientReactId: 'r1', reactKey: 'heart', op: 'add', rev: 4 }] },
+      { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 4 }] } },
+      { type: 'reactsPulled', conv: 1, msgs: [{ msg: 2, rev: 4, rows: [{ userId: '', reactKey: 'heart', count: 1 }, { userId: 'alice', reactKey: 'heart', count: 1 }] }] },
+      { type: 'reactsApplied', applied: [{ conv: 1, serverId: 2, rev: 4, added: ['heart'] }] },
       { type: 'caughtUp' },
       { type: 'messageAcked', clientMsgId: '1700000000001', serverId: 5 },
     ];
     for (const event of events) {
       expect(FromWorker.safeParse({ type: 'reactEvent', event }).success).toBe(true);
+      expect(ReactEventWire.safeParse(event).success).toBe(true);
       worker.emit({ type: 'reactEvent', event } satisfies FromWorker);
     }
     expect(seen).toEqual(events);
     stop();
     worker.emit({ type: 'reactEvent', event: { type: 'caughtUp' } } satisfies FromWorker);
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(events.length);
   });
 
   it('zod refuses a saved event without a rev (the page could not order it)', () => {
@@ -360,13 +376,13 @@ describe('worker chat api: reacts', () => {
 
   it('sends a reactBatch action to the worker, which parses it (tap order and ids kept)', () => {
     const { worker, api } = setup();
-    const items = [
-      { clientReactId: 'r1', reactKey: 'heart', op: 'add' as const, effect: 'big' as const, serverId: 2 },
-      { clientReactId: 'r2', reactKey: null, op: 'clear' as const, serverId: 2 },
+    const ops = [
+      { client_react_id: 'r1', msg: 2, op: 'add' as const, emoji: 'heart', effect: 'big' as const },
+      { client_react_id: 'r2', msg: 2, op: 'clear' as const },
     ];
-    void api.action({ type: 'reactBatch', convId: 1, items }, 1);
+    void api.action({ type: 'reactBatch', convId: 1, ops }, 1);
     const posted = worker.posted.at(-1);
-    expect(posted).toMatchObject({ type: 'action', action: { type: 'reactBatch', convId: 1, items } });
+    expect(posted).toMatchObject({ type: 'action', action: { type: 'reactBatch', convId: 1, ops } });
     expect(ToWorker.safeParse(posted).success).toBe(true);
   });
 
@@ -405,15 +421,17 @@ describe('worker chat api: reacts', () => {
 
 describe('web worker and desktop IPC carry the same messages (v1/4)', () => {
   const events: ReactEvent[] = [
-    { type: 'ack', convId: 1, items: [{ clientReactId: 'r1', status: 'ok', rev: 4 }, { clientReactId: 'r2', status: 'rejected', code: 'recalled' }] },
-    { type: 'ack', convId: 1, items: [], status: 'rate_limited', retryAfterMs: 500 },
-    { type: 'saved', convId: 1, serverId: 2, rev: 4, ops: [{ user: 'bob', device: 'd', clientReactId: 'r1', reactKey: 'heart', op: 'add', effect: 'big', rev: 4 }] },
+    { type: 'ack', ack: { conv: 1, ids: ['r1', 'r2'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 4 }], rejected: [{ client_react_id: 'r2', code: 'unknown_message' }] } },
+    { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 500 } },
+    { type: 'ack', ack: { conv: 1, ids: ['r1'], status: 'RETRY' } },
+    { type: 'reactsApplied', applied: [{ conv: 1, serverId: 2, rev: 4, added: ['heart'], effect: 'big' }, { conv: 1, serverId: 3, rev: 2, added: [] }] },
     { type: 'caughtUp' },
     { type: 'messageAcked', clientMsgId: 'c1', serverId: 9 },
   ];
-  const items = [
-    { clientReactId: 'r1', reactKey: 'heart', op: 'add' as const, effect: 'big' as const, serverId: 2 },
-    { clientReactId: 'r2', reactKey: null, op: 'clear' as const, serverId: 2 },
+  const ops = [
+    { client_react_id: 'r1', msg: 2, op: 'add' as const, emoji: 'heart', effect: 'big' as const },
+    { client_react_id: 'r2', msg: 2, op: 'clear' as const },
+    { client_react_id: 'r3', msg: 2, op: 'clear' as const, emoji: 'heart' },
   ];
 
   it('every ReactEvent parses in both the Worker protocol and the IPC wire, to the same value', () => {
@@ -427,13 +445,25 @@ describe('web worker and desktop IPC carry the same messages (v1/4)', () => {
     }
   });
 
-  it('a REACT batch is accepted or refused alike by both', () => {
-    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, items } }).success).toBe(true);
-    expect(chatReactBatch.request.safeParse({ convId: 1, items }).success).toBe(true);
-    const tooMany = Array.from({ length: 13 }, (_, i) => ({ ...items[0]!, clientReactId: `r${i}` }));
-    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, items: tooMany } }).success).toBe(false);
-    expect(chatReactBatch.request.safeParse({ convId: 1, items: tooMany }).success).toBe(false);
-    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, items: [] } }).success).toBe(false);
-    expect(chatReactBatch.request.safeParse({ convId: 1, items: [] }).success).toBe(false);
+  it('a clear\'s amount hint is accepted by both, and a negative one is refused by both', () => {
+    const clear = (amount: number) => [{ client_react_id: 'r1', msg: 2, op: 'clear' as const, emoji: 'heart', amount }];
+    for (const [amount, accepted] of [[3, true], [0, true], [-1, false]] as const) {
+      expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, ops: clear(amount) } }).success, `worker ${amount}`).toBe(accepted);
+      expect(chatReactBatch.request.safeParse({ convId: 1, ops: clear(amount) }).success, `ipc ${amount}`).toBe(accepted);
+    }
+  });
+
+  it('a REACT batch is accepted or refused alike by both, with no item cap', () => {
+    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, ops } }).success).toBe(true);
+    expect(chatReactBatch.request.safeParse({ convId: 1, ops }).success).toBe(true);
+    const many = Array.from({ length: 300 }, (_, i) => ({ ...ops[0]!, client_react_id: `r${i}` }));
+    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, ops: many } }).success).toBe(true);
+    expect(chatReactBatch.request.safeParse({ convId: 1, ops: many }).success).toBe(true);
+    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, ops: [] } }).success).toBe(false);
+    expect(chatReactBatch.request.safeParse({ convId: 1, ops: [] }).success).toBe(false);
+    // An add without a react names nothing: both refuse it ("clear" may leave the emoji out).
+    const bare = [{ client_react_id: 'r9', msg: 2, op: 'add' as const }];
+    expect(chatReactBatch.request.safeParse({ convId: 1, ops: bare }).success).toBe(false);
+    expect(ToWorker.safeParse({ type: 'action', id: 1, action: { type: 'reactBatch', convId: 1, ops: bare } }).success).toBe(false);
   });
 });

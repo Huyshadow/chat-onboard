@@ -2,8 +2,8 @@
 
 import type { ConversationRecord, MemberRecord, ReactRecord, ReactUploadRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
 
-/** v9 (v1/5a): `reacts` keyed by reactKey with the `ownerId` index ("My reacts"); v8 (v1/4) re-keyed `messageReacts`; v7 (v1/3) dropped `convs.readSeq`. */
-export const CHAT_DB_VERSION = 9;
+/** v11 (react log, the same change as SQLite v13): `convState.reactLastSeq` (the seq of the last react log row applied for the chat), `messages.reactionRev` is the seq of the last row applied to the message, and `messageReacts` is the sum of those rows. A version bump wipes the old database (no migration; the server is the source of truth), so every chat pulls its log from the start. v10 (react SIGNAL + pull): `reactStale` and the `byReactStale` index on messages, `reactedAt` on `messageReacts`, `lastReactSyncAt` on `convState`; the seen/other revs and `convs.reactUnread` are gone. v9 (v1/5a): `reacts` keyed by reactKey with the `ownerId` index ("My reacts"); v8 (v1/4) re-keyed `messageReacts`; v7 (v1/3) dropped `convs.readSeq`. */
+export const CHAT_DB_VERSION = 11;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -32,31 +32,31 @@ export interface MessageRow {
   /** An unsent row's file. */
   file?: UnsentFile;
   /**
-   * Reaction fields, absent read as 0: the revision of the stored reaction set (v8: every set is a full one, so
-   * `reactsBaseRev` follows it). A stored row's `reactionRev` is NOT the wire baseline `StoredMessage.reactionRev`: the
-   * store moves that to `reactionPlayedRev`.
+   * Reaction fields, absent read as 0: `reactionRev` is the seq of the last react log row applied to this message (the rows are folded
+   * in); `reactionPlayedRev` is the newest seq the receiver has played.
    */
   reactionRev?: number;
-  reactsBaseRev?: number;
-  /** v4, absent reads as 0: the newest revision the receiver has played (the wire baseline on first store). */
   reactionPlayedRev?: number;
   /**
-   * v9 receiver state of my message (spec 6.6, G13, R8), absent reads as 0: `reactionOtherRev` is the rev of the newest
-   * reaction by someone else, `reactionSeenRev` the rev I have read up to; unread = other > seen.
+   * v10: a newer reaction state is known but not pulled yet (1). A 2 (the old reaction badge, gone: the chat list shows the newest
+   * reaction on my messages instead) still reads as stale. Absent when fresh, so the `byReactStale` index holds the stale messages only.
    */
-  reactionSeenRev?: number;
-  reactionOtherRev?: number;
+  reactStale?: 1 | 2;
   /** G5: the message was recalled (its body and attachment are gone); not counted as unread. Absent reads as false. */
   recalled?: boolean;
 }
 
-/** v8 (v1/4): one member's count (≥ 1) of one react; the message's rows are one full set at its `reactionRev` (§8.8). */
+/**
+ * v10: a message's reactions (plan P5), the rows replaced as a whole with its `reactionRev`: one aggregate row per emoji with
+ * `userId = ''` (the total), one row per emoji of mine, and on my messages one row per `who` entry with its `reactedAt` (ms).
+ */
 export interface MessageReactRow {
   convId: number;
   serverId: number;
   userId: string;
   reactKey: string;
   count: number;
+  reactedAt?: number;
 }
 
 export interface MemberRow extends MemberRecord {
@@ -69,8 +69,6 @@ export interface ConvRow {
   lastSeq: number;
   /** G6: the others' messages above my read id, my own `convReceipts` row (recalled ones not counted), recounted in every write that changes them. Absent reads as 0. */
   unread?: number;
-  /** v9: my messages with a reaction not read yet (`reactionOtherRev > reactionSeenRev`), recounted with `unread`. Absent reads as 0. */
-  reactUnread?: number;
 }
 
 export type ConversationRow = ConversationRecord;
@@ -92,6 +90,10 @@ export interface ConvStateRow {
   convId: number;
   syncedId: number;
   historyFrom: number | null;
+  /** v10: when the last reaction catch-up of this chat completed (ms, this device's clock); absent: never synced. */
+  lastReactSyncAt?: number;
+  /** v11: the seq of the last react log row applied for this chat; absent reads as 0 (pull from the start of the log). */
+  reactLastSeq?: number;
 }
 
 /** v5 `conv_receipts`, the only receipt store since v7; my own row holds my `readId`. */
@@ -121,6 +123,8 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   const messages = db.createObjectStore('messages', { keyPath: ['sender', 'senderDeviceId', 'clientMsgId'] });
   messages.createIndex('byServer', ['convId', 'serverId'], { unique: true });
   messages.createIndex('unsent', ['status', 'clientMsgId']);
+  // v10: only stale messages carry `reactStale`, so this index lists them per chat.
+  messages.createIndex('byReactStale', ['convId', 'reactStale']);
   db.createObjectStore('convs', { keyPath: 'convId' });
   db.createObjectStore('meta', { keyPath: 'k' });
   db.createObjectStore('conversations', { keyPath: 'convId' });

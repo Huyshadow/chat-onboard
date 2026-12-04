@@ -54,9 +54,13 @@ const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}
 /** Where a tap on `message()` goes: the page's lane takes the tap (what it does with it is page-reacts.test.ts). */
 const TARGET = { convId: 2, seq: 1, clientMsgId: null, mine: false };
 
-function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts']) {
+/** `live`: the lane's timers run (on the test's fake timers), so a tap is flushed into a batch in flight. */
+function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false) {
   const controlsAct = vi.fn(async () => true);
-  const lane = createPageReacts({ storage: null, transmit: () => undefined, schedule: () => () => undefined, now: () => 0, newId: () => 'r1' });
+  const lane = createPageReacts({
+    storage: null, transmit: () => undefined, now: () => 0, newId: () => 'r1',
+    schedule: live ? (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); } : () => () => undefined,
+  });
   lane.identity({ user: 'alice', device: 'd1' });
   lane.connection('online');
   const tap = vi.spyOn(lane, 'tap');
@@ -212,20 +216,23 @@ describe('reacts on the bubble', () => {
 });
 
 describe('reactions dialog', () => {
-  it('has an All tab and one per react, rows of names and taps, most first; I am "You"', () => {
+  // The chip only shows: a click on it opens the dialog.
+  const openDialog = () => fireEvent.click(screen.getByRole('button', { name: /^Reactions:/ }));
+
+  it('has an All tab and one per react; my row ("You") first, then people by taps, each with a line under the name', () => {
     renderThread([message({ reacts: reacts([
       { userId: 'alice', reactKey: 'heart', count: 1 },
       { userId: 'tom', reactKey: 'heart', count: 2 },
       { userId: 'tom', reactKey: 'haha', count: 1 },
     ]) })]);
-    fireEvent.click(screen.getByRole('button', { name: /^Reactions:/ }));
+    openDialog();
     const dialog = screen.getByRole('dialog', { name: 'Reactions' });
     expect(within(dialog).getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 4', '❤️ 3', '😆 1']);
-    // Each row: the avatar's initial, the name, then the taps.
+    // Each row: the avatar's initial, the name, the line under it (taps, or how to remove mine), then the reacts.
     const rows = () => within(dialog).getAllByTestId('reaction-row').map((r) => r.textContent);
-    expect(rows()).toEqual(['Ttom❤️×2😆×1', 'AYou❤️×1']);
+    expect(rows()).toEqual(['AYouPress ✕ to remove one❤️×1', 'Ttom3 reactions❤️×2😆×1']);
     fireEvent.click(within(dialog).getByRole('tab', { name: 'Haha 1' }));
-    expect(rows()).toEqual(['Ttom😆×1']);
+    expect(rows()).toEqual(['Ttom1 reaction😆×1']);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -233,16 +240,53 @@ describe('reactions dialog', () => {
   it('is a modal like Zalo PC: Escape or a press on the backdrop closes it and focus goes back to the chip', () => {
     renderThread([message({ reacts: reacts([{ userId: 'tom', reactKey: 'heart', count: 2 }]) })]);
     const chip = screen.getByRole('button', { name: /^Reactions:/ });
-    fireEvent.click(chip);
+    openDialog();
     const dialog = screen.getByRole('dialog', { name: 'Reactions' });
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(document.activeElement).toBe(dialog);
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(chip);
-    fireEvent.click(chip);
+    openDialog();
     fireEvent.mouseDown(screen.getByRole('dialog').parentElement!);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('each row lists its reacts in the message\'s order, so a tie never reshuffles; the unnamed rest is "Others", last', () => {
+    renderThread([message({ reacts: reacts([
+      { userId: '', reactKey: 'haha', count: 13 },
+      { userId: '', reactKey: 'wow', count: 9 },
+      { userId: '', reactKey: 'heart', count: 2 },
+      { userId: 'alice', reactKey: 'heart', count: 1 },
+      { userId: 'alice', reactKey: 'haha', count: 1 },
+      { userId: 'alice', reactKey: 'wow', count: 1 },
+    ]) })]);
+    openDialog();
+    const dialog = screen.getByRole('dialog', { name: 'Reactions' });
+    expect(within(dialog).getAllByRole('tab').map((t) => t.getAttribute('aria-label') ?? t.textContent)).toEqual(['All 27', 'Haha 14', 'Wow 10', 'Heart 3']);
+    const taps = (row: HTMLElement) => [...row.querySelectorAll('.chat-reactions-taps > [aria-label]')].map((x) => x.getAttribute('aria-label'));
+    const [you, others] = within(dialog).getAllByTestId('reaction-row');
+    expect(you!.querySelector('.chat-reactions-name')!.textContent).toBe('You');
+    expect(taps(you!)).toEqual(['Haha 1', 'Wow 1', 'Heart 1']);
+    expect(others!.querySelector('.chat-reactions-name')!.textContent).toBe('Others');
+    expect(taps(others!)).toEqual(['Haha 13', 'Wow 9', 'Heart 2']);
+  });
+
+  it('each react of mine has its own ✕ that clears that react only; nobody else\'s has one', () => {
+    const { tap } = renderThread([message({ reacts: reacts([
+      { userId: 'tom', reactKey: 'heart', count: 2 },
+      { userId: 'alice', reactKey: 'heart', count: 1 },
+      { userId: 'alice', reactKey: 'haha', count: 1 },
+    ]) })]);
+    openDialog();
+    const dialog = screen.getByRole('dialog', { name: 'Reactions' });
+    expect(within(dialog).getAllByRole('button', { name: /^Remove my / }).map((b) => b.getAttribute('aria-label'))).toEqual(['Remove my Heart', 'Remove my Haha']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove my Haha' }));
+    expect(tap).toHaveBeenCalledTimes(1);
+    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'haha', op: 'clear' });
+    // The clear shows at once: my Haha is gone, my Heart stays.
+    const you = within(screen.getByRole('dialog')).getAllByTestId('reaction-row').find((r) => r.textContent?.includes('You'))!;
+    expect([...you.querySelectorAll('.chat-reactions-taps > [aria-label]')].map((x) => x.getAttribute('aria-label'))).toEqual(['Heart 1']);
   });
 });
 
@@ -296,7 +340,7 @@ describe('react icons (static idle.webp, glyph fallback)', () => {
   });
 });
 
-describe('sender plays: hover loop, click small, long press big', () => {
+describe('sender plays: hover once, click small, long press big', () => {
   const HEART_KEY = FRAME_REACTS[1]!.key;
   const withFiles = () => {
     for (const f of ['idle.webp', 'hover.json', 'center.json', 'effect.json', 'activate.json']) assets.urls.set(`${HEART_KEY}/${f}`, `/assets/${HEART_KEY}/${f}`);
@@ -328,19 +372,27 @@ describe('sender plays: hover loop, click small, long press big', () => {
     expect(act).not.toHaveBeenCalled();
   });
 
-  it('hover plays hover clip in loop, taking over the opening play', () => {
+  it('hover plays the hover clip once (I2): the opening play is not doubled, and a later hover plays it once, never looped', async () => {
     const { act, heart } = openPicker();
-    const opening = renderer.plays[0]!;
+    expect(renderer.plays).toHaveLength(1);
+    // The opening play is still running: the pointer on the choice does not start a second one.
     fireEvent.pointerEnter(heart);
-    expect(opening.stop).toHaveBeenCalledTimes(1);
-    expect(renderer.plays.slice(1).map((p) => p.req)).toMatchObject([{ reactKey: HEART_KEY, file: 'hover.json', loop: true, size: 'small', width: 32 }]);
-    // Left again: still, the opening play is not resumed.
+    expect(renderer.plays).toHaveLength(1);
+    expect(renderer.plays[0]!.req.loop).toBe(false);
+    await actReact(async () => { renderer.plays[0]!.finish('ended'); });
+    // Left and entered again once it is over: one more play, one shot.
     fireEvent.pointerLeave(heart);
-    expect(renderer.plays[1]!.stop).toHaveBeenCalledTimes(1);
+    fireEvent.pointerEnter(heart);
     expect(renderer.plays).toHaveLength(2);
+    expect(renderer.plays[1]!.req).toMatchObject({ reactKey: HEART_KEY, file: 'hover.json', loop: false, size: 'small', width: 32 });
+    await actReact(async () => { renderer.plays[1]!.finish('ended'); });
+    expect(renderer.plays).toHaveLength(2);
+    // Focus is a hover too.
+    fireEvent.pointerLeave(heart);
+    fireEvent.blur(heart);
     fireEvent.focus(heart);
     expect(renderer.plays).toHaveLength(3);
-    expect(renderer.plays[2]!.req.loop).toBe(true);
+    expect(renderer.plays[2]!.req.loop).toBe(false);
     fireEvent.blur(heart);
     expect(renderer.plays[2]!.stop).toHaveBeenCalledTimes(1);
     expect(act).not.toHaveBeenCalled();
@@ -597,10 +649,12 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
     expect(smallOnPill()).toHaveLength(0);
   });
 
-  it('A3 not undone on REJECTED: the +1 goes, the play that was started keeps going', () => {
+  it('A3 not undone on REJECTED: the +1 goes, the play that was started keeps going', async () => {
     vi.useFakeTimers();
     withFiles();
-    const { lane, tap } = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })]);
+    const { lane, tap } = renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: HEART_KEY, count: 1 }]) })], undefined, true);
+    // The lane's start (its pull) is a few microtasks; the tap goes out in a batch after the 500 ms flush.
+    await vi.advanceTimersByTimeAsync(0);
     fireEvent.doubleClick(bubble());
     const heart = heartChoice();
     fireEvent.pointerDown(heart);
@@ -609,7 +663,11 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
     expect(tap).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('react-total').textContent).toBe('2');
     const play = smallOnPill()[0]!;
-    actReact(() => { lane.event({ type: 'ack', convId: 2, items: [{ clientReactId: 'r1', status: 'rejected', code: 'unknown_message' }] }); });
+    await vi.advanceTimersByTimeAsync(500);
+    await actReact(async () => {
+      lane.event({ type: 'ack', ack: { conv: 2, ids: ['r1'], status: 'OK', seqs: [], rejected: [{ client_react_id: 'r1', code: 'unknown_message' }] } });
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(screen.getByTestId('react-total').textContent).toBe('1');
     expect(play.stop).not.toHaveBeenCalled();
     expect(smallOnPill()).toHaveLength(1);
@@ -617,7 +675,7 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
 
   it('A8 shows sending… and no +1', () => {
     const storage = new Map<string, string>();
-    storage.set('pending_reacts:alice:d1', JSON.stringify([{ clientReactId: 'k1', convId: 2, serverId: 1, reactKey: 'heart', op: 'add', at: 0 }]));
+    storage.set('pending_reacts:alice:d1', JSON.stringify([{ clientReactId: 'k1', conv: 2, serverId: 1, emoji: 'heart', op: 'add', at: 0, seq: 1 }]));
     const lane = createPageReacts({
       storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v), removeItem: (k) => void storage.delete(k) },
       transmit: () => undefined, schedule: () => () => undefined, now: () => 0, newId: () => 'r1',
@@ -636,4 +694,69 @@ describe('v1/4 picker edges A0-A3 and sending… (A8)', () => {
     expect(screen.getByTestId('react-total').textContent).toBe('1');
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('sending');
   });
+});
+
+// The input machine of the diagram (I0-I7): hovering only shows things, a press is a tap or a long press, and anything that takes the
+// pointer away before 400 ms cancels it. Taps go through the round react button and its bar; the pill only shows and opens the dialog.
+describe('input machine I0-I7', () => {
+  const HEART_KEY = FRAME_REACTS[1]!.key;
+  const withFiles = () => {
+    for (const f of ['idle.webp', 'hover.json', 'center.json', 'effect.json', 'activate.json']) assets.urls.set(`${HEART_KEY}/${f}`, `/assets/${HEART_KEY}/${f}`);
+  };
+  const bubble = () => screen.getByTestId('chat-message').querySelector('.chat-bubble') as HTMLElement;
+  const advance = (ms: number) => actReact(() => { vi.advanceTimersByTime(ms); });
+  const chip = () => screen.getByRole('button', { name: /^Reactions:/ });
+  const wrap = () => screen.getByTestId('message-reacts');
+  const heartAndHaha = () => reacts([{ userId: 'tom', reactKey: 'heart', count: 2 }, { userId: 'tom', reactKey: 'haha', count: 1 }, { userId: 'huy', reactKey: 'heart', count: 1 }]);
+  const bigPlays = () => renderer.plays.filter((p) => p.req.size === 'big');
+  const smallOnPill = () => renderer.plays.filter((p) => p.req.file === 'center.json' && p.req.size === 'small' && p.onPill);
+
+  it('hover shows the reaction bar and never sends', () => {
+    vi.useFakeTimers();
+    const { act } = renderThread([message({ reacts: heartAndHaha() })], undefined, true);
+    fireEvent.pointerEnter(bubble(), { pointerType: 'mouse' });
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.pointerEnter(screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label }));
+    fireEvent.pointerEnter(chip());
+    advance(5_000);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('hover on an emoji plays its preview once', () => {
+    withFiles();
+    renderThread([message()]);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    const heart = screen.getByRole('menuitem', { name: FRAME_REACTS[1]!.label });
+    fireEvent.pointerEnter(heart);
+    const hover = renderer.plays.filter((p) => p.req.file === 'hover.json');
+    // The opening play was taken over by the pointer's: one play, and it does not loop.
+    expect(hover.at(-1)!.req.loop).toBe(false);
+    actReact(() => { hover.at(-1)!.finish('ended'); });
+    expect(renderer.plays.filter((p) => p.req.file === 'hover.json')).toHaveLength(hover.length);
+  });
+
+  it('the chip caps its sum at 99+ and shows no who list on hover; its name keeps the real numbers', () => {
+    renderThread([message({ reacts: reacts([{ userId: 'tom', reactKey: 'heart', count: 150 }, { userId: 'tom', reactKey: 'haha', count: 1 }, { userId: 'alice', reactKey: 'heart', count: 2 }]) })]);
+    fireEvent.pointerEnter(wrap(), { pointerType: 'mouse' });
+    fireEvent.pointerEnter(chip(), { pointerType: 'mouse' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(screen.getByTestId('react-total').textContent).toBe('99+');
+    expect(chip().getAttribute('aria-label')).toBe('Reactions: Heart 152, Haha 1');
+  });
+
+  it('a press, a click or a 400 ms hold on the chip or one of its icons sends nothing: a click opens the dialog', () => {
+    withFiles();
+    vi.useFakeTimers();
+    const { act } = renderThread([message({ reacts: heartAndHaha() })]);
+    const haha = chip().querySelector('[data-react-key="haha"]')!;
+    fireEvent.pointerDown(haha);
+    advance(2_000);
+    fireEvent.pointerUp(haha);
+    fireEvent.click(haha);
+    expect(act).not.toHaveBeenCalled();
+    expect(bigPlays()).toHaveLength(0);
+    expect(smallOnPill()).toHaveLength(0);
+    expect(screen.getByRole('dialog', { name: 'Reactions' })).toBeTruthy();
+  });
+
 });

@@ -16,8 +16,8 @@ var _ interface {
 // Range returns up to limit messages of conv with seq > fromSeq, oldest first: the read
 // behind SYNC (edge ⑭). It touches exactly one conversation's index range, never a scan.
 //
-// Each message also carries its reacts and reaction_revision (F8). The reacts are one index probe
-// per row (message_reactions' key).
+// Reactions are pulled from react_ops independently; history and getDifference carry only message
+// state, so a long reaction history never makes the message read proportional to its row count.
 func (s *Messages) Range(ctx context.Context, convID, fromSeq int64, limit int) ([]chat.Message, error) {
 	return queryFullMessages(ctx, s.p.pgx,
 		`WHERE conv_id = $1 AND server_id > $2 ORDER BY server_id LIMIT $3`, convID, fromSeq, limit)
@@ -41,33 +41,15 @@ type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// queryFullMessages selects messages (msgColumns) plus, per row, its reacts and its
-// reaction_revision. tail is the WHERE / ORDER BY / LIMIT over messages.
+// queryFullMessages selects messages (msgColumns). tail is the WHERE / ORDER BY / LIMIT over messages.
 func queryFullMessages(ctx context.Context, q querier, tail string, args ...any) ([]chat.Message, error) {
 	rows, err := q.Query(ctx,
-		`SELECT `+msgColumns+`,
-		        COALESCE((SELECT json_agg(json_build_object('u', r.user_id, 'k', r.react_key, 'n', r.count)
-		                                  ORDER BY r.user_id, r.react_key)
-		                   FROM message_reactions r
-		                  WHERE r.conv_id = messages.conv_id AND r.message_seq = messages.server_id), '[]'::json),
-		        reaction_revision
-		   FROM messages `+tail, args...)
+		`SELECT `+msgColumns+` FROM messages `+tail, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (chat.Message, error) {
-		var rev int64
-		var reacts []struct {
-			U string `json:"u"`
-			K string `json:"k"`
-			N int64  `json:"n"`
-		}
-		m, err := scanMessageWith(r, &reacts, &rev)
-		m.ReactionRevision = rev
-		for _, x := range reacts {
-			m.Reactions = append(m.Reactions, chat.Reaction{User: x.U, ReactKey: x.K, Count: x.N})
-		}
-		return m, err
+		return scanMessage(r)
 	})
 }
 

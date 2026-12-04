@@ -13,11 +13,12 @@ export interface UtilityLink<T> {
  * Forks a worker with a heap cap and hands it one MessagePort; everything after the first message rides
  * the port. A pathological input should OOM the worker, which its supervisor survives, not the machine.
  */
-export function spawnUtility<T>(opts: { modulePath: string; serviceName: string; maxOldSpaceMb: number; log: Logger; logPrefix: string }): UtilityLink<T> {
+export function spawnUtility<T>(opts: { modulePath: string; serviceName: string; maxOldSpaceMb: number; log: Logger; logPrefix: string; /** The child's environment; default: this process's. */ env?: Record<string, string | undefined> }): UtilityLink<T> {
   const child = utilityProcess.fork(opts.modulePath, [], {
     serviceName: opts.serviceName,
     execArgv: [`--max-old-space-size=${opts.maxOldSpaceMb}`],
     stdio: 'inherit',
+    ...(opts.env && { env: opts.env as NodeJS.ProcessEnv }),
   });
   // Electron documents a FatalError 'error' event, and an 'error' emitted with no listener throws in main.
   // (Measured on 44.4.5/macOS: a heap-cap OOM arrives only as exit code 5, which the supervisor handles.)

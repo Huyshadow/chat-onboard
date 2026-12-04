@@ -32,11 +32,10 @@ const OutboxLease = 30 * time.Second
 // maxLastError caps the text kept in outbox.last_error so one huge error can't bloat the row.
 const maxLastError = 500
 
-// claimed is one outbox row a sweeper holds a lease on: the message (or, for a react row, the
-// react update) to deliver, the row's key and the token that proves the lease at delete time.
+// claimed is one outbox row a sweeper holds a lease on: the message to deliver, the row's key and
+// the token that proves the lease at delete time.
 type claimed struct {
 	msg   chat.Message
-	react *chat.ReactPush // set when the row is a react row
 	kind  string
 	rev   int64
 	token uuid.UUID
@@ -64,21 +63,13 @@ type claimed struct {
 // Returns how many rows were delivered and deleted by this call.
 func (p *Pool) ClaimStale(ctx context.Context, olderThan time.Duration, limit int, fn func(chat.Message) error) (int, error) {
 	return p.ClaimOutbox(ctx, olderThan, limit, func(o appdelivery.Outboxed) error {
-		if o.React != nil {
-			return errNotAMessage
-		}
 		return fn(o.Msg)
 	})
 }
 
-// errNotAMessage backs off a react row when a message-only caller claimed it: never delivered as
-// the message it is about, never dropped.
-var errNotAMessage = errors.New("outbox row is a react update; ClaimOutbox delivers it")
-
-// ClaimOutbox is ClaimStale for every kind of row: each claimed row comes back as the message or
-// recall it stands for or, for a react row, as the react update at its rev with the message's full
-// reaction set and the tap. Each carries the members' ORIGINAL pts. The lease, token and back-off
-// rules are ClaimStale's.
+// ClaimOutbox is ClaimStale for the delivery port: each claimed row comes back as the message or
+// recall it stands for, carrying the members' ORIGINAL pts. Reactions have no outbox row since v10.
+// The lease, token and back-off rules are ClaimStale's.
 func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit int, fn func(appdelivery.Outboxed) error) (int, error) {
 	rows, err := p.pgx.Query(ctx,
 		`WITH claimed AS (
@@ -122,25 +113,9 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 	if err != nil {
 		return 0, err
 	}
-	var refs []reactRef
-	for _, c := range batch {
-		if c.kind == UpdateReact {
-			refs = append(refs, reactRef{c.msg.ConvID, c.msg.ServerID, c.rev})
-		}
-	}
-	payloads, err := reactPayloads(ctx, p.pgx, refs)
-	if err != nil {
-		return 0, err
-	}
 	for i := range batch {
 		c := &batch[i]
-		got := pts[updateKey{c.msg.ConvID, c.msg.ServerID, c.kind, c.rev}]
-		if c.kind == UpdateReact {
-			c.react = &chat.ReactPush{ConvID: c.msg.ConvID, Pts: got,
-				React: payloads[reactRef{c.msg.ConvID, c.msg.ServerID, c.rev}]}
-		} else {
-			c.msg.Pts = got
-		}
+		c.msg.Pts = pts[updateKey{c.msg.ConvID, c.msg.ServerID, c.kind, c.rev}]
 	}
 	return p.deliverClaimed(ctx, batch, fn)
 }
@@ -149,7 +124,7 @@ func (p *Pool) ClaimOutbox(ctx context.Context, olderThan time.Duration, limit i
 func (p *Pool) deliverClaimed(ctx context.Context, batch []claimed, fn func(appdelivery.Outboxed) error) (int, error) {
 	done := 0
 	for _, c := range batch {
-		if ferr := fn(appdelivery.Outboxed{Msg: c.msg, React: c.react}); ferr != nil {
+		if ferr := fn(appdelivery.Outboxed{Msg: c.msg}); ferr != nil {
 			// Back off this row (1s, 2s, … capped at 30s, plus up to 1s of jitter so rows that
 			// failed together don't all come due together) so it can't hog the head of every
 			// sweep while newer rows wait (review 2, finding #7). The lease is dropped so the
@@ -216,6 +191,15 @@ func (p *Pool) OutboxSize(ctx context.Context) (int64, error) {
 	var n int64
 	err := p.pgx.QueryRow(ctx, `SELECT count(*) FROM outbox`).Scan(&n)
 	return n, err
+}
+
+// OutboxBacklog is OutboxSize plus the age in ms of the oldest waiting row (0 when empty): the
+// outbox_backlog_age_ms gauge. Size says how much is stuck, age says for how long; an old row in a
+// small outbox is a sweeper that cannot deliver one conversation, which the count alone hides.
+func (p *Pool) OutboxBacklog(ctx context.Context) (n, ageMs int64, err error) {
+	err = p.pgx.QueryRow(ctx, `SELECT count(*),
+		COALESCE((EXTRACT(EPOCH FROM now() - min(created_at)) * 1000)::bigint, 0) FROM outbox`).Scan(&n, &ageMs)
+	return n, ageMs, err
 }
 
 // OutboxBatcher groups successful fast-path deliveries into cleanup transactions. Hints are

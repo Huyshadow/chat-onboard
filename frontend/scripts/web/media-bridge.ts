@@ -20,6 +20,7 @@ export interface MediaBridge {
 const MAX_SYNC_REPLY = 4 * 1024 * 1024;
 /** Ids and pts of at most 15 digits: all below Number.MAX_SAFE_INTEGER, so Number() never rounds one. */
 const DIGITS = /^\d{1,15}$/;
+const SAFE_CURSOR = /^\d{1,16}$/;
 /** A react key as the server makes them (builtins' names, custom `c<hex>`); the list is comma-separated, ≤ 500 of them. */
 const REACT_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 const REACT_KEYS = /^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,499}$/;
@@ -29,7 +30,8 @@ const SYNC_STATUS = new Set([400, 401, 403, 404]);
 /** The chunk size ceiling the media client accepts from the service (`chunk_size`); no chunk the page sends is bigger. */
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
 const MAX_START_BYTES = 16 * 1024;
-const MAX_JSON_REPLY = 4_096;
+/** The service's JSON answers: a 422/403 body, a catalogue page, and a react log page (500 rows of about 120 bytes is 60 KB). */
+const MAX_JSON_REPLY = 1024 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/i;
 const RANGE = /^bytes=(\d+-\d*|-\d+)$/;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -141,13 +143,13 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
    * v1/5: POST /reacts/custom and DELETE /reacts/{key}, with the session's identity. A 422 is an answer (rejected, with
    * its reason), so its body passes on like a 200's.
    */
-  async function reactWrite(req: http.IncomingMessage, res: http.ServerResponse, path: string, method: 'POST' | 'DELETE', cookies: BridgeRequest) {
+  async function reactWrite(req: http.IncomingMessage, res: http.ServerResponse, path: string, method: 'POST' | 'DELETE', cookies: BridgeRequest, limit = MAX_START_BYTES) {
     if (deps.base === null) return send(res, unavailable());
     const who = await identify(cookies);
     if ('status' in who) return send(res, who);
     let body: string | undefined;
     if (method === 'POST') {
-      const raw = await readBody(req, MAX_START_BYTES);
+      const raw = await readBody(req, limit);
       if (raw === null) return tooLarge(res, who.cookies);
       body = raw.toString('utf8');
     }
@@ -260,6 +262,14 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
         if (DIGITS.test(since) && (keys === null || REACT_KEYS.test(keys))) path = `/reacts?since_rev=${Number(since)}${keys === null ? '' : `&keys=${keys}`}`;
       } else if (route === '/api/reacts/custom' && req.method === 'POST') {
         return reactWrite(req, res, '/reacts/custom', 'POST', cookies);
+      } else if (route === '/api/reacts/log') {
+        // v11: the receiver's, the sender's (for its own taps) and the scheduled sync's pull of a chat's react log; the core checks every limit.
+        const conv = target.searchParams.get('conv') ?? '';
+        const since = target.searchParams.get('since') ?? '';
+        const limit = target.searchParams.get('limit');
+        if (DIGITS.test(conv) && SAFE_CURSOR.test(since) && Number.isSafeInteger(Number(since)) && (limit === null || DIGITS.test(limit))) {
+          path = `/reacts/log?conv=${Number(conv)}&since=${Number(since)}${limit === null ? '' : `&limit=${Number(limit)}`}`;
+        }
       } else if (route.startsWith('/api/reacts/')) {
         const key = route.slice('/api/reacts/'.length);
         if (req.method === 'DELETE') return REACT_KEY.test(key) ? reactWrite(req, res, `/reacts/${key}`, 'DELETE', cookies) : send(res, fail(400, 'bad_request'));

@@ -103,7 +103,22 @@ func TestOldFramesRejected(t *testing.T) {
 	bob.expect(proto.Pong, &struct{}{})
 }
 
-// TestHelloVersionRange: only protocol v5 is spoken; v4 and v6 are refused with bad_request.
+// TestHelloV10IsRejected checks the version gate before auth or a core call.
+func TestHelloV10IsRejected(t *testing.T) {
+	server := New(Config{AuthSecret: []byte("test-only")})
+	conn, peer := net.Pipe()
+	t.Cleanup(func() { conn.Close() })
+	go server.handle(context.Background(), peer)
+	c := &client{t: t, conn: conn}
+	c.write(proto.Hello, proto.HelloMsg{V: 10, User: "alice", Device: "phone"})
+	var e proto.ErrorMsg
+	c.expect(proto.Error, &e)
+	if e.Code != proto.CodeBadRequest {
+		t.Fatalf("v10 HELLO = %+v, want bad_request", e)
+	}
+}
+
+// TestHelloVersionRange: only the current protocol version is spoken; adjacent versions are refused with bad_request.
 func TestHelloVersionRange(t *testing.T) {
 	addr := startStack(t)
 	for _, v := range []int{proto.ProtocolVersion - 1, proto.ProtocolVersion + 1} {

@@ -1,0 +1,899 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reaction Observe</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Condensed:wght@400;500&family=Roboto+Mono:wght@400&display=swap">
+<style>
+  /* Layout: sticky app bar, then the ledger strip (the run's verdict), then two columns: one row per tap (main) | load and queues (rail).
+     Tokens follow ZaUI: Zalo Blue as the only accent, cool grays, white cards on a gray-15 canvas, status colors only for state. */
+  :root {
+    --bg: #EBEDEF; --surface: #FFFFFF; --surface-2: #F7F7F8; --pressed: #EBEDEF; --selected: #F0F7FF;
+    --ink: #0D0D0D; --ink-2: #6F7071; --ink-3: #909498; --divider: #EBEDEF; --border: #D3D6DA;
+    --brand: #0068FF; --brand-ink: #0068FF; --brand-soft: rgba(0, 104, 255, .12);
+    --ok: #269E54; --ok-bg: #E6FAED; --ok-ink: #1C7840;
+    --warn: #E8BA02; --warn-bg: #FFF8DB; --warn-ink: #0D0D0D;
+    --bad: #F50000; --bad-bg: #FFF0F0; --bad-ink: #AD0000;
+    --info-bg: #F0F7FF; --info-ink: #0045AD;
+    --shadow: 0 1px 2px rgba(20, 20, 21, .06), 0 1px 1px rgba(20, 20, 21, .09);
+    --font-sans: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --font-cond: "Roboto Condensed", "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    --font-mono: "Roboto Mono", ui-monospace, Menlo, Consolas, monospace;
+    --u1: 4px; --u2: 8px; --u3: 12px; --u4: 16px; --u6: 24px;
+    --r-sm: 8px; --r-md: 12px; --r-full: 9999px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #000000; --surface: #212121; --surface-2: #2E2E2E; --pressed: #3D3D3D; --selected: #002152;
+      --ink: #F7F7F8; --ink-2: #A9ADB2; --ink-3: #909498; --divider: #2E2E2E; --border: #3D3D3D;
+      --brand: #0068FF; --brand-ink: #5CA0FF; --brand-soft: rgba(92, 160, 255, .18);
+      --ok: #5ECC89; --ok-bg: rgba(94, 204, 137, .14); --ok-ink: #5ECC89;
+      --warn: #F7D14A; --warn-bg: rgba(247, 209, 74, .14); --warn-ink: #F7F7F8;
+      --bad: #FF5C5C; --bad-bg: rgba(255, 92, 92, .15); --bad-ink: #FF8F8F;
+      --info-bg: rgba(92, 160, 255, .14); --info-ink: #8FBFFF;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #000000; --surface: #212121; --surface-2: #2E2E2E; --pressed: #3D3D3D; --selected: #002152;
+    --ink: #F7F7F8; --ink-2: #A9ADB2; --ink-3: #909498; --divider: #2E2E2E; --border: #3D3D3D;
+    --brand: #0068FF; --brand-ink: #5CA0FF; --brand-soft: rgba(92, 160, 255, .18);
+    --ok: #5ECC89; --ok-bg: rgba(94, 204, 137, .14); --ok-ink: #5ECC89;
+    --warn: #F7D14A; --warn-bg: rgba(247, 209, 74, .14); --warn-ink: #F7F7F8;
+    --bad: #FF5C5C; --bad-bg: rgba(255, 92, 92, .15); --bad-ink: #FF8F8F;
+    --info-bg: rgba(92, 160, 255, .14); --info-ink: #8FBFFF;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 400 14px/18px var(--font-sans); -webkit-font-smoothing: antialiased; }
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+  button, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 1.5px solid var(--brand-ink); outline-offset: 2px; border-radius: var(--r-sm); }
+  svg.i { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .num { font-family: var(--font-cond); font-variant-numeric: tabular-nums; }
+
+  /* App bar */
+  .bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); border-bottom: 1px solid var(--divider); }
+  .bar-in { display: flex; flex-wrap: wrap; align-items: center; gap: var(--u2) var(--u4); padding-block: 10px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .brand { display: flex; align-items: center; gap: var(--u2); margin-right: var(--u2); }
+  .brand .mark { width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--brand); color: #fff; display: grid; place-items: center; }
+  .brand .mark svg { width: 16px; height: 16px; }
+  .brand h1 { margin: 0; font: 500 18px/24px var(--font-sans); }
+  .field { display: flex; align-items: center; gap: var(--u2); min-width: 0; }
+  .field span { font: 400 12px/16px var(--font-sans); color: var(--ink-2); }
+  .field select { height: 32px; max-width: 260px; min-width: 0; padding: 0 28px 0 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
+    background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23909498' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;
+    appearance: none; font: 400 14px/18px var(--font-cond); text-overflow: ellipsis; }
+  .bar .end { margin-left: auto; display: flex; align-items: center; gap: var(--u2); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--r-full); font: 500 12px/16px var(--font-sans); background: var(--surface-2); color: var(--ink-2); }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+  .pill[data-mode="live"] { background: var(--ok-bg); color: var(--ok-ink); } .pill[data-mode="live"] .dot { background: var(--ok); }
+  .pill[data-mode="sample"] { background: var(--info-bg); color: var(--info-ink); } .pill[data-mode="sample"] .dot { background: var(--brand-ink); }
+  .pill[data-mode="reconnecting"] { background: var(--warn-bg); color: var(--warn-ink); } .pill[data-mode="reconnecting"] .dot { background: var(--warn); }
+  .btn { height: 32px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--surface); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font: 500 14px/18px var(--font-sans); }
+  .btn:hover { background: var(--surface-2); } .btn:active { background: var(--pressed); }
+  .btn[aria-pressed="true"] { background: var(--selected); border-color: var(--brand-ink); color: var(--brand-ink); }
+
+  /* Page */
+  .page { display: grid; gap: var(--u3); padding-block: var(--u4) var(--u6);
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .note { display: flex; gap: var(--u2); align-items: flex-start; padding: 10px var(--u3); border-radius: var(--r-md); background: var(--info-bg); color: var(--info-ink); font: 400 13px/18px var(--font-sans); }
+  .note svg { margin-top: 2px; }
+  .note code { font-family: var(--font-mono); font-size: 12px; }
+  .card { background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow); min-width: 0; }
+  .card-h { display: flex; align-items: center; flex-wrap: wrap; gap: var(--u2) var(--u3); padding: var(--u3) var(--u4); border-bottom: 1px solid var(--divider); }
+  .card-h h2 { margin: 0; font: 500 15px/20px var(--font-sans); }
+  .card-h .sub { color: var(--ink-2); font: 400 12px/16px var(--font-sans); }
+
+  /* Ledger strip */
+  .ledger { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
+  .lc { padding: var(--u3) var(--u4); border-right: 1px solid var(--divider); display: grid; gap: 2px; align-content: start; min-width: 0; }
+  .lc:last-child { border-right: 0; }
+  .lc small { display: flex; align-items: center; gap: 4px; color: var(--ink-2); font: 400 12px/16px var(--font-sans); }
+  .lc b { font: 700 24px/30px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .lc b em { font: 400 13px/18px var(--font-cond); font-style: normal; color: var(--ink-2); margin-left: 2px; }
+  .lc .hint { font: 400 12px/16px var(--font-cond); color: var(--ink-2); }
+  .lc.ok small svg { color: var(--ok); }
+  .lc.bad { background: var(--bad-bg); } .lc.bad small, .lc.bad b { color: var(--bad-ink); }
+  .lc.warn { background: var(--warn-bg); } .lc.warn small svg { color: var(--warn); }
+  .lc:first-child { border-radius: var(--r-md) 0 0 var(--r-md); } .lc:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; }
+  .meter { height: 4px; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; margin-top: 4px; }
+  .meter i { display: block; height: 100%; background: var(--brand); border-radius: var(--r-full); }
+  .lc.bad .meter i { background: var(--bad); } .lc.warn .meter i { background: var(--warn); }
+
+  .cols { display: flex; flex-direction: column; gap: var(--u3); min-width: 0; }
+  .rail { display: flex; flex-direction: column; gap: var(--u3); min-width: 0; }
+
+  /* Tap list */
+  .seg { display: inline-flex; padding: 2px; background: var(--surface-2); border-radius: var(--r-sm); gap: 2px; }
+  .seg button { border: 0; background: transparent; height: 28px; padding: 0 10px; border-radius: 6px; cursor: pointer; font: 500 13px/18px var(--font-sans); color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
+  .seg button .n { font: 500 12px/16px var(--font-cond); color: var(--ink-3); }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+  .seg button[data-f="problems"] .n.hot { color: #fff; background: var(--bad); border-radius: var(--r-full); padding: 0 6px; }
+  .card-h .end { margin-left: auto; display: flex; gap: var(--u2); align-items: center; }
+  /* The tap list scrolls inside its card at a fixed height, so a long run never pushes Load and the rest down the page. */
+  .list { height: clamp(320px, 60vh, 720px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+  .list::-webkit-scrollbar { width: 10px; }
+  .list::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--r-full); border: 2px solid var(--surface); }
+  .list::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
+  .row { display: grid; grid-template-columns: 112px 92px minmax(120px, 168px) minmax(0, 1fr) 64px 16px; gap: var(--u3); align-items: center;
+    padding: 10px var(--u4); border-bottom: 1px solid var(--divider); cursor: pointer; position: relative; }
+  .row:hover { background: var(--surface-2); }
+  .row::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: transparent; }
+  .row.bad { background: var(--bad-bg); } .row.bad::before { background: var(--bad); }
+  .row.warn::before { background: var(--warn); }
+  .row.bad:hover { background: color-mix(in srgb, var(--bad-bg) 70%, var(--surface-2)); }
+  .row[aria-expanded="true"] { background: var(--selected); }
+  .row .time { font: 400 12px/16px var(--font-cond); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .what { display: flex; align-items: center; gap: var(--u2); min-width: 0; }
+  .what .emo { font-size: 18px; line-height: 1; width: 22px; text-align: center; }
+  .what .txt { min-width: 0; display: grid; }
+  .what .txt b { font: 500 13px/16px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .what .txt span { font: 400 12px/16px var(--font-mono); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .total { font: 500 13px/18px var(--font-cond); text-align: right; font-variant-numeric: tabular-nums; }
+  .chev { color: var(--ink-3); transition: transform .15s ease-out; }
+  .row[aria-expanded="true"] .chev { transform: rotate(90deg); }
+
+  .tag { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--r-full); font: 500 12px/16px var(--font-cond); white-space: nowrap; justify-self: start; }
+  .tag.ok { background: var(--ok-bg); color: var(--ok-ink); }
+  .tag.warn { background: var(--warn-bg); color: var(--warn-ink); } .tag.warn svg { color: var(--warn); }
+  .tag.bad { background: var(--bad); color: #fff; }
+  .tag.info { background: var(--info-bg); color: var(--info-ink); }
+  .tag.neutral { background: var(--surface-2); color: var(--ink-2); }
+
+  /* Stage timeline: 6 fixed stages, the time between each pair on the line between them */
+  .tl { display: grid; grid-template-columns: auto minmax(24px, 1fr) auto minmax(24px, 1fr) auto minmax(24px, 1fr) auto minmax(24px, 1fr) auto minmax(24px, 1fr) auto; align-items: start; min-width: 0; }
+  .st { display: grid; justify-items: center; gap: 3px; }
+  .st i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border); background: var(--surface); }
+  .st small { font: 400 11px/14px var(--font-cond); color: var(--ink-3); white-space: nowrap; }
+  .st.done i { background: var(--brand); border-color: var(--brand); } .st.done small { color: var(--ink-2); }
+  .st.warn i { background: var(--warn); border-color: var(--warn); } .st.warn small { color: var(--ink); font-weight: 500; }
+  .st.bad i { background: var(--surface); border-color: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
+  .st.bad small { color: var(--bad-ink); font-weight: 500; }
+  .st.skip i { border-style: dashed; border-color: var(--brand-ink); } .st.skip small { color: var(--info-ink); }
+  .st.wait i { animation: pulse 1.2s ease-in-out infinite; border-color: var(--brand-ink); }
+  .gap { position: relative; height: 12px; min-width: 0; }
+  .gap::before { content: ""; position: absolute; left: 2px; right: 2px; top: 5px; height: 2px; border-radius: 1px; background: var(--border); }
+  .gap.done::before { background: var(--brand); opacity: .55; }
+  .gap.slow::before { background: var(--warn); opacity: 1; }
+  .gap em { position: absolute; left: 0; right: 0; top: 15px; text-align: center; font: 400 11px/14px var(--font-cond); font-style: normal; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gap.slow em { color: var(--ink); font-weight: 500; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 4px var(--brand-soft); } }
+  @media (prefers-reduced-motion: reduce) { .st.wait i { animation: none; } .chev { transition: none; } }
+
+  .raw { grid-column: 1 / -1; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); margin-top: var(--u2); overflow: hidden; cursor: auto; }
+  .raw .why { padding: var(--u2) var(--u3); font: 400 13px/18px var(--font-sans); border-bottom: 1px solid var(--divider); display: flex; gap: var(--u2); align-items: flex-start; }
+  .raw .why.bad { color: var(--bad-ink); } .raw .why.warn svg { color: var(--warn); } .raw .why.info { color: var(--info-ink); }
+  .raw .why svg { margin-top: 2px; }
+  .ev { display: grid; grid-template-columns: 92px 120px 150px minmax(0, 1fr); gap: var(--u2); padding: 5px var(--u3); border-bottom: 1px solid var(--divider); font: 400 12px/16px var(--font-mono); }
+  .ev:last-child { border-bottom: 0; }
+  .ev .t { color: var(--ink-2); font-family: var(--font-cond); font-variant-numeric: tabular-nums; }
+  .ev .d { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ev .n { font-weight: 500; color: var(--ink); }
+  .ev .f { min-width: 0; overflow-wrap: anywhere; color: var(--ink-2); }
+  .ev .f b { font-weight: 400; color: var(--ink); }
+  .ev.bad { background: var(--bad-bg); } .ev.bad .n { color: var(--bad-ink); }
+  .empty { padding: var(--u6) var(--u4); text-align: center; color: var(--ink-2); font: 400 14px/20px var(--font-sans); }
+  .more { padding: var(--u2) var(--u4); color: var(--ink-3); font: 400 12px/16px var(--font-sans); text-align: center; }
+
+  /* Rail tiles */
+  /* As many columns as fit: two on a phone, a full row on a wide screen. Each tile draws its right and bottom
+     divider and overlaps the edge by 1px, so the last column's and last row's dividers are clipped away. */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); overflow: hidden; border-radius: 0 0 var(--r-md) var(--r-md); }
+  .tile { padding: var(--u3) var(--u4); border-right: 1px solid var(--divider); border-bottom: 1px solid var(--divider); margin: 0 -1px -1px 0; min-width: 0; display: grid; gap: 2px; }
+  .tile small { color: var(--ink-2); font: 400 12px/16px var(--font-sans); display: flex; align-items: center; gap: 4px; }
+  .tile b { font: 500 20px/26px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .tile b em { font: 400 12px/16px var(--font-cond); font-style: normal; color: var(--ink-2); margin-left: 2px; }
+  .tile b.na { color: var(--ink-3); font-weight: 400; }
+  .tile.warn small svg { color: var(--warn); } .tile.bad b { color: var(--bad-ink); } .tile.bad small svg { color: var(--bad); }
+  .spark { display: block; width: 100%; height: 26px; margin-top: 2px; }
+  .spark .ln { fill: none; stroke: var(--brand-ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .spark .ar { fill: var(--brand-soft); stroke: none; }
+  .tile.warn .spark .ln { stroke: var(--warn); } .tile.bad .spark .ln { stroke: var(--bad); }
+  .tile .range { font: 400 11px/14px var(--font-cond); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .tiles.stale .tile b, .tiles.stale .spark { opacity: .4; }
+  .card-h .sub.stale { color: var(--warn-ink); background: var(--warn-bg); padding: 1px var(--u2); border-radius: var(--r-full); }
+  /* Events received: one group per family, a bar per event scaled to the busiest event of its family */
+  .card-h .total { margin-left: auto; color: var(--ink-2); font: 400 12px/16px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .fam { padding: var(--u2) var(--u4) var(--u3); border-bottom: 1px solid var(--divider); }
+  .fam:last-child { border-bottom: 0; }
+  .fam-h { display: flex; align-items: baseline; gap: var(--u2); margin-bottom: var(--u1); }
+  .fam-h b { font: 500 12px/16px var(--font-sans); letter-spacing: .02em; text-transform: uppercase; color: var(--ink-2); }
+  .fam-h span { margin-left: auto; font: 500 12px/16px var(--font-cond); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .cnt { display: grid; grid-template-columns: minmax(0, 1fr) 52px; align-items: center; gap: var(--u3); height: 26px; }
+  .cnt .nm { position: relative; min-width: 0; height: 22px; display: flex; align-items: center; padding: 0 var(--u2); border-radius: 6px; overflow: hidden; }
+  .cnt .nm i { position: absolute; inset: 0 auto 0 0; background: var(--brand-soft); border-radius: 6px; }
+  .cnt .nm span { position: relative; font: 400 12px/16px var(--font-mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cnt .nm span em { font-style: normal; color: var(--ink-3); }
+  .cnt b { text-align: right; font: 500 13px/16px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .cnt.bad .nm i { background: var(--bad-bg); } .cnt.bad b, .cnt.bad .nm span { color: var(--bad-ink); }
+  .cnt.warn .nm i { background: var(--warn-bg); }
+
+  /* Transport and errors: a summary strip, then a two-line feed */
+  .sys-sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--divider); }
+  .sys-sum div { padding: var(--u2) var(--u2) var(--u2) var(--u3); display: grid; gap: 0; border-right: 1px solid var(--divider); border-bottom: 1px solid var(--divider); min-width: 0; }
+  .sys-sum div:nth-child(4n) { border-right: 0; }
+  .sys-sum div:nth-last-child(-n+4) { border-bottom: 0; }
+  .sys-sum b { font: 500 18px/22px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .sys-sum small { color: var(--ink-2); font: 400 11px/14px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sys-sum .zero b { color: var(--ink-3); font-weight: 400; }
+  .sys-sum .bad b { color: var(--bad-ink); } .sys-sum .warn b::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); margin-left: 5px; vertical-align: 4px; }
+  .sysl { max-height: 360px; overflow: auto; }
+  .si { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 2px var(--u2); padding: var(--u2) var(--u4); border-bottom: 1px solid var(--divider); }
+  .si:last-child { border-bottom: 0; }
+  .si .i { width: 16px; height: 16px; margin-top: 2px; color: var(--ink-3); }
+  .si.ok .i { color: var(--ok); } .si.warn .i { color: var(--warn); } .si.bad .i { color: var(--bad); } .si.info .i { color: var(--brand-ink); }
+  .si.bad { background: var(--bad-bg); }
+  .si .l { font: 500 13px/20px var(--font-sans); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .si .l small { margin-left: var(--u2); padding: 1px 6px; border-radius: var(--r-full); background: var(--surface-2); color: var(--ink-2); font: 400 11px/16px var(--font-mono); }
+  .si .t { color: var(--ink-3); font: 400 12px/20px var(--font-cond); font-variant-numeric: tabular-nums; }
+  .si .f { grid-column: 2 / -1; color: var(--ink-2); font: 400 11px/16px var(--font-mono); overflow-wrap: anywhere; }
+  .si .f b { font-weight: 400; color: var(--ink); }
+  .sys-none { display: flex; align-items: center; gap: var(--u2); padding: var(--u4); color: var(--ink-2); font: 400 13px/18px var(--font-sans); }
+  .sys-none .i { width: 18px; height: 18px; color: var(--ok); }
+  .foot { color: var(--ink-3); font: 400 12px/16px var(--font-sans); }
+
+  @media (max-width: 760px) {
+    .row { grid-template-columns: auto minmax(0, 1fr) auto 16px; grid-template-areas: "s w tot c" "tl tl tl tl"; row-gap: var(--u2); }
+    .row > .tag { grid-area: s; } .row > .time { display: none; } .row > .what { grid-area: w; } .row > .total { grid-area: tot; } .row > .chev { grid-area: c; } .row > .tl { grid-area: tl; padding-bottom: 14px; }
+    .ev { grid-template-columns: 84px minmax(0, 1fr); } .ev .d { display: none; } .ev .f { grid-column: 1 / -1; }
+    .list { height: 70vh; }
+    .lc { border-right: 0; border-bottom: 1px solid var(--divider); }
+    .lc:first-child, .lc:last-child { border-radius: 0; }
+    .lc:last-child { grid-column: 1 / -1; border-bottom: 0; }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="bar-in">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg></span>
+      <h1>Reaction observe</h1>
+    </div>
+    <label class="field"><span>Device</span><select id="device"><option value="">All devices</option></select></label>
+    <label class="field"><span>Run</span><select id="run"><option value="">All runs</option></select></label>
+    <div class="end">
+      <button class="btn" id="pause" type="button" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg><span>Pause</span></button>
+      <span class="pill" id="conn" data-mode="connecting"><span class="dot"></span><span id="conn-t">Connecting</span></span>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <div class="note" id="sample-note" hidden>
+    <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+    <span>Sample data. The collector is not reachable from this page, so it plays a made-up two-device session with one of each problem. Run <code>pnpm observe</code> and open <code>http://127.0.0.1:7090/</code> to see your own events.</span>
+  </div>
+
+  <section class="card" aria-label="Run ledger"><div class="ledger" id="ledger"></div></section>
+
+  <div class="cols">
+    <section class="card" aria-labelledby="taps-h">
+      <div class="card-h">
+        <h2 id="taps-h">Taps</h2>
+        <span class="sub">One row per tap, from the tap to the paint on the other device. Select a row to see its events.</span>
+        <div class="end">
+          <div class="seg" role="group" aria-label="Show">
+            <button type="button" data-f="all" aria-pressed="true">All <span class="n" id="n-all">0</span></button>
+            <button type="button" data-f="problems" aria-pressed="false">Problems <span class="n" id="n-problems">0</span></button>
+            <button type="button" data-f="inflight" aria-pressed="false">In flight <span class="n" id="n-inflight">0</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+    </section>
+
+    <aside class="rail">
+      <section class="card" aria-labelledby="load-h">
+        <div class="card-h"><h2 id="load-h">Load</h2><span class="sub" id="load-sub">last 60 samples</span></div>
+        <div class="tiles" id="load"></div>
+      </section>
+      <section class="card" aria-labelledby="q-h">
+        <div class="card-h"><h2 id="q-h">Queues and limits</h2></div>
+        <div class="tiles" id="queues"></div>
+      </section>
+      <section class="card" aria-labelledby="c-h">
+        <div class="card-h"><h2 id="c-h">Events received</h2><span class="total" id="counts-total"></span></div>
+        <div id="counts"></div>
+      </section>
+      <section class="card" aria-labelledby="s-h">
+        <div class="card-h"><h2 id="s-h">Transport and errors</h2><span class="total">newest first</span></div>
+        <div class="sys-sum" id="sys-sum"></div>
+        <div class="sysl" id="sys"></div>
+      </section>
+      <p class="foot">Lost, doubled and not-converged are estimated live from client events. The OKR ledger (<code>scripts/okr/ledger.mjs</code>) also reads the core logs and has the final word.</p>
+    </aside>
+  </div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var TAP_MAX = 500, SHOW_MAX = 200, LOST_MS = 10000, WINDOW_MS = 6000, SLOW_MS = 1000, SPARK_N = 60, STALE_MS = 10000;
+  var EMOJI = { like: '\u{1F44D}', love: '❤️', haha: '\u{1F606}', wow: '\u{1F62E}', sad: '\u{1F622}', angry: '\u{1F621}' };
+  var STAGES = [['tap', 'Tap'], ['sent', 'Sent'], ['ack', 'ACK'], ['signal', 'Signal'], ['pull', 'Pull'], ['paint', 'Paint']];
+  var ICON = {
+    ok: '<path d="M20 6 9 17l-5-5"/>',
+    warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h16.9a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    bad: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    wait: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    neutral: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
+    chev: '<path d="m9 18 6-6-6-6"/>'
+  };
+  function icon(k) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + ICON[k] + '</svg>'; }
+
+  var taps = new Map();            // op_id -> tap
+  var byMsg = new Map();           // run, conversation and message -> signal, paint and skip records
+  var SKEW_MS = 1000;              // a receiver record older than its tap by more than this belongs to something else
+  var pulls = new Map();           // device -> [{t, ev}] (pull_start and pull_end)
+  var perf = {};                   // device -> {cur, hist: {key: number[]}}
+  var sys = [];                    // the newest events that are not about one tap: {t, dev, run, ev}
+  var SYS_EVENTS = { 'error': 1, 'ws.connect': 1, 'ws.disconnect': 1, 'offline.enter': 1, 'offline.exit': 1, 'replay': 1, 'react.resync_required': 1, 'react.diverged': 1, 'longtask': 1 };
+  var SYS_BAD = { 'error': 1, 'react.diverged': 1 }, SYS_WARN = { 'react.resync_required': 1, 'offline.enter': 1, 'ws.disconnect': 1, 'longtask': 1 };
+  var SYS_MAX = 200;
+  // "Events received" groups: where on the path an event sits. An event not listed goes to Other.
+  var FAMILIES = [
+    ['Send', ['react.tap', 'react.coalesced', 'react.merged_away', 'react.sent', 'react.acked', 'react.refused', 'react.latency', 'resend']],
+    ['Sync', ['react.signal_recv', 'react.signal_skipped', 'react.pull_start', 'react.pull_end', 'react.verify', 'react.converged', 'react.diverged', 'react.resync_required', 'react.restore', 'react.clear_mismatch', 'apply.batch', 'ui.recv']],
+    ['Animation', ['anim.start', 'anim.end', 'worker.render', 'react.effect_play']],
+    ['UI', ['ui.click', 'ui.open_conv', 'ui.send', 'chat_list.update']],
+    ['Transport', ['ws.connect', 'ws.disconnect', 'offline.enter', 'offline.exit', 'replay']],
+    ['Health', ['perf.sample', 'longtask', 'error', 'observe.refused']]
+  ];
+  var FAMILY_OF = {}; FAMILIES.forEach(function (f) { f[1].forEach(function (n) { FAMILY_OF[n] = f[0]; }); });
+  // "Transport and errors": a plain label and a level per event; the summary strip shows these, in this order.
+  var SYS_INFO = {
+    'ws.connect': ['Connected', 'ok'], 'ws.disconnect': ['Disconnected', 'warn'], 'offline.enter': ['Went offline', 'warn'],
+    'offline.exit': ['Back online', 'ok'], 'replay': ['Replayed queue', 'info'], 'longtask': ['Long task', 'warn'],
+    'react.resync_required': ['Resync required', 'warn'], 'error': ['Error', 'bad'], 'react.diverged': ['Diverged', 'bad']
+  };
+  var SYS_SUMMARY = [['ws.connect', 'Connects'], ['ws.disconnect', 'Drops'], ['offline.enter', 'Offline'], ['replay', 'Replays'],
+    ['longtask', 'Long tasks'], ['react.resync_required', 'Resyncs'], ['error', 'Errors'], ['react.diverged', 'Diverged']];
+  var counts = {};
+  var filter = 'all', expanded = new Set(), paused = false, mode = 'connecting';
+  var deviceSel = document.getElementById('device'), runSel = document.getElementById('run');
+
+  function $(id) { return document.getElementById(id); }
+  function has(v) { return typeof v === 'number' && isFinite(v); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  // The client's own clock: the sink posts in batches, so the collector's arrival time would collapse a tap's stages into one instant.
+  function tsOf(ev) { return (ev.ts_client && ev.ts_client.wall) || ev.ts_server || Date.now(); }
+  function clock(t) { var d = new Date(t); return d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0'); }
+  function ms(v) { if (!has(v)) return ''; if (v === Infinity) return '> 6 s'; return v < 1000 ? Math.round(v) + ' ms' : (v / 1000).toFixed(v < 10000 ? 1 : 0) + ' s'; }
+  function opsOf(v) { return (Array.isArray(v) ? v : String(v == null ? '' : v).split(',')).map(String).filter(Boolean); }
+  function pairsOf(v) { return (Array.isArray(v) ? v : []).filter(function (p) { return Array.isArray(p) && has(p[0]) && has(p[1]); }); }
+  function shortDev(d) { var m = String(d).match(/^([a-z]+)-([0-9a-f]{4})/i); return m ? m[1] + '-' + m[2] : String(d).slice(0, 14); }
+  function addOption(sel, value) {
+    for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === value) return;
+    var o = document.createElement('option'); o.value = value; o.textContent = value; sel.appendChild(o);
+  }
+  // Devices for the picker: short id and tap count, newest first, only the selected run's. Web clients get a new id per run.
+  var devices = new Map(), devicesDirty = false; // id -> {taps, last, runs: Set}
+  function seen(dev, ev, t) {
+    var d = devices.get(dev);
+    if (!d) devices.set(dev, d = { taps: 0, last: 0, runs: new Set() });
+    if (ev.run_id) d.runs.add(ev.run_id);
+    if (ev.event === 'react.tap') d.taps++;
+    if (t > d.last) d.last = t;
+    devicesDirty = true;
+  }
+  function renderDevices() {
+    if (!devicesDirty) return;
+    devicesDirty = false;
+    var run = runSel.value, pick = deviceSel.value, ids = [];
+    devices.forEach(function (d, id) { if (!run || d.runs.has(run) || id === pick) ids.push(id); });
+    ids.sort(function (a, b) { return devices.get(b).last - devices.get(a).last; });
+    var html = '<option value="">All devices (' + ids.length + ')</option>' + ids.map(function (id) {
+      var n = devices.get(id).taps;
+      return '<option value="' + esc(id) + '" title="' + esc(id) + '">' + esc(shortDev(id)) + ' \u00B7 ' + n + ' tap' + (n === 1 ? '' : 's') + '</option>';
+    }).join('');
+    if (deviceSel.innerHTML !== html) { deviceSel.innerHTML = html; deviceSel.value = pick; }
+  }
+  function msgKey(run, conv, msg) { return JSON.stringify([run || '', conv, msg]); }
+  function pushMsg(rec) {
+    var ev = rec.ev;
+    if (!has(ev.msg_id)) return;
+    var key = msgKey(ev.run_id, ev.conv_id, ev.msg_id), a = byMsg.get(key);
+    if (!a) byMsg.set(key, a = []);
+    a.push(rec);
+    if (a.length > 400) a.shift();
+  }
+
+  // ---- ingest ----
+  function onEvent(ev) {
+    var dev = ev.device_id || ev.session_id || 'unknown', t = tsOf(ev), tap;
+    if (ev.device_id) seen(dev, ev, t); // a click on the login screen has only a session id: not a device
+    if (ev.run_id) addOption(runSel, ev.run_id);
+    counts[ev.event] = (counts[ev.event] || 0) + 1;
+    switch (ev.event) {
+      case 'perf.sample': mergePerf(dev, ev); break;
+      case 'react.tap':
+        tap = taps.get(ev.op_id);
+        if (!tap) {
+          tap = { op: ev.op_id, dev: dev, run: ev.run_id || '', conv: ev.conv_id, msg: has(ev.msg_id) ? ev.msg_id : null, emoji: ev.emoji_id || '', action: ev.action || 'add',
+            t0: t, sent: null, sends: 0, ack: null, retries: 0, revs: new Set(), merged: false, rejected: '', evs: [] };
+          taps.set(ev.op_id, tap);
+          if (taps.size > TAP_MAX) { var first = taps.keys().next().value; taps.delete(first); expanded.delete(first); }
+        }
+        tap.evs.push({ t: t, dev: dev, ev: ev });
+        break;
+      case 'react.sent':
+        opsOf(ev.op_ids).forEach(function (op) { var x = taps.get(op); if (!x) return; x.evs.push({ t: t, dev: dev, ev: ev }); if (x.sent === null) x.sent = t; x.sends++; });
+        break;
+      case 'react.acked':
+        opsOf(ev.op_ids).forEach(function (op) {
+          var x = taps.get(op); if (!x) return;
+          x.evs.push({ t: t, dev: dev, ev: ev });
+          if (ev.status === undefined || ev.status === 'OK') {
+            var revs = pairsOf(ev.revs);
+            if (Array.isArray(ev.seqs)) {
+              var matched = ev.seqs.find(function (p) { return Array.isArray(p) && p[0] === op && has(p[1]); });
+              revs = matched ? revs.filter(function (p) { return p[1] === matched[1]; }) : [];
+            }
+            if (x.msg === null && revs.length) x.msg = revs[0][0];
+            revs.forEach(function (p) { if (p[0] === x.msg) x.revs.add(p[1]); });
+            if (x.ack === null) x.ack = t;
+          } else if (ev.status === 'RETRY') x.retries++;
+          else x.rejected = String(ev.status);
+        });
+        break;
+      case 'react.latency': case 'resend':
+        tap = taps.get(ev.op_id); if (tap) tap.evs.push({ t: t, dev: dev, ev: ev });
+        break;
+      case 'react.refused':
+        opsOf(ev.op_ids).forEach(function (op) { var x = taps.get(op); if (x) x.evs.push({ t: t, dev: dev, ev: ev }); });
+        break;
+      case 'react.merged_away':
+        tap = taps.get(ev.op_id); if (tap) { tap.merged = true; tap.evs.push({ t: t, dev: dev, ev: ev }); }
+        break;
+      case 'react.signal_recv': pushMsg({ kind: 'signal', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.converged': pushMsg({ kind: 'paint', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.signal_skipped': pushMsg({ kind: 'skip', dev: dev, rev: ev.rev, t: t, ev: ev }); break;
+      case 'react.diverged': pushMsg({ kind: 'diverged', dev: dev, rev: ev.server_rev, t: t, ev: ev }); break;
+      case 'react.pull_start': case 'react.pull_end':
+        var p = pulls.get(dev); if (!p) pulls.set(dev, p = []); p.push({ t: t, ev: ev }); if (p.length > 400) p.shift();
+        break;
+      default:
+    }
+    if (SYS_EVENTS[ev.event]) { sys.push({ t: t, dev: dev, run: ev.run_id || '', ev: ev }); if (sys.length > SYS_MAX) sys.shift(); }
+    schedule();
+  }
+
+  var PERF_KEYS = ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95', 'loop_lag_ms'];
+  function mergePerf(dev, ev) {
+    var s = perf[dev] || (perf[dev] = { dev: dev, cur: {}, hist: {}, at: 0 });
+    function put(k, v) { if (!has(v)) return; s.cur[k] = v; var h = s.hist[k] || (s.hist[k] = []); h.push(v); if (h.length > SPARK_N) h.shift(); }
+    PERF_KEYS.forEach(function (k) { put(k, ev[k]); });
+    if (ev.cpu) Object.keys(ev.cpu).forEach(function (k) { put('cpu_' + k, ev.cpu[k]); });
+    if (ev.dal_q) { put('dal_depth', ev.dal_q.depth); put('dal_oldest_ms', ev.dal_q.oldest_ms); }
+    if (ev.react_q) { put('rq_pending', ev.react_q.pending); put('rq_inflight', ev.react_q.inflight); }
+    if (ev.send_q) { put('sq_pending', ev.send_q.pending); put('sq_inflight', ev.send_q.inflight); if (has(ev.send_q.cap)) s.cur.sq_cap = ev.send_q.cap; }
+    // When the device sent it, not when it arrived: on connect the collector replays old events, and a device that closed
+    // minutes ago must not look live.
+    s.at = Math.max(s.at, tsOf(ev));
+  }
+
+  // ---- derive one tap's stages and verdict ----
+  function derive(x, now) {
+    var rev = x.revs.size ? Math.min.apply(null, Array.from(x.revs)) : null;
+    var devs = new Map(), extra = [];
+    var recs = (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).filter(function (r) { return r.t >= x.t0 - SKEW_MS; });
+    if (rev !== null) {
+      recs.forEach(function (r) {
+        if (!has(r.rev) || r.rev < rev || r.dev === x.dev) return; // the sender's own records are not convergence
+        var d = devs.get(r.dev); if (!d) devs.set(r.dev, d = {});
+        if (!d[r.kind] || r.t < d[r.kind].t) d[r.kind] = r;
+      });
+      devs.forEach(function (d, dev) {
+        if (!d.signal) return;
+        var list = pulls.get(dev) || [];
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].ev.event === 'react.pull_start' && list[i].t >= d.signal.t && sameChat(list[i].ev)) {
+            d.pull = list[i];
+            for (var j = i + 1; j < list.length; j++) if (list[j].ev.event === 'react.pull_end' && sameChat(list[j].ev)) { d.pullEnd = list[j]; break; }
+            break;
+          }
+        }
+      });
+    }
+    function sameChat(ev) { return (ev.run_id || '') === x.run && ev.conv_id === x.conv; }
+    var signalled = [], owed = [], painted = [], skipped = [];
+    devs.forEach(function (d, dev) {
+      if (!d.signal && !d.paint) return;
+      signalled.push(dev);
+      if (d.skip && !d.paint) { skipped.push(d); return; }
+      owed.push(d); if (d.paint) painted.push(d);
+    });
+    function minT(k) { var v = null; devs.forEach(function (d) { if (d[k] && (v === null || d[k].t < v)) v = d[k].t; }); return v; }
+    var st = { tap: x.t0, sent: x.sent, ack: x.ack, signal: minT('signal'), pull: minT('pull'), paint: null };
+    var convMs = null;
+    painted.forEach(function (d) { if (st.paint === null || d.paint.t > st.paint) st.paint = d.paint.t; var c = d.paint.ev.converge_ms; if (has(c) && (convMs === null || c > convMs)) convMs = c; });
+    var since = x.ack || x.t0;
+    var lost = x.ack === null && !x.merged && !x.rejected && now - x.t0 > LOST_MS;
+    var doubled = x.revs.size > 1;
+    var notConv = owed.length > painted.length && now - since > WINDOW_MS;
+    var slow = convMs !== null && convMs > SLOW_MS;
+    // A device that reported react.diverged for this message at (or past) this op's rev kept a state the server does not hold.
+    var diverged = recs.filter(function (r) { return r.kind === 'diverged' && (rev === null || r.rev >= rev); });
+    var inflight = !lost && !x.merged && !x.rejected && (x.ack === null || owed.length > painted.length && !notConv);
+
+    var v;
+    if (lost) v = { level: 'bad', label: 'Lost', why: 'Tapped ' + ms(now - x.t0) + ' ago and never got an OK ACK' + (x.sends ? ' (' + x.sends + ' send' + (x.sends > 1 ? 's' : '') + ')' : ', and was never sent') + '.' };
+    else if (doubled) v = { level: 'bad', label: 'Doubled', why: 'One op was committed at ' + x.revs.size + ' revs of message ' + x.msg + ' (' + Array.from(x.revs).join(', ') + ').' };
+    else if (diverged.length) v = { level: 'bad', label: 'Diverged', why: shortDev(diverged[0].dev) + ' still showed rev ' + diverged[0].ev.local_rev + ' of message ' + x.msg + ' after the server was at ' + diverged[0].ev.server_rev + ' (checked by a verify pull).' };
+    else if (notConv) v = { level: 'bad', label: 'Not converged', why: (owed.length - painted.length) + ' of ' + owed.length + ' signalled device' + (owed.length > 1 ? 's' : '') + ' did not paint rev ' + rev + ' within 6 s of the ACK.' };
+    else if (x.rejected) v = { level: 'warn', label: 'Rejected', why: 'The core answered ' + x.rejected + '.' };
+    else if (x.retries) v = { level: 'warn', label: 'Retried ×' + x.retries, why: 'The CS answered RETRY ' + x.retries + ' time' + (x.retries > 1 ? 's' : '') + ' before the OK ACK.' };
+    else if (slow) v = { level: 'warn', label: 'Slow', why: 'The other device painted ' + ms(convMs) + ' after the commit (over 1 s).' };
+    else if (x.merged) v = { level: 'neutral', label: 'Merged', why: 'The lane folded this op into a later one before sending, so it has no ACK of its own.' };
+    else if (inflight) v = { level: 'wait', label: 'In flight', why: '' };
+    else if (skipped.length && !owed.length) v = { level: 'info', label: 'Skipped', why: 'No pull was owed: ' + skipped.map(function (d) { return shortDev(d.skip.dev) + ' ' + (d.skip.ev.reason || ''); }).join(', ') + '.' };
+    else v = { level: 'ok', label: 'OK', why: '' };
+
+    // per-stage state for the timeline
+    var state = {};
+    STAGES.forEach(function (s) { state[s[0]] = st[s[0]] !== null ? 'done' : ''; });
+    if (x.merged) { state.sent = state.ack = 'skip'; }
+    if (lost) { if (!st.sent) state.sent = 'bad'; state.ack = 'bad'; }
+    else if (x.ack === null && !x.merged && !x.rejected) state[st.sent ? 'ack' : 'sent'] = 'wait';
+    if (x.rejected) state.ack = 'warn';
+    if (x.retries && st.ack) state.ack = 'warn';
+    if (doubled) state.ack = 'bad';
+    if (skipped.length && !owed.length && st.ack) { state.signal = 'done'; st.signal = skipped[0].skip.t; state.pull = state.paint = 'skip'; }
+    if (notConv) { state.paint = 'bad'; if (!st.signal) state.signal = 'bad'; else if (!st.pull) state.pull = 'bad'; }
+    else if (st.ack && owed.length > painted.length) state[st.pull ? 'paint' : st.signal ? 'pull' : 'signal'] = 'wait';
+    if (slow) state.paint = 'warn';
+
+    var last = st.paint || st.pull || st.signal || st.ack || st.sent;
+    var evs = x.evs.slice();
+    devs.forEach(function (d) { ['signal', 'skip', 'pull', 'pullEnd', 'paint'].forEach(function (k) { if (d[k]) evs.push({ t: d[k].t, dev: d[k].dev || d[k].ev.device_id, ev: d[k].ev }); }); });
+    evs.sort(function (a, b) { return a.t - b.t; });
+    return { x: x, st: st, state: state, v: v, rev: rev, owed: owed.length, painted: painted.length, total: last ? last - x.t0 : null, convMs: convMs, evs: evs,
+      lost: lost, doubled: doubled, notConv: notConv, retried: x.retries > 0, owedDevs: owed, applied: x.ack !== null && x.revs.size > 0 };
+  }
+
+  // ---- render ----
+  function pct(sorted, p) { if (!sorted.length) return null; return sorted[Math.max(0, Math.ceil(p / 100 * sorted.length) - 1)]; }
+  function lc(label, value, unit, cls, hint, meter) {
+    var ic = cls === 'bad' ? icon('bad') : cls === 'ok' ? icon('ok') : cls === 'warn' ? icon('warn') : '';
+    return '<div class="lc ' + (cls || '') + '"><small>' + ic + label + '</small><b>' + value + (unit ? '<em>' + unit + '</em>' : '') + '</b>' +
+      (hint ? '<span class="hint">' + hint + '</span>' : '') + (meter !== undefined ? '<div class="meter"><i style="width:' + Math.min(100, meter) + '%"></i></div>' : '') + '</div>';
+  }
+  function renderLedger(rows, now) {
+    var n = rows.length, applied = 0, lost = 0, doubled = 0, nc = 0, retried = 0, samples = [];
+    rows.forEach(function (r) {
+      if (r.applied) applied++; if (r.lost) lost++; if (r.doubled) doubled++; if (r.notConv) nc++; if (r.retried) retried++;
+      r.owedDevs.forEach(function (d) {
+        if (d.paint && has(d.paint.ev.converge_ms)) samples.push(d.paint.ev.converge_ms);
+        else if (r.notConv) samples.push(Infinity);
+      });
+    });
+    samples.sort(function (a, b) { return a - b; });
+    var p50 = pct(samples, 50), p95 = pct(samples, 95);
+    function zero(v) { return v > 0 ? 'bad' : 'ok'; }
+    function cv(v) { return v === null ? '–' : v === Infinity ? '&gt;6' : v < 1000 ? Math.round(v) : (v / 1000).toFixed(1); }
+    function cu(v) { return v === null ? '' : v === Infinity ? 's' : v < 1000 ? 'ms' : 's'; }
+    var p95cls = p95 === null ? '' : p95 === Infinity || p95 > WINDOW_MS ? 'bad' : p95 > SLOW_MS ? 'warn' : 'ok';
+    $('ledger').innerHTML =
+      lc('Taps', n, '', '', retried ? retried + ' retried' : 'no retries') +
+      lc('Applied', applied, '', '', n ? Math.round(applied / n * 100) + '% of taps' : '') +
+      lc('Lost', lost, '', zero(lost), 'no OK ACK in 10 s') +
+      lc('Doubled', doubled, '', zero(doubled), 'one op, two revs') +
+      lc('Not converged', nc, '', zero(nc), 'no paint in 6 s') +
+      lc('Converge p50', cv(p50), cu(p50), '', samples.length + ' device paints') +
+      lc('Converge p95', cv(p95), cu(p95), p95cls, 'window 6 s', p95 === null ? undefined : p95 === Infinity ? 100 : p95 / WINDOW_MS * 100);
+  }
+
+  function timeline(r) {
+    var h = [], prev = null;
+    STAGES.forEach(function (s, i) {
+      var k = s[0], t = r.st[k], cls = r.state[k] || '';
+      if (i > 0) {
+        var gap = t !== null && prev !== null && cls !== 'skip' ? t - prev : null;
+        var slow = gap !== null && gap > SLOW_MS;
+        // ACK and SIGNAL leave the server after the same commit, so another device's SIGNAL can land a few ms before this
+        // device's ACK: a negative gap is that overlap, not time running backwards.
+        var text = gap === null ? '' : gap < 0 ? '<em title="' + s[1] + ' came ' + ms(-gap) + ' before ' + STAGES[i - 1][1] + ' (both follow the same commit)">≈ 0</em>' : '<em>' + ms(gap) + '</em>';
+        h.push('<span class="gap ' + (gap !== null ? (slow ? 'slow' : 'done') : '') + '">' + text + '</span>');
+      }
+      var label = s[1];
+      if (k === 'paint' && r.owed > 1) label += ' ' + r.painted + '/' + r.owed;
+      if (cls === 'skip' && k !== 'sent' && k !== 'ack') label = k === 'pull' ? 'skip' : label;
+      h.push('<span class="st ' + cls + '" title="' + s[1] + (t !== null ? ' at ' + clock(t) : '') + '"><i></i><small>' + label + '</small></span>');
+      if (t !== null && cls !== 'skip') prev = t;
+    });
+    return '<div class="tl" aria-label="Stages">' + h.join('') + '</div>';
+  }
+  function fields(ev) {
+    var skip = { event: 1, event_id: 1, ts_client: 1, ts_server: 1, schema_version: 1, device_id: 1, session_id: 1, user_hash: 1, run_id: 1, app_version: 1, proto_version: 1, obs_event: 1 };
+    return Object.keys(ev).filter(function (k) { return !skip[k]; }).map(function (k) {
+      var v = ev[k]; if (v && typeof v === 'object') v = JSON.stringify(v);
+      return k + '=<b>' + esc(v) + '</b>';
+    }).join(' ');
+  }
+  function rawEvents(r) {
+    var why = r.v.why ? '<div class="why ' + r.v.level + '">' + icon(r.v.level === 'wait' ? 'wait' : r.v.level === 'neutral' ? 'info' : r.v.level) + '<span>' + esc(r.v.why) + '</span></div>' : '';
+    return '<div class="raw" role="region" aria-label="Events of this tap">' + why + r.evs.map(function (e) {
+      var bad = e.ev.status && e.ev.status !== 'OK';
+      return '<div class="ev' + (bad ? ' bad' : '') + '"><span class="t">' + clock(e.t) + '</span><span class="d" title="' + esc(e.dev) + '">' + esc(shortDev(e.dev)) + '</span><span class="n">' + esc(e.ev.event) + '</span><span class="f">' + fields(e.ev) + '</span></div>';
+    }).join('') + '</div>';
+  }
+  function row(r) {
+    var x = r.x, open = expanded.has(x.op);
+    var lvl = r.v.level, tagIcon = lvl === 'ok' ? 'ok' : lvl === 'bad' ? 'bad' : lvl === 'warn' ? 'warn' : lvl === 'info' ? 'info' : lvl === 'wait' ? 'wait' : 'neutral';
+    var emo = EMOJI[x.emoji] || '•';
+    var what = (x.action === 'remove' ? 'Remove ' : '') + (x.emoji || 'reaction') + ' on msg ' + (x.msg === null ? '?' : x.msg) + (r.rev !== null ? ' · rev ' + r.rev : '');
+    return '<div class="row ' + (lvl === 'bad' || lvl === 'warn' ? lvl : '') + '" data-op="' + esc(x.op) + '" role="button" tabindex="0" aria-expanded="' + open + '">' +
+      '<span class="tag ' + lvl + '">' + icon(tagIcon) + esc(r.v.label) + '</span>' +
+      '<span class="time">' + clock(x.t0) + '</span>' +
+      '<span class="what"><span class="emo" aria-hidden="true">' + emo + '</span><span class="txt"><b>' + esc(what) + '</b><span title="' + esc(x.op) + '">' + esc(x.op.slice(0, 8)) + ' · ' + esc(shortDev(x.dev)) + '</span></span></span>' +
+      timeline(r) +
+      '<span class="total">' + (r.total !== null ? ms(r.total) : '') + '</span>' +
+      '<span class="chev">' + icon('chev') + '</span>' +
+      (open ? rawEvents(r) : '') + '</div>';
+  }
+
+  function spark(arr) {
+    if (!arr || arr.length < 2) return '<svg class="spark" viewBox="0 0 120 26" aria-hidden="true"></svg>';
+    var lo = Math.min.apply(null, arr), hi = Math.max.apply(null, arr), span = hi - lo || 1, W = 120, H = 26, n = arr.length - 1;
+    var pts = arr.map(function (v, i) { return [(i / n) * W, H - 3 - ((v - lo) / span) * (H - 6)]; });
+    var line = pts.map(function (p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join('');
+    var area = line + 'L' + pts[pts.length - 1][0].toFixed(1) + ' ' + H + 'L' + pts[0][0].toFixed(1) + ' ' + H + 'Z';
+    return '<svg class="spark" viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true"><path class="ar" d="' + area + '"/><path class="ln" d="' + line + '"/></svg>';
+  }
+  function tile(s, key, label, unit, cls, digits, extra) {
+    var v = s.cur[key], hist = s.hist[key];
+    var shown = has(v) ? (digits === 0 ? Math.round(v) : Math.round(v * 10) / 10) : null;
+    var range = hist && hist.length > 1 ? 'min ' + fmt(Math.min.apply(null, hist), digits) + ' · max ' + fmt(Math.max.apply(null, hist), digits) : '';
+    var ic = cls === 'warn' ? icon('warn') : cls === 'bad' ? icon('bad') : '';
+    return '<div class="tile ' + (cls || '') + '" title="' + esc(label + (range ? ', ' + range : '')) + '"><small>' + ic + label + '</small>' +
+      '<b class="' + (shown === null ? 'na' : '') + '">' + (shown === null ? '–' : shown) + (shown !== null && unit ? '<em>' + unit + '</em>' : '') + (extra || '') + '</b>' +
+      spark(hist) + '<span class="range">' + (range || '&nbsp;') + '</span></div>';
+  }
+  function fmt(v, d) { return d === 0 ? Math.round(v) : Math.round(v * 10) / 10; }
+  function currentPerf() {
+    var dev = deviceSel.value;
+    if (dev) return perf[dev] || { cur: {}, hist: {} };
+    var best = null; Object.keys(perf).forEach(function (k) { if (!best || perf[k].at > best.at) best = perf[k]; });
+    return best || { cur: {}, hist: {} };
+  }
+  function ago(v) { var s = Math.round(v / 1000); return s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h'; }
+  function renderRail() {
+    var s = currentPerf(), c = s.cur, now = Date.now();
+    // A device that stopped sampling (closed, or a finished test) keeps its last numbers, greyed, with how long ago they were true.
+    var stale = s.at > 0 && now - s.at > STALE_MS;
+    var who = s.dev ? shortDev(s.dev) + ' · ' : '';
+    ['load', 'queues'].forEach(function (id) { $(id).classList.toggle('stale', stale); });
+    $('load-sub').textContent = who + (stale ? 'not live: last sample ' + ago(now - s.at) + ' ago' : 'last 60 samples');
+    $('load-sub').classList.toggle('stale', stale);
+    var fpsCls = has(c.fps) ? (c.fps < 30 ? 'bad' : c.fps < 50 ? 'warn' : '') : '';
+    $('load').innerHTML =
+      tile(s, 'cpu_main', 'CPU main', '%') + tile(s, 'cpu_renderer', 'CPU renderer', '%') +
+      tile(s, 'cpu_gpu', 'CPU GPU process', '%') + tile(s, 'cpu_workers', 'CPU workers', '%') +
+      tile(s, 'gpu_util', 'GPU use', '%', '', 0) + tile(s, 'fps', 'FPS', '', fpsCls, 0, has(c.fps_min) ? '<em>min ' + Math.round(c.fps_min) + '</em>' : '') +
+      tile(s, 'mem_mb', 'Memory', 'MB', '', 0) + tile(s, 'heap_mb', 'JS heap', 'MB', '', 0) +
+      tile(s, 'long_tasks', 'Long tasks', '/s', has(c.long_tasks) && c.long_tasks > 0 ? 'warn' : '', 0) +
+      tile(s, 'tap_to_paint_p95', 'Tap to paint p95', 'ms', has(c.tap_to_paint_p95) && c.tap_to_paint_p95 > 100 ? 'warn' : '', 0) +
+      tile(s, 'receive_p95', 'Receive p95', 'ms', has(c.receive_p95) && c.receive_p95 > 500 ? 'warn' : '', 0) +
+      tile(s, 'event_p95', 'Event p95', 'ms', '', 0) +
+      tile(s, 'loop_lag_ms', 'Loop lag', 'ms', has(c.loop_lag_ms) && c.loop_lag_ms > 200 ? 'bad' : has(c.loop_lag_ms) && c.loop_lag_ms > 50 ? 'warn' : '', 0);
+    var full = has(c.sq_pending) && has(c.sq_cap) && c.sq_pending >= c.sq_cap;
+    $('queues').innerHTML =
+      tile(s, 'rq_pending', 'React pending', '', '', 0) + tile(s, 'rq_inflight', 'React in flight', '', '', 0) +
+      tile(s, 'sq_pending', 'Send pending', '', full ? 'bad' : '', 0, has(c.sq_cap) ? '<em>/ ' + c.sq_cap + '</em>' : '') + tile(s, 'sq_inflight', 'Send in flight', '', '', 0) +
+      tile(s, 'dal_depth', 'DAL writes waiting', '', '', 0) + tile(s, 'dal_oldest_ms', 'DAL oldest wait', 'ms', has(c.dal_oldest_ms) && c.dal_oldest_ms > 200 ? 'warn' : '', 0);
+    renderCounts();
+  }
+
+  function renderCounts() {
+    var groups = {}, all = 0;
+    Object.keys(counts).forEach(function (k) { var f = FAMILY_OF[k] || 'Other'; (groups[f] || (groups[f] = [])).push(k); all += counts[k]; });
+    $('counts-total').textContent = all ? all.toLocaleString() + ' total' : '';
+    var order = FAMILIES.map(function (f) { return f[0]; }).concat(['Other']).filter(function (f) { return groups[f]; });
+    if (!order.length) { $('counts').innerHTML = '<div class="empty">No events yet.</div>'; return; }
+    $('counts').innerHTML = order.map(function (f) {
+      var names = groups[f].sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); });
+      var top = counts[names[0]], sum = names.reduce(function (s, k) { return s + counts[k]; }, 0);
+      return '<div class="fam"><div class="fam-h"><b>' + f + '</b><span>' + sum.toLocaleString() + '</span></div>' + names.map(function (k) {
+        var dot = k.indexOf('.'), name = dot > 0 ? '<em>' + esc(k.slice(0, dot + 1)) + '</em>' + esc(k.slice(dot + 1)) : esc(k);
+        var cls = SYS_BAD[k] ? ' bad' : SYS_WARN[k] ? ' warn' : '';
+        return '<div class="cnt' + cls + '" title="' + esc(k) + ': ' + counts[k] + '"><span class="nm"><i style="width:' + Math.max(2, Math.round(counts[k] / top * 100)) + '%"></i><span>' + name + '</span></span><b>' + counts[k].toLocaleString() + '</b></div>';
+      }).join('') + '</div>';
+    }).join('');
+  }
+
+  function renderSys(dev, run) {
+    var shown = sys.filter(function (e) { return (!dev || e.dev === dev) && (!run || e.run === run); }).slice(-30).reverse();
+    // The strip counts every such event received since the page opened (all devices and runs); the feed follows the filters.
+    $('sys-sum').innerHTML = SYS_SUMMARY.map(function (s) {
+      var n = counts[s[0]] || 0, lvl = SYS_INFO[s[0]][1];
+      var cls = n === 0 ? 'zero' : lvl === 'bad' ? 'bad' : lvl === 'warn' ? 'warn' : '';
+      return '<div class="' + cls + '" title="' + esc(s[0]) + '"><b>' + n.toLocaleString() + '</b><small>' + s[1] + '</small></div>';
+    }).join('');
+    $('sys').innerHTML = shown.length ? shown.map(function (e) {
+      var info = SYS_INFO[e.ev.event] || [e.ev.event, 'info'], lvl = info[1];
+      var ic = lvl === 'ok' ? 'ok' : lvl === 'bad' ? 'bad' : lvl === 'warn' ? 'warn' : 'info';
+      var f = fields(e.ev);
+      return '<div class="si ' + lvl + '">' + icon(ic) + '<span class="l" title="' + esc(e.ev.event) + '">' + esc(info[0]) + '<small title="' + esc(e.dev) + '">' + esc(shortDev(e.dev)) + '</small></span>' +
+        '<span class="t">' + clock(e.t) + '</span>' + (f ? '<span class="f">' + f + '</span>' : '') + '</div>';
+    }).join('') : '<div class="sys-none">' + icon('ok') + 'Nothing unusual yet: no errors, disconnects or divergences.</div>';
+  }
+
+  function render() {
+    var now = Date.now(), dev = deviceSel.value, run = runSel.value, rows = [];
+    taps.forEach(function (x) { if ((dev && x.dev !== dev) || (run && x.run !== run)) return; rows.push(derive(x, now)); });
+    renderDevices();
+    renderLedger(rows, now);
+    renderRail();
+    renderSys(dev, run);
+    var problems = rows.filter(function (r) { return r.v.level === 'bad' || r.v.level === 'warn'; });
+    var inflight = rows.filter(function (r) { return r.v.level === 'wait'; });
+    $('n-all').textContent = rows.length;
+    $('n-problems').textContent = problems.length;
+    $('n-problems').classList.toggle('hot', problems.some(function (r) { return r.v.level === 'bad'; }));
+    $('n-inflight').textContent = inflight.length;
+    if (paused) return;
+    var shown = filter === 'problems' ? problems : filter === 'inflight' ? inflight : rows;
+    shown = shown.slice().sort(function (a, b) { return b.x.t0 - a.x.t0; });
+    var list = $('list');
+    if (!shown.length) {
+      list.innerHTML = '<div class="empty">' + (rows.length ? (filter === 'problems' ? 'No problems in the taps so far.' : 'Nothing in flight.') : 'No taps yet. React to a message in the app and it shows up here.') + '</div>';
+      return;
+    }
+    var focusOp = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.op : null;
+    list.innerHTML = shown.slice(0, SHOW_MAX).map(row).join('') + (shown.length > SHOW_MAX ? '<div class="more">Showing the newest ' + SHOW_MAX + ' of ' + shown.length + '</div>' : '');
+    if (focusOp) { var f = list.querySelector('[data-op="' + CSS.escape(focusOp) + '"]'); if (f) f.focus({ preventScroll: true }); }
+  }
+
+  var pending = false;
+  function schedule() { if (pending) return; pending = true; setTimeout(function () { pending = false; render(); }, 200); }
+  setInterval(schedule, 1000); // lost / not-converged are time-based
+
+  // ---- controls ----
+  function toggle(op) { if (expanded.has(op)) expanded.delete(op); else expanded.add(op); var was = paused; paused = false; render(); paused = was; }
+  $('list').addEventListener('click', function (e) {
+    if (e.target.closest('.raw')) return;
+    var r = e.target.closest('.row'); if (r) toggle(r.dataset.op);
+  });
+  $('list').addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var r = e.target.closest('.row'); if (!r || e.target !== r) return;
+    e.preventDefault(); toggle(r.dataset.op);
+  });
+  document.querySelectorAll('.seg button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      filter = b.dataset.f;
+      document.querySelectorAll('.seg button').forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+      var was = paused; paused = false; render(); paused = was;
+    });
+  });
+  $('pause').addEventListener('click', function () {
+    paused = !paused;
+    this.setAttribute('aria-pressed', String(paused));
+    this.querySelector('span').textContent = paused ? 'Resume' : 'Pause';
+    if (!paused) render();
+  });
+  deviceSel.addEventListener('change', function () { var was = paused; paused = false; render(); paused = was; });
+  runSel.addEventListener('change', function () { devicesDirty = true; var was = paused; paused = false; render(); paused = was; });
+  function setMode(m) {
+    mode = m;
+    var conn = $('conn'); conn.dataset.mode = m;
+    $('conn-t').textContent = { live: 'Live', sample: 'Sample data', reconnecting: 'Reconnecting', connecting: 'Connecting' }[m];
+    $('sample-note').hidden = m !== 'sample';
+  }
+
+  // ---- live stream, or a sample session when the collector can't be reached ----
+  // On the collector (plain http) a failed stream only means "reconnecting"; the sample plays elsewhere (a file, a preview) or with ?sample.
+  var SAMPLE_OK = location.protocol !== 'http:' || /[?&]sample\b/.test(location.search);
+  var opened = false, es = null;
+  if (/[?&]sample\b/.test(location.search)) startSample();
+  else {
+    try {
+      es = new EventSource('/stream');
+      es.onopen = function () { opened = true; setMode('live'); };
+      es.onerror = function () { if (opened || !SAMPLE_OK) setMode('reconnecting'); else { es.close(); startSample(); } };
+      es.onmessage = function (m) { try { onEvent(JSON.parse(m.data)); } catch (e) { /* skip a bad frame */ } };
+    } catch (e) { if (SAMPLE_OK) startSample(); else setMode('reconnecting'); }
+    setTimeout(function () { if (!opened && mode === 'connecting' && SAMPLE_OK) { if (es) es.close(); startSample(); } }, 2500);
+  }
+
+  function startSample() {
+    if (mode === 'sample' || mode === 'live') return;
+    setMode('sample');
+    var DEVS = ['electron-6d4363b3-a08b-4493-88cc-f7ab569ed9ff', 'web-a19f20c4-77d2-4c0e-9a51-3f0b6c2e81d7'];
+    var RUN = 'okr-kr2-20261203-1426', CONV = 1;
+    var EMOS = ['like', 'like', 'love', 'haha', 'wow', 'like', 'sad'];
+    var revs = { 1136: 4, 1137: 9, 1138: 2, 1139: 11, 1140: 7 };
+    var seq = 0, rnd = (function () { var s = 7; return function () { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; })();
+    function uuid() { var h = ''; for (var i = 0; i < 32; i++) h += Math.floor(rnd() * 16).toString(16); return h.slice(0, 8) + '-' + h.slice(8, 12) + '-4' + h.slice(13, 16) + '-9' + h.slice(17, 20) + '-' + h.slice(20, 32); }
+    function between(a, b) { return a + rnd() * (b - a); }
+    function at(t, dev, name, f) {
+      var ev = Object.assign({ event: name, device_id: dev, run_id: RUN, ts_server: Math.round(t) }, f);
+      var wait = t - Date.now();
+      if (wait <= 0) onEvent(ev); else setTimeout(function () { onEvent(ev); }, wait);
+    }
+    function sim(t0, kind) {
+      var dev = DEVS[seq % 5 === 4 ? 1 : 0], other = DEVS[dev === DEVS[0] ? 1 : 0];
+      seq++;
+      var msgs = Object.keys(revs), msg = +msgs[Math.floor(rnd() * msgs.length)], op = uuid(), emoji = EMOS[Math.floor(rnd() * EMOS.length)];
+      at(t0, dev, 'react.tap', { conv_id: CONV, op_id: op, msg_id: msg, emoji_id: emoji, action: 'add', source: 'ui' });
+      at(t0 + 2, dev, 'ui.click', { target: 'menuitem', tap_to_paint_ms: +between(7, 16).toFixed(1) });
+      if (kind === 'merged') { at(t0 + 40, dev, 'react.merged_away', { conv_id: CONV, op_id: op }); return; }
+      var sent = t0 + between(15, 90), batch = op;
+      at(sent, dev, 'react.sent', { conv_id: CONV, batch_id: batch, op_ids: [op], n_ops: 1, attempt: 1 });
+      if (kind === 'lost') return;
+      var ack = sent + between(35, 80);
+      if (kind === 'retry') {
+        at(ack, dev, 'react.acked', { conv_id: CONV, op_ids: [op], status: 'RETRY' });
+        sent = ack + between(900, 1300);
+        at(sent, dev, 'react.sent', { conv_id: CONV, batch_id: batch, op_ids: [op], n_ops: 1, attempt: 2 });
+        ack = sent + between(35, 80);
+      }
+      var rev = ++revs[msg];
+      var pairs = [[msg, rev]];
+      if (kind === 'doubled') { pairs.push([msg, ++revs[msg]]); }
+      at(ack, dev, 'react.acked', { conv_id: CONV, op_ids: [op], status: 'OK', revs: pairs });
+      var sig = ack + between(25, 70);
+      if (kind === 'skip') {
+        at(sig, other, 'react.signal_recv', { conv_id: CONV, msg_id: msg, rev: rev, commit_ms: Math.round(ack) });
+        at(sig + 2, other, 'react.signal_skipped', { conv_id: CONV, msg_id: msg, rev: rev, reason: rnd() < 0.5 ? 'rev_held' : 'throttled' });
+        return;
+      }
+      at(sig, other, 'react.signal_recv', { conv_id: CONV, msg_id: msg, rev: rev, commit_ms: Math.round(ack) });
+      var pull = sig + (kind === 'slow' ? between(1100, 1600) : between(15, 60));
+      at(pull, other, 'react.pull_start', { conv_id: CONV, reason: 'signal', msgs_asked: 1 });
+      if (kind === 'never') return;
+      var pend = pull + between(30, 110);
+      at(pend, other, 'react.pull_end', { conv_id: CONV, reason: 'signal', msgs_asked: 1, msgs_answered: 1, bytes: Math.round(between(180, 420)), status: 'ok', ms: Math.round(pend - pull) });
+      var paint = pend + between(6, 18);
+      at(paint, other, 'react.converged', { conv_id: CONV, msg_id: msg, rev: rev, converge_ms: Math.round(paint - ack), same_host: true });
+    }
+    function perfAt(t, i) {
+      DEVS.forEach(function (dev, d) {
+        var busy = Math.sin(i / 6 + d) * 0.5 + 0.5;
+        at(t, dev, 'perf.sample', {
+          cpu: { main: +(0.2 + busy * 3).toFixed(1), renderer: +(1 + busy * 9 + d).toFixed(1), gpu: +(2 + busy * 4).toFixed(1), workers: +(busy * 2.5).toFixed(1) },
+          gpu_util: Math.round(4 + busy * 18), mem_mb: Math.round(612 + i * 0.4 + d * 40), heap_mb: Math.round(12 + busy * 6 + d * 3),
+          fps: Math.round(60 - (busy > 0.92 ? between(8, 16) : between(0, 2))), fps_min: Math.round(54 - busy * 10), long_tasks: busy > 0.9 ? 1 : 0,
+          tap_to_paint_p95: Math.round(10 + busy * 9), receive_p95: Math.round(70 + busy * 60), event_p95: Math.round(4 + busy * 5),
+          react_q: { pending: busy > 0.8 ? Math.round(busy * 3) : 0, inflight: busy > 0.5 ? 1 : 0 }, send_q: { pending: 0, inflight: 0, cap: 50 }
+        });
+      });
+    }
+    var start = Date.now() - 52000;
+    // Transport and errors: a drop and the way back, a resync after a pruned log, one divergence, an uncaught error.
+    at(start + 9000, DEVS[1], 'ws.disconnect', { reason: 'offline' });
+    at(start + 9000, DEVS[1], 'offline.enter', { queued_ops: 2 });
+    at(start + 16000, DEVS[1], 'ws.connect', { reason: 'reconnect' });
+    at(start + 16000, DEVS[1], 'offline.exit', { duration: 7000, queued_ops: 3 });
+    at(start + 16600, DEVS[1], 'replay', { n_ops: 3, outcome: 'sent' });
+    at(start + 24000, DEVS[0], 'react.resync_required', { conv_id: CONV, since: 6, log_start_seq: 40, last_seq: 90 });
+    at(start + 31000, DEVS[1], 'react.diverged', { conv_id: CONV, msg_id: 1138, local_rev: 2, server_rev: 3 });
+    at(start + 38000, DEVS[0], 'error', { type: 'window_error', component: 'renderer', retryable: false, stack_hash: '9c1d03aa' });
+    var SEED = ['ok', 'ok', 'retry', 'ok', 'skip', 'ok', 'ok', 'slow', 'ok', 'merged', 'ok', 'ok', 'lost', 'ok', 'ok', 'skip', 'ok', 'never', 'ok', 'ok', 'doubled', 'ok', 'ok', 'retry', 'ok', 'ok', 'skip', 'ok', 'ok', 'ok', 'slow', 'ok', 'ok', 'ok'];
+    SEED.forEach(function (k, i) { sim(start + i * 1400, k); });
+    for (var i = 0; i < 52; i++) perfAt(start + i * 1000, i);
+    var tick = 52;
+    setInterval(function () { perfAt(Date.now(), tick++); }, 1000);
+    setInterval(function () {
+      var r = rnd(), k = r < 0.74 ? 'ok' : r < 0.82 ? 'skip' : r < 0.88 ? 'retry' : r < 0.93 ? 'slow' : r < 0.96 ? 'merged' : r < 0.98 ? 'never' : 'lost';
+      sim(Date.now(), k);
+    }, 1700);
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

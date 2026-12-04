@@ -36,6 +36,7 @@ export interface ClientOptions {
   deadMs?: number;
   helloTimeoutMs?: number;
   stableMs?: number;
+  reconnectCapMs?: number;
 }
 
 export interface ChatClient {
@@ -102,7 +103,12 @@ export function createChatClientCore(opts: ClientOptions): ChatClient {
     opts.onState('signedOut', null);
   }
 
-  /** A connect that never reached HELLO_OK: try the next server at once; only a whole pass of failures waits. */
+  function retry() {
+    const cap = performance.now() < recoverUntil ? 2_000 : opts.reconnectCapMs;
+    retryTimer = setTimeout(dial, backoffDelay(attempt++, opts.random, cap));
+  }
+
+  /** A connect that never reached HELLO_OK tries the next server; only a whole pass of failures waits. */
   function failedConnect() {
     index = (index + 1) % opts.servers.length;
     if (++failures < opts.servers.length) {
@@ -110,8 +116,7 @@ export function createChatClientCore(opts: ClientOptions): ChatClient {
       return;
     }
     failures = 0;
-    const cap = performance.now() < recoverUntil ? 2_000 : undefined;
-    retryTimer = setTimeout(dial, backoffDelay(attempt++, opts.random, cap));
+    retry();
   }
 
   function dial() {
@@ -237,8 +242,7 @@ export function createChatClientCore(opts: ClientOptions): ChatClient {
       }
       // A recent healthy session gets a short, jittered recovery window; a long outage
       // returns to the normal cap instead of probing an unavailable server forever.
-      const cap = performance.now() < recoverUntil ? 2_000 : undefined;
-      retryTimer = setTimeout(dial, backoffDelay(attempt++, opts.random, cap));
+      retry();
     });
   }
 

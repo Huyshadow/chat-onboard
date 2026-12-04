@@ -65,6 +65,9 @@ export function listTime(ts: number | null, now: number = Date.now()): string {
   return formatDate(ts, { month: 'short', day: 'numeric' });
 }
 
+/** A count on a chip or a list: the number, or "99+" above 99. */
+export const capCount = (n: number): string => (n > 99 ? '99+' : String(n));
+
 /** One letter for an avatar: the first letter of the name, upper-cased; "?" when there is none. */
 export function avatarInitial(name: string): string {
   const first = Array.from(name.trim())[0];

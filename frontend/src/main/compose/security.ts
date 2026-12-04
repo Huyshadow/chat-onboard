@@ -9,6 +9,8 @@ import { applyNavigationPolicy } from '../adapters/security/navigation';
 import { openExternalChecked } from '../adapters/security/open-external';
 import { originOf, trustedOrigins } from '../adapters/security/origins';
 import { applyPermissionPolicy } from '../adapters/security/permissions';
+import { observeFromEnv } from '@shared/observe/event';
+import { observeOriginOf } from '@shared/observe/sink';
 
 export interface SecurityDeps {
   log: Logger;
@@ -22,7 +24,8 @@ export function registerSchemes(): void {
 
 export function composeSecurity({ log, devServerUrl, rendererDir }: SecurityDeps): { origins: readonly string[] } {
   const origins = trustedOrigins(devServerUrl);
-  const csp = buildCsp({ devServerUrl });
+  // Test harness only, never in a packaged build: with CHAT_OBSERVE=1 the page may post its events to the local collector (and nowhere else).
+  const csp = buildCsp({ devServerUrl, observeOrigin: observeOriginOf(observeFromEnv(process.env, app.isPackaged)) });
   app.on('web-contents-created', (_event, contents) => {
     applyNavigationPolicy(contents, { origins, openLink: (url) => openExternalChecked(url, log), log });
   });

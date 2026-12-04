@@ -160,12 +160,16 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         return { discarded: s.engine.discard(command.clientMsgId) };
       case 'reactBatch':
         // Relayed as it is; the lane resends the same ids when no ACK comes (a false here is the same as a lost frame).
-        return { sent: s.engine.sendReacts(command.convId, command.items) };
-      case 'reactRead': {
-        if (command.items === undefined) return { read: await s.engine.reactReadChat(command.convId) };
-        for (const i of command.items) await s.engine.reactRead(command.convId, i.serverId, i.rev);
-        return { read: command.items.length };
+        return { sent: s.engine.sendReacts(command.convId, command.ops) };
+      case 'reactView': {
+        const { op: _op, ...view } = command;
+        s.reactView?.(view);
+        return { accepted: true };
       }
+      case 'reactPull':
+        // Settles when the pull is done; a pull that failed already marked its messages stale, so the lane goes on to resend either way.
+        await s.reactPull?.();
+        return { pulled: true };
       case 'markReactionPlayed':
         // The device keeps the revision so a restart does not play it again (spec 5.6).
         await s.markReactionPlayed(command.convId, command.seq, command.rev);

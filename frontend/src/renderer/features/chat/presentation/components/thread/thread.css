@@ -777,37 +777,55 @@
 .chat-react-lottie-host > * { grid-area: 1 / 1; }
 /* A long press: the big play centred on the pill, on the page's body so the thread's scroll box does not clip it. */
 .chat-react-burst { position: fixed; z-index: 30; display: block; line-height: 0; transform: translate(-50%, -50%); pointer-events: none; }
-/* Zalo PC's "Biểu cảm" in Telegram's look: a modal (the New conversation dialog's frame) with the tabs along the top, the
-   active one underlined in blue, and the people below, each with the reacts they used and ×taps. */
+/* Zalo PC's "Biểu cảm" in Telegram's look: a modal (the New conversation dialog's frame) with pill tabs along the top, the
+   active one tinted blue, and the people below (me first), each with the reacts they used and ×taps. */
 .chat-dialog.chat-reactions-dialog {
-  width: min(372px, 100%); height: auto; max-height: min(480px, 100%); border-radius: 22px;
+  width: min(420px, 100%); height: auto; max-height: min(560px, 100%); border-radius: 20px;
   background: var(--rx-card); border: 1px solid var(--rx-line); box-shadow: var(--rx-shadow); color: var(--rx-ink);
 }
 .chat-reactions-dialog:focus { outline: none; }
-.chat-dialog.chat-reactions-dialog > .chat-dialog-head { padding: 14px 12px 8px 16px; background: var(--rx-card); }
-.chat-reactions-dialog .chat-dialog-head h2 { font-size: 16px; font-weight: 600; line-height: 22px; }
+.chat-dialog.chat-reactions-dialog > .chat-dialog-head { padding: 16px 12px 12px 20px; background: var(--rx-card); }
+.chat-reactions-dialog .chat-dialog-head h2 { font-size: 17px; font-weight: 700; line-height: 22px; }
 .chat-reactions-dialog .chat-dialog-close { color: var(--rx-sub); }
 .chat-dialog > .chat-reactions-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding: 0; border-top: 0; }
-/* One row that scrolls sideways when there are many reacts (it used to wrap onto a second line), over a hairline. */
-.chat-reactions-tabs { flex: none; display: flex; flex-wrap: nowrap; gap: 2px; padding: 0 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rx-line); }
+/* One row of pill tabs that scrolls sideways when there are many reacts; the active one is filled with the accent tint. */
+.chat-reactions-tabs { flex: none; display: flex; flex-wrap: nowrap; gap: 6px; padding: 2px 16px 12px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rx-line);
+  /* Fade the strip's ends so a cut-off tab reads as "scroll for more", not as a clipped pill. */
+  mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 28px), transparent 100%); }
 .chat-reactions-tabs::-webkit-scrollbar { display: none; }
 .chat-reactions-tabs button {
-  flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; height: 40px; min-height: 0; padding: 0 12px; border: 0; border-radius: 0;
-  box-shadow: none; background: transparent; color: var(--rx-sub); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; height: 32px; min-height: 0; padding: 0 12px; border: 1px solid var(--rx-line); border-radius: 999px;
+  box-shadow: none; background: transparent; color: var(--rx-sub); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.chat-reactions-tabs button:hover:not(:disabled) { background: transparent; color: var(--rx-ink); }
-.chat-reactions-tabs button:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: -2px; }
-.chat-reactions-tabs button[aria-selected='true'] { border-radius: 0; color: var(--rx-accent); box-shadow: inset 0 -2px 0 var(--rx-accent); }
+.chat-reactions-tabs button:hover:not(:disabled) { background: var(--rx-hover); color: var(--rx-ink); }
+.chat-reactions-tabs button:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 1px; }
+.chat-reactions-tabs button[aria-selected='true'] { border-color: transparent; background: var(--rx-tint); color: var(--rx-accent); }
 .chat-reactions-glyph { display: inline-flex; font-size: 16px; line-height: 1; }
 .chat-reactions-count { font-variant-numeric: tabular-nums; }
-.chat-reactions-rows { flex: 1 1 auto; list-style: none; margin: 0; padding: 6px 0 8px; overflow-y: auto; display: flex; flex-direction: column; }
-.chat-reactions-rows li { display: flex; gap: 12px; align-items: flex-start; min-height: 56px; padding: 8px 16px; }
-.chat-reactions-rows .chat-avatar { flex: none; width: 40px; height: 40px; font-size: 14px; background: var(--hue-bg); color: var(--hue-fg); }
-/* A person: the name, and their reacts as small chips beside it, or wrapped under it when they do not fit (never squeezing the name). */
-.chat-reactions-who { flex: 1 1 auto; min-width: 0; min-height: 40px; display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 6px 10px; }
-.chat-reactions-name { flex: 1 1 96px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 500; }
-.chat-reactions-taps { flex: 0 1 auto; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--rx-sub); font-variant-numeric: tabular-nums; }
-.chat-reactions-taps > span { display: inline-flex; align-items: center; gap: 3px; padding: 2px 9px 2px 6px; border-radius: 999px; background: var(--rx-hover); }
+.chat-reactions-rows { flex: 1 1 auto; list-style: none; margin: 0; padding: 8px 8px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+/* flex: none so a row is as tall as its content: a shrinking flex item in the scroll column let rows overlap. */
+.chat-reactions-rows li { flex: none; display: flex; gap: 12px; align-items: center; min-height: 56px; box-sizing: border-box; padding: 8px 12px 8px 10px; border-radius: 12px; transition: background-color 120ms ease; }
+.chat-reactions-rows li:hover { background: var(--rx-hover); }
+.chat-reactions-rows .chat-avatar { flex: none; width: 36px; height: 36px; font-size: 14px; background: var(--hue-bg); color: var(--hue-fg); }
+.chat-reactions-rows li[data-others] .chat-avatar { display: grid; place-items: center; background: var(--rx-line); color: var(--rx-sub); }
+/* A person, on two lines: the name with their taps on the right (or the remove hint on my row), then what they used as
+   bare glyphs with a count (no pill boxes, so six reacts still read as one line), wrapping left to right. */
+.chat-reactions-who { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.chat-reactions-id { min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.chat-reactions-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 20px; }
+.chat-reactions-sub { flex: none; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--rx-sub); font-variant-numeric: tabular-nums; }
+.chat-reactions-taps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; font-weight: 600; color: var(--rx-sub); font-variant-numeric: tabular-nums; }
+.chat-reactions-taps > span { display: inline-flex; align-items: center; gap: 2px; height: 22px; }
+/* My row: first, on a tinted card, laid out like the others; my reacts are real buttons, so they are outlined chips, each
+   with the ✕ that removes one tap. */
+.chat-reactions-rows li[data-me] { background: var(--rx-tint); margin-bottom: 6px; }
+.chat-reactions-taps > span[data-mine] { gap: 3px; height: 28px; box-sizing: border-box; padding: 0 3px 0 7px; border: 1px solid var(--rx-accent); border-radius: 999px; background: var(--rx-card); color: var(--rx-accent); transition: border-color 120ms ease, color 120ms ease; }
+/* Hovering a ✕ marks the whole pill it removes. */
+.chat-reactions-taps > span[data-mine]:has(> .chat-reactions-clear:hover) { border-color: var(--rx-danger); color: var(--rx-danger); }
+.chat-reactions-clear { display: inline-grid; place-items: center; width: 20px; height: 20px; min-height: 0; margin-left: 2px; padding: 0; border: 0; border-radius: 50%; background: var(--rx-hover); color: inherit; cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+.chat-reactions-clear:hover { background: var(--rx-danger); color: #ffffff; }
+.chat-reactions-clear:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 1px; }
 
 .chat-custom-react {
   width: min(400px, 100%);

@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Logger } from '@platform/logger';
-import { applyReactRead, diffReactions, type ConversationRecord, type MemberRecord, type MessageReacts, type MsgReactState, type ReactCount, type ReactRecord, type ReactSaved, type ReactSet, type ReactUploadRecord } from '@shared/domain/chat-domain';
+import type { AppliedReact, ConversationRecord, LogRow, MemberRecord, MessageReacts, ReactCount, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
+import { checkLogRow, foldLogRows, type StoredReactRow } from '@shared/domain/react-state';
 import { aad } from '../crypto/aad';
 import { open, seal } from '../crypto/crypto';
 
@@ -50,67 +51,82 @@ function requireRevision(n: number): void {
 }
 
 /**
- * The one writer of `message_reacts` (§8.8): a message's rows are replaced as a whole when the set's rev is newer than the
- * stored `reaction_rev`. It opens no transaction: applyUpdates and saveHistory call it inside theirs, so a page's sets,
- * messages and pts are written together or not at all.
- *
- * It also moves the receiver state of my message (spec 6.6, G13) in that same transaction: the stored rows are diffed with
- * the new set per reactor, and `reaction_other_rev` / `reaction_seen_rev` follow. A history row (F8) is not a reaction I
- * am told about: it sets both to its rev, so nothing is unread and nothing replays.
+ * The one writer of `message_reacts` (react log, v13): the log rows of a chat are grouped per message and folded into that message's
+ * stored rows (`foldLogRows`, in seq order): a row whose seq is not above the message's `reaction_rev` was applied before and is
+ * skipped, and `reaction_rev` becomes the seq of the last row applied. A message that is not stored here is folded too (message_reacts
+ * has no foreign key to messages): every row up to the chat's cursor is already in message_reacts whether or not the message existed,
+ * so the cursor is the rev of an unknown message; its who rows are kept, and its row, when it is stored later, starts at the cursor
+ * (database.ts `storeMessage`) and drops the who rows unless the message is mine. Unknown messages are never reported as applied
+ * (they draw nothing and never animate). It opens no transaction: `applyReactLog` wraps it.
  */
-export function createReactSetWriter(db: DatabaseSync, me: string) {
-  const selectState = db.prepare('SELECT sender, reaction_rev, reaction_seen_rev, reaction_other_rev, reaction_played_rev FROM messages WHERE conv_id = ? AND server_id = ?');
-  const selectRows = db.prepare('SELECT user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND server_id = ?');
+export function createReactLogWriter(db: DatabaseSync, me: string) {
+  const selectMessage = db.prepare('SELECT sender, reaction_rev, reaction_played_rev, react_stale FROM messages WHERE conv_id = ? AND server_id = ?');
+  const selectRows = db.prepare('SELECT user_id, react_key, count, reacted_at FROM message_reacts WHERE conv_id = ? AND server_id = ?');
   const deleteRows = db.prepare('DELETE FROM message_reacts WHERE conv_id = ? AND server_id = ?');
-  const insertRow = db.prepare('INSERT INTO message_reacts (conv_id, server_id, user_id, react_key, count) VALUES (?, ?, ?, ?, ?)');
-  const setRev = db.prepare('UPDATE messages SET reaction_rev = ?, reacts_base_rev = ?, reaction_seen_rev = ?, reaction_other_rev = ? WHERE conv_id = ? AND server_id = ?');
-  const setSeen = db.prepare('UPDATE messages SET reaction_seen_rev = ? WHERE conv_id = ? AND server_id = ?');
-  const stateOf = (convId: number, serverId: number): { sender: string; s: MsgReactState } | null => {
-    const r = selectState.get(convId, serverId) as { sender: string; reaction_rev: number; reaction_seen_rev: number; reaction_other_rev: number; reaction_played_rev: number } | undefined;
-    return r ? { sender: r.sender, s: { mine: r.sender === me, reactionRev: r.reaction_rev, seenRev: r.reaction_seen_rev, otherRev: r.reaction_other_rev, playedRev: r.reaction_played_rev } } : null;
-  };
-  /** The state tells the engine only for my own message; `unread` is C2. */
-  const savedOf = (set: ReactSet, mine: boolean, unread: boolean, added: ReactCount[]): ReactSaved => ({
-    convId: set.convId, serverId: set.serverId, rev: set.rev, ...(mine && { unread, ...(added.length > 0 && { added }) }),
-  });
-  /** True when stored. A message not stored here (F8) and a rev that is not newer are skipped; a count below 1 is never stored. */
-  function replace(set: ReactSet, history: boolean): ReactSaved | null {
-    requireRevision(set.rev);
-    for (const r of set.rows) if (!Number.isSafeInteger(r.count) || r.reactKey === '') throw new Error('invalid react count');
-    const st = stateOf(set.convId, set.serverId);
-    if (!st || set.rev <= st.s.reactionRev) return null;
-    const before = (selectRows.all(set.convId, set.serverId) as unknown as { user_id: string; react_key: string; count: number }[])
-      .map((r): ReactCount => ({ userId: r.user_id, reactKey: r.react_key, count: r.count }));
-    const after = set.rows.filter((r) => r.count >= 1);
-    deleteRows.run(set.convId, set.serverId);
-    for (const r of after) insertRow.run(set.convId, set.serverId, r.userId, r.reactKey, r.count);
-    if (history) {
-      // F8: what history brings was there before this device looked: read, nothing replays.
-      setRev.run(set.rev, set.rev, set.rev, set.rev, set.convId, set.serverId);
-      return savedOf(set, st.s.mine, false, []);
+  const insertRow = db.prepare('INSERT INTO message_reacts (conv_id, server_id, user_id, react_key, count, reacted_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const setRev = db.prepare('UPDATE messages SET reaction_rev = ?, react_stale = 0 WHERE conv_id = ? AND server_id = ?');
+  const clearStale = db.prepare('UPDATE messages SET react_stale = 0 WHERE conv_id = ? AND server_id = ? AND react_stale <> 0');
+  const selectCursor = db.prepare('SELECT react_last_seq FROM conv_state WHERE conv_id = ?');
+  const storedOf = (convId: number, serverId: number): StoredReactRow[] =>
+    (selectRows.all(convId, serverId) as unknown as { user_id: string; react_key: string; count: number; reacted_at: number | null }[])
+      .map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: r.count, reactedAt: r.reacted_at }));
+  /**
+   * `play`: the emojis other members raised may animate (false for the first pull of a chat and for a replay of old rows: what was
+   * already there never plays). Returns what was kept (a message whose rev moved), with `mismatch` clamped clears.
+   */
+  return function write(convId: number, rows: readonly LogRow[], opts: { play: boolean }): AppliedReact[] {
+    const byMsg = new Map<number, LogRow[]>();
+    for (const r of rows) byMsg.set(r.msg, [...(byMsg.get(r.msg) ?? []), r]);
+    const applied: AppliedReact[] = [];
+    const cursor = (selectCursor.get(convId) as { react_last_seq: number } | undefined)?.react_last_seq ?? 0;
+    for (const [msg, list] of byMsg) {
+      const row = selectMessage.get(convId, msg) as { sender: string; reaction_rev: number; reaction_played_rev: number; react_stale: number } | undefined;
+      if (!row) {
+        // Not stored (yet): fold it anyway, from the cursor; who rows are kept in case it turns out to be mine.
+        const unknown = foldLogRows(storedOf(convId, msg), cursor, list, me, true);
+        if (unknown.rev > cursor) {
+          deleteRows.run(convId, msg);
+          for (const r of unknown.rows) insertRow.run(convId, msg, r.userId, r.reactKey, r.count, r.reactedAt);
+        }
+        continue;
+      }
+      const fold = foldLogRows(storedOf(convId, msg), row.reaction_rev, list, me, row.sender === me);
+      if (fold.rev <= row.reaction_rev) {
+        // Nothing newer for this message: it is current as far as these rows go, so its stale mark goes.
+        clearStale.run(convId, msg);
+        continue;
+      }
+      deleteRows.run(convId, msg);
+      for (const r of fold.rows) insertRow.run(convId, msg, r.userId, r.reactKey, r.count, r.reactedAt);
+      setRev.run(fold.rev, convId, msg);
+      // R5/R6: only an emoji others raised, and only above the seq already played, may play; a clear adds nothing.
+      const added = opts.play && fold.rev > row.reaction_played_rev ? fold.up : [];
+      applied.push({ conv: convId, serverId: msg, rev: fold.rev, added, ...(fold.mismatches > 0 && { mismatch: fold.mismatches }) });
     }
-    const d = diffReactions(me, st.s, before, after, set.rev);
-    setRev.run(set.rev, set.rev, d.next.seenRev, d.next.otherRev, set.convId, set.serverId);
-    return savedOf(set, st.s.mine, d.effect.unread, d.added);
-  }
-  return {
-    /** A `react` update (or a message update with reactions): the diff moves the unread state. */
-    replaceReactSet: (set: ReactSet): ReactSaved | null => replace(set, false),
-    /** A history row or a too_far snapshot row (F8): the stored set is replaced and counts as read. */
-    replaceHistorySet: (set: ReactSet): ReactSaved | null => replace(set, true),
-    /** `react_read` (mine, from another device or this one): seen up to `rev`, never lowered; null when nothing is stored for it. */
-    applyRead(convId: number, serverId: number, rev: number): ReactSaved | null {
-      requireRevision(rev);
-      const st = stateOf(convId, serverId);
-      if (!st) return null;
-      const r = applyReactRead(st.s, rev);
-      if (r.next.seenRev !== st.s.seenRev) setSeen.run(r.next.seenRev, convId, serverId);
-      return { convId, serverId, rev, read: true, unread: r.next.mine && r.next.otherRev > r.next.seenRev };
-    },
+    return applied;
   };
 }
 
-export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, transaction: <T>(work: () => T) => T) {
+/** A chat is due for the scheduled sync when its last one is older than this (spec §6). */
+const REACT_SYNC_DUE_MS = 24 * 60 * 60 * 1000;
+
+export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, transaction: <T>(work: () => T) => T, me: string) {
+  const writeLog = createReactLogWriter(db, me);
+  const upsertSyncedAt = db.prepare('INSERT INTO conv_state (conv_id, last_react_sync_at) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET last_react_sync_at = excluded.last_react_sync_at');
+  // The cursor only goes up here; markReactResync is the one place that sets it.
+  const raiseLastSeq = db.prepare('INSERT INTO conv_state (conv_id, react_last_seq) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET react_last_seq = MAX(react_last_seq, excluded.react_last_seq)');
+  const setLastSeq = db.prepare('INSERT INTO conv_state (conv_id, react_last_seq) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET react_last_seq = excluded.react_last_seq');
+  const selectLastSeq = db.prepare('SELECT react_last_seq FROM conv_state WHERE conv_id = ?');
+  const staleAll = db.prepare('UPDATE messages SET react_stale = 1 WHERE conv_id = ? AND server_id IS NOT NULL AND react_stale = 0');
+  const selectStates = db.prepare('SELECT sender, reaction_rev FROM messages WHERE conv_id = ? AND server_id = ?');
+  const selectStateRows = db.prepare('SELECT user_id, react_key, count, reacted_at FROM message_reacts WHERE conv_id = ? AND server_id = ?');
+  const selectForStale = db.prepare('SELECT react_stale FROM messages WHERE conv_id = ? AND server_id = ?');
+  const setStale = db.prepare('UPDATE messages SET react_stale = ? WHERE conv_id = ? AND server_id = ?');
+  const selectStale = db.prepare('SELECT server_id, reaction_rev FROM messages WHERE conv_id = ? AND server_id IS NOT NULL AND react_stale > 0 ORDER BY server_id');
+  const selectDue = db.prepare(
+    'SELECT conv_id, last_react_sync_at FROM conv_state WHERE last_react_sync_at IS NULL OR last_react_sync_at < ? ORDER BY last_react_sync_at IS NOT NULL, last_react_sync_at, conv_id LIMIT ?',
+  );
+  const selectRev = db.prepare('SELECT reaction_rev FROM messages WHERE conv_id = ? AND server_id = ?');
   const selectReactState = db.prepare('SELECT reaction_rev, reaction_played_rev FROM messages WHERE conv_id = ? AND server_id = ?');
   const selectReactRows = db.prepare('SELECT user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND server_id = ? ORDER BY user_id, react_key');
   const raisePlayedRev = db.prepare('UPDATE messages SET reaction_played_rev = MAX(reaction_played_rev, ?) WHERE conv_id = ? AND server_id = ?');
@@ -165,6 +181,87 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
     markReactionPlayed(convId: number, serverId: number, rev: number): void {
       requireRevision(rev);
       transaction(() => raisePlayedRev.run(rev, convId, serverId));
+    },
+
+    /**
+     * The react log (v13): `rows` of one chat are folded into their messages' rows in ONE transaction, together with the chat's
+     * cursor (`react_last_seq` = max(old, lastSeq), never lower) and, when given, `last_react_sync_at`. A row that cannot be stored
+     * throws before anything is written. `play`: the emojis other members raised may animate. Answers the messages whose state
+     * moved, with the emojis that went up.
+     */
+    applyReactLog(convId: number, rows: LogRow[], lastSeq: number, opts: { syncedAt?: number; play?: boolean } = {}): AppliedReact[] {
+      for (const r of rows) checkLogRow(r);
+      if (!Number.isSafeInteger(lastSeq) || lastSeq < 0) throw new Error('invalid last seq');
+      if (opts.syncedAt !== undefined && !Number.isFinite(opts.syncedAt)) throw new Error('invalid synced_at');
+      return transaction(() => {
+        const applied = writeLog(convId, rows, { play: opts.play ?? false });
+        raiseLastSeq.run(convId, lastSeq);
+        if (opts.syncedAt !== undefined) upsertSyncedAt.run(convId, opts.syncedAt);
+        return applied;
+      });
+    },
+
+    /** The seq of the last log row applied for this chat (0: none, pull from the start of the log). */
+    reactLastSeq(convId: number): number {
+      return (selectLastSeq.get(convId) as { react_last_seq: number } | undefined)?.react_last_seq ?? 0;
+    },
+
+    /**
+     * The server no longer keeps the rows between this device's cursor and its log start (RESYNC_REQUIRED): the chat's messages are
+     * marked stale (1) and the cursor moves to `logStartSeq - 1`, so the next pull takes what the log still holds.
+     */
+    markReactResync(convId: number, logStartSeq: number): void {
+      if (!Number.isSafeInteger(logStartSeq) || logStartSeq < 0) throw new Error('invalid log start');
+      transaction(() => {
+        staleAll.run(convId);
+        setLastSeq.run(convId, Math.max(0, logStartSeq - 1));
+      });
+    },
+
+    /** The stored rows and seq of these messages, to fold a pulled page in memory before the write (the early draw). A message not stored is left out. */
+    reactStates(convId: number, serverIds: number[]): { msg: number; rev: number; mine: boolean; rows: StoredReactRow[] }[] {
+      const out: { msg: number; rev: number; mine: boolean; rows: StoredReactRow[] }[] = [];
+      for (const id of serverIds) {
+        const m = selectStates.get(convId, id) as { sender: string; reaction_rev: number } | undefined;
+        if (!m) continue;
+        const rows = (selectStateRows.all(convId, id) as unknown as { user_id: string; react_key: string; count: number; reacted_at: number | null }[])
+          .map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: r.count, reactedAt: r.reacted_at }));
+        out.push({ msg: id, rev: m.reaction_rev, mine: m.sender === me, rows });
+      }
+      return out;
+    },
+
+    /**
+     * A SIGNAL for a message that is not on screen: stale (1) until a pull brings its rows. There is no reaction badge: the chat list
+     * shows the newest reaction on my messages (`lastReact`, from the stored rows) instead. A 2 kept from v13 reads as stale too.
+     */
+    markReactStale(convId: number, serverIds: number[]): void {
+      transaction(() => {
+        for (const id of serverIds) {
+          const row = selectForStale.get(convId, id) as { react_stale: number } | undefined;
+          if (row && row.react_stale === 0) setStale.run(1, convId, id);
+        }
+      });
+    },
+
+    staleReacts(convId: number): { serverId: number; rev: number }[] {
+      return (selectStale.all(convId) as unknown as { server_id: number; reaction_rev: number }[]).map((r) => ({ serverId: r.server_id, rev: r.reaction_rev }));
+    },
+
+    /** Chats whose last scheduled sync is older than 24 h (never synced first, then the oldest). */
+    dueReactChats(now: number, limit: number): { conv: number; lastReactSyncAt: number | null }[] {
+      return (selectDue.all(now - REACT_SYNC_DUE_MS, limit) as unknown as { conv_id: number; last_react_sync_at: number | null }[])
+        .map((r) => ({ conv: r.conv_id, lastReactSyncAt: r.last_react_sync_at }));
+    },
+
+    /** The stored rev of each of these messages that this device holds (a message it does not store is left out). */
+    knownRevs(convId: number, serverIds: number[]): { msg: number; rev: number }[] {
+      const out: { msg: number; rev: number }[] = [];
+      for (const id of serverIds) {
+        const row = selectRev.get(convId, id) as { reaction_rev: number } | undefined;
+        if (row) out.push({ msg: id, rev: row.reaction_rev });
+      }
+      return out;
     },
 
     upsertMembers(convId: number, rows: MemberRecord[]): void {

@@ -7,6 +7,7 @@ import { ConversationView } from './ConversationView';
 import { mergeRows, totalUnread } from '../utils/rail-rows';
 import { useConversationTitles } from '../hooks/useConversationTitles';
 import { useDesktopOnline } from '../hooks/useDesktopOnline';
+import { useOpenConvObserve } from '../hooks/useOpenConvObserve';
 import { usePresence } from '../hooks/usePresence';
 import { NewConversationDialog } from './NewConversationDialog';
 import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
@@ -83,8 +84,7 @@ export interface ChatBodyProps {
 export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy, connection, onUnreadChange }: ChatBodyProps) {
   const conversations = useConversations(access, identity);
   const [selected, setSelected] = useState<number | null>(null);
-  // C3 → C4 (spec 6.6): a tapped reaction notification shows its chat.
-  useEffect(() => access.reacts.subscribeOpen((convId) => setSelected(convId)), [access.reacts]);
+  useOpenConvObserve(selected);
   const [query, setQuery] = useState('');
   const hits = useMessageSearch(access, identity, query);
   const online = useDesktopOnline(access);
@@ -94,7 +94,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
   const titleOf = useMemo(() => new Map<number, ConversationTitle>(titles.map((t) => [t.convId, t])), [titles]);
   // A conversation the chat process has not heard a message of yet (a new one) is listed from the account service.
   const rows = useMemo(
-    () => mergeRows(conversations?.map((c) => ({ convId: c.convId, preview: c.preview, lastTs: c.lastTs, unread: c.unread, ...(c.reactUnread && { reactUnread: c.reactUnread }) })) ?? null, titles),
+    () => mergeRows(conversations?.map((c) => ({ convId: c.convId, preview: c.preview, lastTs: c.lastTs, unread: c.unread, ...(c.lastReact && { lastReact: c.lastReact }) })) ?? null, titles),
     [conversations, titles],
   );
   const unread = totalUnread(rows);
@@ -129,7 +129,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} reactUnread={rows?.find((r) => r.convId === selected)?.reactUnread ?? 0} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
       )}
       {creating && (
         <NewConversationDialog

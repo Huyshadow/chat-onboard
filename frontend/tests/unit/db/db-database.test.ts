@@ -70,12 +70,12 @@ describe('chat database', () => {
   }
 
   // v1 ERD: any older file is wiped, never migrated (the server is the source of truth).
-  it('wipes a real encrypted v1 file and rebuilds the v11 tables empty', () => {
+  it('wipes a real encrypted v1 file and rebuilds the v12 tables empty', () => {
     createV1();
     const wiped = new DatabaseSync(file);
     try {
       applySchema(wiped);
-      expect(wiped.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+      expect(wiped.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
       for (const table of ['messages', 'conv_state', 'file_meta']) expect(wiped.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
     } finally { wiped.close(); }
     for (let n = 0; n < 2; n++) {
@@ -89,12 +89,12 @@ describe('chat database', () => {
     }
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 });
       expect(raw.prepare("SELECT name FROM sqlite_master WHERE name = 'messages_search_order'").get()).toEqual({ name: 'messages_search_order' });
     } finally { raw.close(); }
   });
 
-  it('keeps a v11 file as it is on reopen: nothing is wiped', () => {
+  it('keeps a v12 file as it is on reopen: nothing is wiped', () => {
     const db = open();
     db.saveDraft(1, 'fresh');
     db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
@@ -105,7 +105,7 @@ describe('chat database', () => {
       expect(again.messages('alice', { convId: 1, limit: 10 }).messages).toMatchObject([{ seq: 1, body: 'body 1' }]);
     } finally { again.close(); }
     const raw = new DatabaseSync(file);
-    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 }); }
+    try { expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 13 }); }
     finally { raw.close(); }
   });
 

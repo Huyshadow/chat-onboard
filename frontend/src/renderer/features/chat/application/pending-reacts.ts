@@ -1,26 +1,31 @@
-// pending_reacts (§6.5, §8.5): the taps the server has not ACKed yet, kept in the Page's localStorage so a restart
-// can resend them with the same client_react_id (A8). The Page owns this key; the Engine never sees it.
+// pending_reacts: the ops the server has not ACKed yet, kept in the Page's localStorage so a restart can resend them with
+// the same client_react_id, the same content and the same order. The Page owns this key; the Engine never sees it.
 // localStorage can be missing or throw (private window, blocked site data, quota). Then the store keeps working in
-// memory: taps still send, they just do not survive a restart.
+// memory: ops still send, they just do not survive a restart.
 
 import { PENDING_REACT_TTL_MS } from '@shared/limits';
 
-// A tap older than this is dropped, sent or not (§6.5 "pending taps are dropped after 1 day").
+// An op older than this is dropped, sent or not.
 export { PENDING_REACT_TTL_MS };
 
-export interface PendingTap {
+export interface PendingOp {
   clientReactId: string;
-  convId: number;
-  /** NULL while the message itself is not ACKed yet (F7): the tap waits in A4 until the gate opens. */
+  conv: number;
+  /** NULL while the message itself is not ACKed yet (A2): the op waits until the message ACK gives it its server_id. */
   serverId: number | null;
-  /** My own unsent message's id, so the message ACK can map it to its server_id (F7). */
+  /** My own unsent message's id, so the message ACK can map it to its server_id. */
   clientMsgId?: string;
-  /** null for `clear` (remove all my reacts on the message, R6). */
-  reactKey: string | null;
   op: 'add' | 'clear';
+  /** The react_key. `clear` without it removes all of mine on the message. */
+  emoji?: string;
+  /** Kept so a resend is byte-for-byte the first batch (a long press stays a long press). */
   effect?: 'big';
-  /** Tap time (ms). Taps keep the order they were made in. */
+  /** Tap time (ms), for the 1-day give-up. */
   at: number;
+  /** False until the first transmission. Missing on older saved operations. */
+  attempted?: boolean;
+  /** Tap order, strictly increasing within a device: ops go out in this order, also after a reload. */
+  seq: number;
 }
 
 /** The part of the Web Storage API this store uses; `window.localStorage` fits it. */
@@ -31,12 +36,12 @@ export interface PendingReactsStorage {
 }
 
 export interface PendingReacts {
-  /** The taps in tap order, without those older than 1 day (the drop is saved). */
-  load(now: number): PendingTap[];
-  /** Adds a tap at the end, or replaces the one with the same id in place. */
-  put(t: PendingTap): void;
+  /** The ops in tap order (by `seq`), without those older than 1 day (the drop is saved). */
+  load(now: number): PendingOp[];
+  /** Adds an op, or replaces the one with the same id in place. */
+  put(t: PendingOp): void;
   remove(ids: readonly string[]): void;
-  /** The message ACK gave my unsent message its server_id: fill it into the taps waiting on it (F7). */
+  /** The message ACK gave my unsent message its server_id: fill it into the ops waiting on it. */
   mapMessage(clientMsgId: string, serverId: number): void;
   /** Logout (G2): drop this user's and device's key. */
   clear(): void;
@@ -45,40 +50,44 @@ export interface PendingReacts {
 /** One localStorage key per user and device (§8.5). */
 export const pendingReactsKey = (user: string, device: string): string => `pending_reacts:${user}:${device}`;
 
-function isTap(v: unknown): v is PendingTap {
+function isOp(v: unknown): v is PendingOp {
   if (typeof v !== 'object' || v === null) return false;
   const t = v as Record<string, unknown>;
   return (
     typeof t.clientReactId === 'string' &&
-    typeof t.convId === 'number' &&
+    typeof t.conv === 'number' &&
     (t.serverId === null || typeof t.serverId === 'number') &&
     (t.clientMsgId === undefined || typeof t.clientMsgId === 'string') &&
-    (t.reactKey === null || typeof t.reactKey === 'string') &&
     (t.op === 'add' || t.op === 'clear') &&
+    (t.emoji === undefined || typeof t.emoji === 'string') &&
+    // An add names its react.
+    (t.op === 'clear' || typeof t.emoji === 'string') &&
     (t.effect === undefined || t.effect === 'big') &&
-    typeof t.at === 'number'
+    typeof t.at === 'number' &&
+    (t.attempted === undefined || typeof t.attempted === 'boolean') &&
+    typeof t.seq === 'number'
   );
 }
 
 export function createPendingReacts(storage: PendingReactsStorage | null, key: string): PendingReacts {
   // Memory is the working copy; localStorage is only where it survives a restart. It is read once, on first use.
-  let taps: PendingTap[] | null = null;
+  let ops: PendingOp[] | null = null;
 
-  const readStored = (): PendingTap[] => {
+  const readStored = (): PendingOp[] => {
     try {
       const raw = storage?.getItem(key);
       if (raw == null) return [];
       const parsed: unknown = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter(isTap) : [];
+      return Array.isArray(parsed) ? parsed.filter(isOp) : [];
     } catch {
       return [];
     }
   };
 
-  const current = (): PendingTap[] => (taps ??= readStored());
+  const current = (): PendingOp[] => (ops ??= readStored());
 
-  const save = (next: PendingTap[]) => {
-    taps = next;
+  const save = (next: PendingOp[]) => {
+    ops = next;
     try {
       if (next.length === 0) storage?.removeItem(key);
       else storage?.setItem(key, JSON.stringify(next));
@@ -92,7 +101,7 @@ export function createPendingReacts(storage: PendingReactsStorage | null, key: s
       const all = current();
       const kept = all.filter((t) => now - t.at <= PENDING_REACT_TTL_MS);
       if (kept.length !== all.length) save(kept);
-      return kept.map((t) => ({ ...t }));
+      return kept.map((t) => ({ ...t })).sort((a, b) => a.seq - b.seq);
     },
     put(t) {
       const all = current();
@@ -111,7 +120,7 @@ export function createPendingReacts(storage: PendingReactsStorage | null, key: s
       save(all.map((t) => (t.clientMsgId === clientMsgId && t.serverId === null ? { ...t, serverId } : t)));
     },
     clear() {
-      taps = [];
+      ops = [];
       try {
         storage?.removeItem(key);
       } catch {

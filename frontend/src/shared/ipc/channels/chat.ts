@@ -1,14 +1,11 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, REACT_BATCH_MAX, REACT_READ_MAX } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_BYTES, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS } from '@shared/limits';
 import type { ReactEvent } from '@shared/domain/chat-domain';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
 export { CHAT_PAGE, MAX_CHAT_BODY };
-
-/** Taps one `saved` event may name: a page of getDifference holds at most this many updates of one message. */
-const MAX_REACT_OPS = 1_000;
 
 export const ChatUser = ChatName;
 
@@ -56,8 +53,8 @@ export const Conversation = z
     lastSeq: z.number().int().nonnegative(),
     readSeq: z.number().int().nonnegative(),
     unread: z.number().int().nonnegative(),
-    // v1/5 (R8): my messages with a reaction not read yet (the reaction badge). Absent reads as 0.
-    reactUnread: z.number().int().nonnegative().optional(),
+    // v12: the newest reaction by someone else on a message of mine (the list's reaction line and time).
+    lastReact: z.object({ at: z.number().int().nonnegative(), by: z.string().min(1).max(64), emoji: z.string().min(1).max(64) }).strict().optional(),
     preview: z.string().max(80).nullable(),
     lastTs: z.number().nullable(),
   })
@@ -80,7 +77,7 @@ export type ChatAttachment = z.infer<typeof ChatAttachment>;
 /** What a message's reacts show (multi-react): each member's taps per react; pending/failed are about my own taps. */
 export const ChatMessageReacts = z
   .object({
-    rows: z.array(z.object({ userId: z.string().min(1).max(64), reactKey: z.string().min(1).max(64), count: z.number().int().positive() }).strict()).max(MAX_REACT_ROWS),
+    rows: z.array(z.object({ userId: z.string().max(64), reactKey: z.string().min(1).max(64), count: z.number().int().positive() }).strict()).max(MAX_REACT_ROWS),
     pending: z.boolean(),
     failed: z.boolean(),
     // The newest tap by another member not played yet (spec 5.6); only live changes carry it, never a history page.
@@ -327,71 +324,109 @@ export const chatHistory = defineChannel({
   log: ['convId'],
 });
 
-/** One tap of a REACT batch (spec 6.5): the Page's sender lane keeps the id for every resend (A5b). */
-export const ReactTapWire = z
+/**
+ * One op of a REACT batch (protocol v11, the wire's names): the Page's sender lane keeps the id and the content for every
+ * resend. `emoji` is the react_key: an add names it, a clear may (that emoji only) or may not (all of mine on the message).
+ */
+export const ReactOpWire = z
   .object({
-    clientReactId: z.string().min(1).max(64),
-    // null for `clear`: remove all my reacts on the message (R6).
-    reactKey: z.string().min(1).max(64).nullable(),
+    client_react_id: z.string().min(1).max(64),
+    msg: z.number().int().positive(),
     op: z.enum(['add', 'clear']),
+    emoji: z.string().min(1).max(64).optional(),
     effect: z.literal('big').optional(),
-    serverId: z.number().int().positive(),
+    // A clear's hint (protocol v11): the sender's count of its own taps on that emoji.
+    amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   })
   .strict()
-  .refine((t) => (t.op === 'add') === (t.reactKey !== null), 'an add names its react; a clear does not');
+  .refine((o) => o.op === 'clear' || o.emoji !== undefined, 'an add names its react');
 
 /**
- * One REACT batch of one chat (≤ 12 taps, tap order): the chat process relays it to the server unchanged. `sent` says
- * whether the socket took it; the answer (REACT_ACK_BATCH) comes back as a `chat:reactEvent`, never in this reply.
+ * The answer to one REACT batch (REACT_ACK_BATCH), as the chat process relays it. OK: the log seq of each decided op and the ops
+ * the server rejected (no counts); RATE_LIMITED / RETRY decided nothing.
+ */
+const ReactAckWire = z.discriminatedUnion('status', [
+  z.object({
+    conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('OK'),
+    seqs: z.array(z.object({ clientReactId: z.string().min(1).max(64), seq: z.number().int().positive() }).strict()),
+    rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) }).strict()).optional(),
+    // Observability: the core's clock after the commit. The wire carries it on every ACK, so the relay must accept it.
+    server_ts: z.number().int().nonnegative().optional(),
+    ack_enqueued_ms: z.number().int().nonnegative().optional(),
+  }).strict(),
+  z.object({ conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('RATE_LIMITED'), retry_after_ms: z.number().int().nonnegative().max(60_000) }).strict(),
+  z.object({ conv: ConvId, ids: z.array(z.string().min(1).max(64)), status: z.literal('RETRY') }).strict(),
+]);
+
+/**
+ * One REACT batch of one chat (every merged op of the chat, tap order, no item cap): the chat process relays it to the server
+ * unchanged. `sent` says whether the socket took it; the answer (REACT_ACK_BATCH) comes back as a `chat:reactEvent`, never in this reply.
  */
 export const chatReactBatch = defineChannel({
   name: CHANNELS.chatReactBatch,
-  request: z.object({ convId: ConvId, items: z.array(ReactTapWire).min(1).max(REACT_BATCH_MAX) }).strict(),
+  request: z.object({ convId: ConvId, ops: z.array(ReactOpWire).min(1) }).strict(),
   response: z.object({ sent: z.boolean() }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,
   log: ['convId'],
 });
 
+/**
+ * The chats and messages the Page shows now (an open chat, a scroll): the receiver pulls the visible messages (stale ones
+ * included) of the open chats at once, the active chat first. The reply only says the view was taken.
+ */
+export const ReactViewWire = z.object({
+  active: ConvId.nullable(),
+  open: z.array(ConvId).max(MAX_REACT_VIEW_CHATS),
+  visible: z.record(z.string().regex(/^[1-9][0-9]{0,15}$/), z.array(z.number().int().positive()).max(MAX_REACT_VIEW_MSGS)).refine((v) => Object.keys(v).length <= MAX_REACT_VIEW_CHATS),
+}).strict();
+export const chatReactView = defineChannel({
+  name: CHANNELS.chatReactView,
+  request: ReactViewWire,
+  response: z.object({ accepted: z.literal(true) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: [],
+});
+
+/**
+ * The priority pull of a reconnect or app start (the open chats' visible messages and stale ones, the active chat first). The reply
+ * comes when the pull is done or failed: the sender lane waits for it before it resends. It gives up waiting after
+ * REACT_PULL_TIMEOUT_MS on its own, so this channel's timeout only has to be longer.
+ */
+export const chatReactPull = defineChannel({
+  name: CHANNELS.chatReactPull,
+  request: z.undefined(),
+  response: z.object({ pulled: z.literal(true) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 8_000,
+  log: [],
+});
+
 /** What the chat process tells the Page's reaction lane (see ReactEvent in the domain). */
 export const ReactEventWire = z.discriminatedUnion('type', [
   z.object({
-    type: z.literal('ack'), convId: ConvId, status: z.enum(['rate_limited', 'retry']).optional(), retryAfterMs: z.number().int().nonnegative().max(60_000).optional(),
-    items: z.array(z.object({
-      clientReactId: z.string().min(1).max(64), status: z.enum(['ok', 'rejected']), code: z.string().max(64).optional(), rev: z.number().int().positive().optional(),
-    }).strict()).max(REACT_BATCH_MAX),
-  }).strict(),
-  z.object({
-    type: z.literal('saved'), convId: ConvId, serverId: z.number().int().positive(), rev: z.number().int().positive(),
-    ops: z.array(z.object({
-      user: z.string().max(64), device: z.string().max(64), clientReactId: z.string().min(1).max(64), reactKey: z.string().max(64).nullable(),
-      op: z.enum(['add', 'clear']), effect: z.literal('big').optional(), rev: z.number().int().nonnegative(),
-    }).strict()).max(MAX_REACT_OPS),
-  }).strict(),
-  z.object({
-    type: z.literal('state'), convId: ConvId, serverId: z.number().int().positive(), unread: z.boolean(), rev: z.number().int().positive(),
-    reactKey: z.string().min(1).max(64).optional(), effect: z.literal('big').optional(), from: z.string().min(1).max(64).optional(),
+    type: z.literal('ack'), ack: ReactAckWire,
   }).strict(),
   z.object({ type: z.literal('caughtUp') }).strict(),
   z.object({ type: z.literal('messageAcked'), clientMsgId: ClientMsgId.min(1), serverId: z.number().int().positive() }).strict(),
-]) satisfies z.ZodType<ReactEvent>;
-
-/**
- * My READ of the reactions of my messages (spec 6.6 C5 → C6, and Mark all read: C2 → C6): the chat process writes
- * `reaction_seen_rev` at once and sends REACT_READ (batched, at most 50 per 100 ms). `items` absent: every message of the chat
- * with a reaction not read yet. `read` is how many it took.
- */
-export const chatReactRead = defineChannel({
-  name: CHANNELS.chatReactRead,
-  request: z.object({
-    convId: ConvId,
-    items: z.array(z.object({ serverId: z.number().int().positive(), rev: z.number().int().positive() }).strict()).min(1).max(REACT_READ_MAX).optional(),
+  // R4: a log page's folded states, sent before the store has written them (the Page draws them under the rev rule: rev = the seq of the last row folded).
+  z.object({
+    type: z.literal('reactsPulled'), conv: ConvId,
+    msgs: z.array(z.object({
+      msg: z.number().int().positive(), rev: z.number().int().positive(),
+      rows: z.array(z.object({ userId: z.string().max(64), reactKey: z.string().min(1).max(64), count: z.number().int().positive() }).strict()).max(MAX_REACT_ROWS),
+    }).strict()).max(MAX_REACT_VIEW_MSGS),
   }).strict(),
-  response: z.object({ read: z.number().int().nonnegative() }).strict(),
-  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
-  timeoutMs: 3_000,
-  log: ['convId'],
-});
+  z.object({
+    type: z.literal('reactsApplied'),
+    applied: z.array(z.object({
+      conv: ConvId, serverId: z.number().int().positive(), rev: z.number().int().positive(),
+      added: z.array(z.string().min(1).max(64)).max(MAX_REACT_ROWS), effect: z.literal('big').optional(),
+      signalAt: z.number().int().nonnegative().optional(),
+    }).strict()).max(MAX_REACT_APPLIED),
+  }).strict(),
+]) satisfies z.ZodType<ReactEvent>;
 
 /** The pill of my message was seen and its unplayed tap played through `rev` (spec 5.6): it never plays again. */
 export const chatMarkReactionPlayed = defineChannel({

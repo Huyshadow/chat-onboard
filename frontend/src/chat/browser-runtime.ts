@@ -1,7 +1,7 @@
 import type { Logger } from '../platform/logger';
 import { conversationRecordOf, conversationTitleOf, reactUploadViewOf, reactViewOf, type MessageReacts, type ReactRecord, type StoredMessage } from '../shared/domain/chat-domain';
 import type { OutboxEntry } from './application/persistence';
-import type { ChatViewMessage, ChatViewSnapshot } from '../shared/domain/chat-view';
+import type { ChatViewMessage, ChatViewSnapshot, ReactLast } from '../shared/domain/chat-view';
 import { CHAT_PAGE, MAX_REACT_BYTES, MAX_REACT_STILL_BYTES } from '../shared/limits';
 import { attachmentKind, MAX_UPLOAD_BYTES, mimeForName } from '../shared/media';
 import type { FromWorker, ToWorker } from '../shared/web-worker-protocol';
@@ -10,7 +10,7 @@ import { mediaBaseUrl } from './adapters/media/base-url';
 import { createBrowserUploadManager } from './adapters/media/browser-upload-manager';
 import { createBrowserMediaClient, type BrowserMediaClientOptions } from './adapters/media/media-api';
 import { uploadFile, type MediaApi } from './adapters/media/uploader';
-import type { ChatAddress } from './adapters/server/client-core';
+import { createChatClientCore, type ChatAddress } from './adapters/server/client-core';
 import type { Connect } from './adapters/server/socket';
 import { createBlobSourceRegistry, type BlobSourceRegistry } from './adapters/storage/blob-source-registry';
 import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
@@ -20,12 +20,15 @@ import { WEB_SESSION_LIMITS } from './application/web-session';
 import { createChatSession, SessionFailure, type ChatSession } from './application/session';
 import type { SessionResources } from './application/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
+import type { ObserveSwitch } from './application/react-observe';
 import { createCustomReactClient, createReactsClient } from './adapters/server/reacts-api';
+import { createReactLogClient } from './adapters/server/react-log-api';
 import { hashBlob, readBlobChunk } from './adapters/media/blob-chunks';
 import { isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from './application/react-uploads';
 import { createDifferenceClient } from './adapters/server/difference-api';
 import type { DifferencePort } from './application/chat-engine';
 import { HISTORY_PAGE } from './application/history-sync';
+import { writtenReacts } from './react-written';
 
 export interface BrowserRuntimeDeps {
   post(m: FromWorker): void;
@@ -108,8 +111,8 @@ interface Holding {
   reactDirty: Map<number, Set<number>>;
   /** The unread counts last posted, as JSON, so only a change is posted again. */
   unreadPosted: string | null;
-  /** v1/5 (R8): the stored reaction badge per conversation (IndexedDB `convs.reactUnread`), read with the unread counts. */
-  reactUnread: Map<number, number>;
+  /** v12: the newest reaction by someone else on a message of mine per conversation, read with the unread counts (the list's reaction line). */
+  reactLast: Map<number, ReactLast>;
   /** G6: the stored unread count per conversation (IndexedDB `convs.unread`), read again after every change. */
   unread: Map<number, number>;
   /** The custom react stills the page has the bytes of (v1/5): a still goes once, before the catalogue row that names it. */
@@ -165,6 +168,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
   // Names this bridge's chat servers in the lock and the local session store: the same account on another bridge is another session.
   const serverLabel = deps.servers.map((a) => `${a.host}:${a.port}`).join(',');
   let identity: { user: string; server: string } | null = null;
+  // Test harness only: the page was opened with ?observe=1, so each session logs its reaction events (set by `attach`).
+  let observe: ObserveSwitch | undefined;
   let holding: Holding | null = null;
   // The conversation the page shows, kept across tenures: a session that starts later still posts its receipts.
   let shownConv: number | null = null;
@@ -227,7 +232,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       conversations: conversationList(h),
       messages: [...sent.slice(-(WEB_SESSION_LIMITS.snapshotMessages - pending.length)), ...pending],
       unread: unreadOf(h),
-      reactUnread: reactUnreadOf(h),
+      reactLast: reactLastOf(h),
     };
   }
 
@@ -238,24 +243,24 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       const n = h.unread.get(convId) ?? 0;
       if (n > 0) counts[convId] = n;
     }
-    h.unreadPosted = JSON.stringify([counts, reactUnreadOf(h)]);
+    h.unreadPosted = JSON.stringify([counts, reactLastOf(h)]);
     return counts;
   }
 
-  /** v1/5 (R8): the reaction badge per conversation, only those above zero. */
-  function reactUnreadOf(h: Holding): Record<string, number> {
-    const counts: Record<string, number> = {};
+  /** v12: the newest reaction by someone else on my messages, per conversation. */
+  function reactLastOf(h: Holding): Record<string, ReactLast> {
+    const last: Record<string, ReactLast> = {};
     for (const convId of conversationList(h)) {
-      const n = h.reactUnread.get(convId) ?? 0;
-      if (n > 0) counts[convId] = n;
+      const r = h.reactLast.get(convId);
+      if (r) last[convId] = r;
     }
-    return counts;
+    return last;
   }
 
   /** Reads the stored counts again (the apply that changed them is already committed), then posts them if they moved. */
   async function refreshUnread(h: Holding) {
     try {
-      [h.unread, h.reactUnread] = await Promise.all([h.store!.unreadCounts(), h.store!.reactUnreadCounts()]);
+      [h.unread, h.reactLast] = await Promise.all([h.store!.unreadCounts(), h.store!.reactLatest()]);
     } catch (err) {
       log.warn('chat.unread_read_failed', { err });
       return;
@@ -267,7 +272,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     if (h.closing) return;
     const before = h.unreadPosted;
     const counts = unreadOf(h);
-    if (h.unreadPosted !== before) post({ type: 'unread', counts, reactCounts: reactUnreadOf(h) });
+    if (h.unreadPosted !== before) post({ type: 'unread', counts, reactLast: reactLastOf(h) });
   }
 
   /**
@@ -298,12 +303,12 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const upsert = fresh.map((m) => mapSent(m, stored.get(m.serverId)));
     // Rows the page already shows whose reactions changed: read each (the newest row at or below its seq is it).
     const refreshed = new Set(fresh.map((m) => m.serverId));
-    for (const seq of dirty) {
-      if (refreshed.has(seq) || !view.seqs.has(seq)) continue;
+    const reactionDeltas = await Promise.all([...dirty].filter((seq) => !refreshed.has(seq) && view.seqs.has(seq)).map(async (seq) => {
       const one = await h.store!.readHistory(convId, { limit: 1, beforeSeq: seq + 1 });
       const m = one.messages.find((x) => x.serverId === seq);
-      if (m) upsert.push(mapSent(m, one.reacts?.get(seq)));
-    }
+      return m ? mapSent(m, one.reacts?.get(seq)) : null;
+    }));
+    for (const message of reactionDeltas) if (message) upsert.push(message);
     for (const m of upsert) if (m.seq !== null && !m.key.includes(':')) view.sentKeys.add(m.key);
     for (const m of upsert) if (m.seq !== null) view.seqs.add(m.seq);
     // Bounded: forgetting the oldest only raises the floor below which holes are not looked for.
@@ -489,11 +494,12 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     } else if (message.type === 'uploadProgress') {
       post({ type: 'progress', clientMsgId: message.clientMsgId, done: message.done, total: message.total });
     } else if (message.type === 'reactEvent') {
-      // v1/4: the Page's lane hears it. A saved set also marks its message for the delta that follows the engine's `changed`.
-      if (message.event.type === 'saved') {
-        const set = h.reactDirty.get(message.event.convId) ?? new Set<number>();
-        set.add(message.event.serverId);
-        h.reactDirty.set(message.event.convId, set);
+      // v1/4: the Page's lane hears it. Newer reactions in the store (a pull's, or my own REACT's ACK: the source does not matter)
+      // mark their messages for the delta that follows the engine's `changed`: they are older than the page's head.
+      for (const w of writtenReacts(message.event)) {
+        const set = h.reactDirty.get(w.conv) ?? new Set<number>();
+        set.add(w.serverId);
+        h.reactDirty.set(w.conv, set);
       }
       post({ type: 'reactEvent', event: message.event });
     } else if (message.type === 'status') {
@@ -567,7 +573,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
       if (h.closing) return;
       const restored = await store.load();
       for (const convId of restored.convs.keys()) h.convs.set(convId, { lastSeq: 0, pending: new Map(), sentKeys: new Set(), seqs: new Set() });
-      [h.unread, h.reactUnread] = await Promise.all([store.unreadCounts(), store.reactUnreadCounts()]);
+      [h.unread, h.reactLast] = await Promise.all([store.unreadCounts(), store.reactLatest()]);
       // With a bridge-issued id the store's own is not the one HELLO carries, so the page learns it once it is resolved.
       h.device = deps.deviceId ? null : record.deviceId;
       const byConv = await attachPages(h, restored.outbox.values());
@@ -611,6 +617,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         mediaBase: (raw) => (mediaBaseUrl(raw) !== null ? '/api' : null),
       };
       const wiring = createSessionResources({
+        ...(observe && { observe }),
         openStore: async () => {
           if (h.preopened) {
             const first = h.preopened;
@@ -620,6 +627,8 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           return openStore(h, record.dbName, record.deviceId);
         },
         connect: deps.connect,
+        // Cap the browser's jittered redial so short outages leave time for catch-up.
+        createClient: (opts) => createChatClientCore({ ...opts, reconnectCapMs: 3_000 }),
         getToken: deps.getToken,
         // The Worker can only reach its own origin (CSP connect-src 'self'), so getDifference goes through the web
         // server's /api/difference, the same cookie path as /api/media: the server names the session from the refresh
@@ -628,6 +637,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
         createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who, saveStill: keepStill, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         createCustomReacts: (_raw, who) => createCustomReactClient({ base: '/api', ...who }),
+        createReactLog: (_raw, who) => createReactLogClient({ base: '/api', ...who, ...(deps.reactsFetch && { fetch: deps.reactsFetch }) }),
         // Custom react files are kept in IndexedDB until ready (Ruling R5: file_path = the blob key).
         reactFiles: {
           saveStill: (_identity, mediaId, bytes) => keepStill(mediaId, bytes),
@@ -719,7 +729,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const h: Holding = {
       user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
-      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, reactDirty: new Map(), reactUnread: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
+      resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, reactDirty: new Map(), reactLast: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
       stills: new Set(), reactPosts: Promise.resolve(),
       receipts: shownConv === null ? null : { convId: shownConv, posted: null },
     };
@@ -770,10 +780,13 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         reply(true);
       } else if (action.type === 'reactBatch') {
         // Relayed as it is. A batch the socket could not take is not an error: the Page's lane resends the same ids.
-        await application.execute({ op: 'reactBatch', convId: action.convId, items: action.items });
+        await application.execute({ op: 'reactBatch', convId: action.convId, ops: action.ops });
         reply(true);
-      } else if (action.type === 'reactRead') {
-        await application.execute({ op: 'reactRead', convId: action.convId, ...(action.items && { items: action.items }) });
+      } else if (action.type === 'reactView') {
+        await application.execute({ op: 'reactView', active: action.active, open: action.open, visible: action.visible });
+        reply(true);
+      } else if (action.type === 'reactPull') {
+        await application.execute({ op: 'reactPull' });
         reply(true);
       } else if (action.type === 'markReactionPlayed') {
         const result = await application.execute({ op: 'markReactionPlayed', convId: action.convId, seq: action.seq, rev: action.rev });
@@ -857,6 +870,7 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         case 'attach':
           if (identity) { log.warn('chat.attach_ignored', {}); return; }
           identity = { user: msg.user, server: serverLabel };
+          observe = msg.observe;
           acquire(false);
           return;
         case 'useHere':

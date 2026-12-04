@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/redis/go-redis/v9"
@@ -59,5 +60,20 @@ func TestReadyz(t *testing.T) {
 	readyHandler(map[string]check{"postgres": func(context.Context) error { return nil }})(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("all checks pass: readyz = %d, want 200", rec.Code)
+	}
+}
+
+// TestOpsMountsMetrics (reaction observability): every role that mounts the operator endpoints
+// (core, CS admin, auth service) serves the Prometheus text on /metrics beside the JSON on
+// /debug/vars, so a local Prometheus can scrape any of them.
+func TestOpsMountsMetrics(t *testing.T) {
+	mux := http.NewServeMux()
+	addOps(mux, nil)
+	for path, want := range map[string]string{"/metrics": "# TYPE react_ack_ms histogram", "/debug/vars": `"react_ack_ms"`} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("GET %s = %d, body lacks %q", path, rec.Code, want)
+		}
 	}
 }

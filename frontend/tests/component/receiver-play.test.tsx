@@ -263,12 +263,12 @@ describe('a received long press puts the message in the spotlight', () => {
   });
 });
 
-/** The page's lane for user bob, with the chat process's `saved` events given at once: the unplayed tap is live data (spec 5.6). */
+/** The page's lane for user bob, with the pulls the chat process says it applied given at once: the unplayed tap is live data (spec 5.6). */
 function laneWith(saved: { serverId: number; rev: number; effect?: 'big' }[], markPlayed = vi.fn()) {
   const lane = createPageReacts({ storage: null, transmit: () => undefined, markPlayed, schedule: () => () => undefined, now: () => 0, newId: () => 'r1' });
   lane.identity({ user: 'bob', device: 'd1' });
   for (const e of saved) {
-    lane.event({ type: 'saved', convId: 2, serverId: e.serverId, rev: e.rev, ops: [{ user: 'alice', device: 'd2', clientReactId: `c${e.rev}`, reactKey: 'heart', op: 'add', rev: e.rev, ...(e.effect && { effect: e.effect }) }] });
+    lane.event({ type: 'reactsApplied', applied: [{ conv: 2, serverId: e.serverId, rev: e.rev, added: ['heart'], ...(e.effect && { effect: e.effect }) }] });
   }
   return { lane, markPlayed };
 }
@@ -293,67 +293,5 @@ describe('receiver in the browser thread', () => {
     expect(markPlayed).toHaveBeenCalledTimes(1);
     expect(markPlayed).toHaveBeenCalledWith(2, 1, 6);
     expect(act).not.toHaveBeenCalled();
-  });
-});
-
-// Spec 6.6 C2 → C4 → C5 → C6 on the pill: an unread reaction is seen when the pill is in view AND the window is active; that
-// plays the unplayed tap once and reports the unread rev once (the Page then sends READ).
-describe('receiver: an unread reaction is reported when its pill is seen (C4)', () => {
-  const unread = (rev: number): ChatViewReacts => ({ ...reacts({ reactKey: 'heart', rev }), unread: { rev } });
-
-  function mountUnread(r: ChatViewReacts) {
-    const renderer = new FakeRenderer();
-    const onUnplayedSeen = vi.fn();
-    const onUnreadSeen = vi.fn();
-    const chip = (x: ChatViewReacts) => (
-      <ReactionRendererContext.Provider value={renderer}>
-        <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} onUnreadSeen={onUnreadSeen} />
-      </ReactionRendererContext.Provider>
-    );
-    const view = render(chip(r));
-    return { renderer, onUnplayedSeen, onUnreadSeen, update: (x: ChatViewReacts) => view.rerender(chip(x)) };
-  }
-
-  it('pill in view, window active: plays once and reports the unread rev once', () => {
-    const t = mountUnread(unread(7));
-    expect(t.onUnreadSeen).not.toHaveBeenCalled();
-    showPill(0.6);
-    expect(t.renderer.plays).toHaveLength(1);
-    expect(t.onUnplayedSeen).toHaveBeenCalledWith(7);
-    expect(t.onUnreadSeen).toHaveBeenCalledTimes(1);
-    expect(t.onUnreadSeen).toHaveBeenCalledWith(7);
-    showPill(0);
-    showPill(1);
-    expect(t.onUnreadSeen).toHaveBeenCalledTimes(1);
-  });
-
-  it('window inactive: stays unread (nothing reported) until the window is active again', () => {
-    win.focused = false;
-    const t = mountUnread(unread(7));
-    showPill(1);
-    expect(t.onUnreadSeen).not.toHaveBeenCalled();
-    expect(t.renderer.plays).toHaveLength(0);
-    setWindow({ focused: true });
-    expect(t.onUnreadSeen).toHaveBeenCalledWith(7);
-  });
-
-  it('an unread reaction with nothing to play (no unplayed tap) is still reported when seen, with no animation', () => {
-    const t = mountUnread({ ...reacts(undefined), unread: { rev: 4 } });
-    showPill(1);
-    expect(t.renderer.plays).toHaveLength(0);
-    expect(t.onUnreadSeen).toHaveBeenCalledWith(4);
-  });
-
-  it('a new reaction after the read (higher rev) is reported again, once', () => {
-    const t = mountUnread(unread(7));
-    showPill(1);
-    t.update(unread(9));
-    expect(t.onUnreadSeen.mock.calls.map(([r]) => r)).toEqual([7, 9]);
-  });
-
-  it('nothing unread: nothing reported', () => {
-    const t = mountUnread(reacts(undefined));
-    showPill(1);
-    expect(t.onUnreadSeen).not.toHaveBeenCalled();
   });
 });

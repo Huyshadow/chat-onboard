@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BATCH_MAX, MAX_CHAT_BODY, MAX_REACT_ROWS, REACT_BATCH_MAX, REACT_READ_MAX } from '@shared/limits';
+import { BATCH_MAX, MAX_CHAT_BODY } from '@shared/limits';
 import { ConvId, Sha256Hex } from '@shared/ipc/primitives';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import { FrameType } from './frame';
@@ -25,7 +25,15 @@ import { FrameType } from './frame';
 // v9 (v1/5): REACTS (23) and REACTS_RESULT (24) are reserved (the catalogue is HTTP only, GET /reacts). REACT_READ (32) carries
 // {items: [{conv_id, server_id, rev}]} (≤ 50) and is answered by READ_ACK with a `react` field (one item per item with its pts);
 // my READ of reactions reaches my other devices as a `react_read` update in my log.
-export const PROTOCOL_VERSION = 9;
+// v10 (react SIGNAL + pull): reactions leave the pts log. REACT is {conv, ops: [{client_react_id, msg, op, emoji?, effect?}]}, one
+// batch per chat with no item cap, answered by REACT_ACK_BATCH {conv, ids, status, msgs: [{msg, rev, counts, mine}], rejected?}.
+// Every other device gets REACT_SIGNAL (33) {conv, msgs: [{msg, rev, by, effect?}]} and pulls the counts by rev (POST /reacts/pull; v11 replaced it).
+// REACT_READ (32), the `react` / `react_read` update kinds and READ_ACK's `react` field are gone.
+// v11 (react log): reactions are an append-only log. A REACT clear may carry `amount` (a hint). REACT_ACK_BATCH {conv, ids, status, seqs:
+// [{client_react_id, seq}], rejected?} carries the log seq of each op and no counts; REACT_SIGNAL {conv, msgs: [{msg, seq, by, effect?}]}
+// says the chat's log moved to `seq`. Every device pulls the rows with GET /reacts/log?conv=&since= and adds them up itself. A HELLO at v10
+// is answered bad_request.
+export const PROTOCOL_VERSION = 11;
 
 const Seq = z.number().int().nonnegative();
 // Refusing a frame drops the connection, and SYNC would replay the same message on every reconnect, so
@@ -87,11 +95,7 @@ export const WireMessage = z.object({
   attachment: WireAttachment.nullish(),
   // v3: an end-to-end encrypted message carries its ciphertext here (base64) and an empty body.
   sealed: z.string().max(1 << 16).optional(),
-  // v4: every member's counts per react, and (v8) the revision of that set: F8's history rows and message updates.
-  reactions: z.array(z.object({
-    user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,9}$/),
-  })).max(5000).optional(),
-  reaction_revision: z.string().regex(/^\d{1,19}$/).optional(),
+  // Since v11 a message carries no reactions: the counts come from the react log.
   // v2 recall: a recall row names its target; a recalled original has lost its body and attachment.
   kind: z.string().max(32).optional(),
   ref_seq: Seq.optional(),
@@ -102,11 +106,7 @@ export type WireMessage = z.infer<typeof WireMessage>;
 // read_at (v7): the server time (Unix ms) read_id last moved; 0 when never.
 export const Receipt = z.object({ conv_id: ConvId, user: z.string().max(128), delivered_id: Seq, read_id: Seq, read_at: Ts });
 // READ_ACK (v7): where my READ landed in my own log. pts 0 / pts_count 0: nothing moved, so no update was written.
-// v9: the answer to a REACT_READ sets `react` and leaves conv_id / up_to / pts at 0; each item then carries its own pts.
-export const ReadAck = z.object({
-  conv_id: Seq, up_to: Seq, pts: Seq, pts_count: Seq,
-  react: z.object({ items: z.array(z.object({ conv_id: ConvId, server_id: Seq.min(1), pts: Seq, pts_count: Seq })).max(REACT_READ_MAX).nullable() }).optional(),
-});
+export const ReadAck = z.object({ conv_id: Seq, up_to: Seq, pts: Seq, pts_count: Seq });
 export type ReadAck = z.infer<typeof ReadAck>;
 // ref only ever names a failed SEND.
 export const ServerError = z.object({
@@ -123,30 +123,11 @@ const Pts = z.number().int().nonnegative();
 export const WireConvInfo = z.object({
   conv_id: ConvId, kind: z.string().max(32), title: z.string().max(1024).nullable(), members: z.array(z.string().max(128)).max(1000).nullable(),
 });
-// kind react (v8, spec §8.8): the message's FULL reaction set at `rev` (every member's count per react; `rows` is [] after
-// the last react was cleared), and `op`, the tap that wrote it (left out when its react_ops row is gone): the tapping device
-// matches its +1 overlay by client_react_id (D1). A `react` update without `rev` is refused: the set could not be ordered.
-export const WireReactRow = z.object({
-  user_id: z.string().min(1).max(64), react_key: z.string().min(1).max(64), count: z.string().regex(/^[1-9]\d{0,9}$/),
-});
-export const WireReactOp = z.object({
-  user: z.string().max(64), device: z.string().max(64), client_react_id: z.string().min(1).max(64), react_key: z.string().max(64).optional(),
-  op: z.enum(['add', 'clear']),
-  // A long press (the author's pill plays big). Anything else a newer server sends reads as a click.
-  effect: z.literal('big').optional().catch(undefined),
-  rev: Seq,
-});
-export const WireReactUpdate = z.object({
-  server_id: Seq.min(1), rev: Seq.min(1), rows: z.array(WireReactRow).max(MAX_REACT_ROWS).nullable(), op: WireReactOp.optional(),
-});
 export const WireUpdate = z.object({
   pts: Pts.min(1), pts_count: Pts.min(1), kind: z.string().max(32), conv_id: ConvId, server_id: Seq.optional(),
   message: WireMessage.optional(), conv: WireConvInfo.optional(),
   // kind read (v7): my read_id in the chat now, and when it moved.
   read: z.object({ up_to: Seq, read_at: Ts }).optional(),
-  react: WireReactUpdate.optional(),
-  // kind react_read (v9): the message and the reaction_rev my REACT_READ said I had seen (my other devices apply it as read).
-  react_read: z.object({ server_id: Seq.min(1), rev: Seq.min(1) }).optional(),
 }).refine((u) => u.pts_count <= u.pts, { message: 'pts_count past pts' });
 export type WireUpdate = z.infer<typeof WireUpdate>;
 // A MSG_BATCH is bounded by MAX_FRAME (the CS splits a batch that would pass it), not by a count.
@@ -166,26 +147,45 @@ export const HistoryResult = z.object({
   conv_id: ConvId, messages: z.array(WireMessage).max(HISTORY_PAGE_MAX).nullable(), receipts: z.array(Receipt).max(1000).nullish(),
 });
 
-// REACT_ACK_BATCH (v8): one verdict per tap, or the whole batch answered `rate_limited` (resend the SAME batch after
-// retry_after_ms) or `retry` (the server could not decide it). An ok tap carries the message's reaction_rev that it made
-// (the original rev for a resend) and its `react` update's pts in MY log; the ACK saves nothing (D1, R5).
-export const ReactAckItem = z.object({
-  client_react_id: z.string().min(1).max(64),
-  status: z.enum(['ok', 'rejected']),
-  code: z.string().min(1).max(64).optional(),
-  rev: Seq.optional(),
-  pts: Seq.optional(),
-  pts_count: Seq.optional(),
-});
-export const ReactAckBatch = z.object({
-  conv_id: ConvId,
-  status: z.enum(['rate_limited', 'retry']).optional(),
-  retry_after_ms: Seq.optional(),
-  items: z.array(ReactAckItem).min(1).max(REACT_BATCH_MAX).optional(),
-}).refine(({ status, items }) => status === undefined ? items !== undefined : items === undefined, {
-  message: 'expected either item verdicts or a batch-wide status',
-});
+// REACT_ACK_BATCH (v11): the answer to one REACT batch, wire names as the server sends them. `ids` are the batch's client_react_ids.
+// OK: `seqs` has the log seq of every op that was decided (the row the next log pull brings; none for a rejected op) and `rejected`
+// lists the ops that cannot apply (final, never resent). No counts: this device adds the log rows up itself. RATE_LIMITED (with
+// retry_after_ms) and RETRY decided nothing: resend the same batch. Go's encoder omits an empty `seqs`: that reads as none.
+export const ReactAckBatch = z.discriminatedUnion('status', [
+  z.object({
+    conv: ConvId, ids: z.array(z.string().min(1).max(64)).nullable().transform((i) => i ?? []), status: z.literal('OK'),
+    seqs: z.array(z.object({ client_react_id: z.string().min(1).max(64), seq: Seq.min(1) })).nullish()
+      .transform((s) => (s ?? []).map((x) => ({ clientReactId: x.client_react_id, seq: x.seq }))),
+    // Additive optional (observability): the core's clock, Unix ms, after the commit. Objects are not strict: older and newer peers both parse.
+    server_ts: z.number().int().nonnegative().optional(),
+    // Additive optional (observability): the core's clock when this ACK was queued for the CS (Unix ms).
+    ack_enqueued_ms: z.number().int().nonnegative().optional().catch(undefined),
+    rejected: z.array(z.object({ client_react_id: z.string().min(1).max(64), code: z.string().min(1).max(64) })).nullable().optional()
+      .transform((r) => r ?? undefined),
+  }),
+  z.object({
+    conv: ConvId, ids: z.array(z.string().min(1).max(64)).nullable().transform((i) => i ?? []), status: z.literal('RATE_LIMITED'),
+    retry_after_ms: z.number().int().nonnegative().max(60_000),
+  }),
+  z.object({ conv: ConvId, ids: z.array(z.string().min(1).max(64)).nullable().transform((i) => i ?? []), status: z.literal('RETRY') }),
+]);
 export type ReactAckBatch = z.infer<typeof ReactAckBatch>;
+
+// REACT_SIGNAL (v11, S to C push, not stored): no counts, only "these messages changed, the chat's log is at `seq`": the receiver pulls
+// the log. `effect` is `big` for a long press; anything else a newer server sends reads as a click.
+export const ReactSignal = z.object({
+  type: z.literal('REACT_SIGNAL'),
+  conv: ConvId,
+  msgs: z.array(z.object({
+    msg: Seq.min(1), seq: Seq.min(1), by: z.string().max(128), effect: z.literal('big').optional().catch(undefined),
+    // Additive optional (observability): the core's clock, Unix ms, after that seq committed.
+    commit_ms: z.number().int().nonnegative().optional().catch(undefined),
+  })).max(20_000),
+  // Additive optional (observability): the CS clock (Unix ms) when it queued this frame for the socket and when the writer wrote it.
+  enqueued_ms: z.number().int().nonnegative().optional().catch(undefined),
+  written_ms: z.number().int().nonnegative().optional().catch(undefined),
+});
+export type ReactSignal = z.infer<typeof ReactSignal>;
 
 // Catalogue paths are relative to the asset root; one that names a scheme ("https:", "data:") would make the
 // client fetch from elsewhere, so it is refused here as the server's CHECK refuses it there.
@@ -206,6 +206,7 @@ export const INBOUND = {
   [FrameType.Error]: ServerError,
   [FrameType.Receipt]: Receipt,
   [FrameType.ReactAckBatch]: ReactAckBatch,
+  [FrameType.ReactSignal]: ReactSignal,
   [FrameType.ReactsResult]: ReactsResult,
   [FrameType.MsgBatch]: MsgBatch,
   [FrameType.SyncNeeded]: SyncNeeded,

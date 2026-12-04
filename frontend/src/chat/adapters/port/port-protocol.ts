@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
-import { MAX_CHAT_BODY, MAX_DAL_UNSENT, REACT_BATCH_MAX, REACT_READ_MAX } from '@shared/limits';
+import { MAX_CHAT_BODY, MAX_DAL_UNSENT } from '@shared/limits';
 import { ChatName, ClientMsgId, ConvId } from '@shared/ipc/primitives';
-import { ReactEventWire, ReactFilePick, ReactTapWire } from '@shared/ipc/channels/chat';
+import { ReactEventWire, ReactFilePick, ReactOpWire, ReactViewWire } from '@shared/ipc/channels/chat';
 
 // main ↔ "DeskFlow Chat" utilityProcess. Both sides parse: the worker is a separate crash domain and
 // main treats its output like any other untrusted input.
@@ -50,8 +50,9 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('receipts'), convId: ConvId }).strict(),
   z.object({ op: z.literal('history'), convId: ConvId, older: z.boolean(), beforeSeq: z.number().int().positive().optional() }).strict(),
   // v1/4: one REACT batch of the Page's sender lane (≤ 12 taps of one chat, tap order, ids kept on a resend).
-  z.object({ op: z.literal('reactBatch'), convId: ConvId, items: z.array(ReactTapWire).min(1).max(REACT_BATCH_MAX) }).strict(),
-  z.object({ op: z.literal('reactRead'), convId: ConvId, items: z.array(z.object({ serverId: z.number().int().positive(), rev: z.number().int().positive() }).strict()).min(1).max(REACT_READ_MAX).optional() }).strict(),
+  z.object({ op: z.literal('reactBatch'), convId: ConvId, ops: z.array(ReactOpWire).min(1) }).strict(),
+  ReactViewWire.extend({ op: z.literal('reactView') }).strict(),
+  z.object({ op: z.literal('reactPull') }).strict(),
   z.object({ op: z.literal('markReactionPlayed'), convId: ConvId, seq: z.number().int().positive(), rev: z.number().int().positive() }).strict(),
   z.object({ op: z.literal('reactUpload'), pick: ReactFilePick }).strict(),
   z.object({ op: z.literal('reactUploads') }).strict(),

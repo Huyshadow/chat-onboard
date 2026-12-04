@@ -26,13 +26,13 @@ const chip = () => screen.queryByTestId('react-total');
 const KEY = pendingReactsKey('bob', 'electron-abc');
 /** One access per test: its Page lane subscribes to the events the fake desktop emits. */
 const access = () => createDesktopChatAccess(api);
-const heartOf = (convId: number, serverId: number, rev: number, ops: { user: string; clientReactId: string; reactKey?: string; effect?: 'big' }[] = []) => ({
-  type: 'saved' as const, convId, serverId, rev,
-  ops: ops.map((o) => ({ user: o.user, device: 'd', clientReactId: o.clientReactId, reactKey: o.reactKey ?? 'heart', op: 'add' as const, rev, ...(o.effect && { effect: o.effect }) })),
+/** What a pull stored for one message: its rev and the emoji that went up (an empty `added` is a clear: it never plays). */
+const heartOf = (convId: number, serverId: number, rev: number, effect?: 'big') => ({
+  type: 'reactsApplied' as const, applied: [{ conv: convId, serverId, rev, added: ['heart'], ...(effect && { effect }) }],
 });
 
-// v1/4 (§6.5): the window's Page owns the lane. The rows show the database set, the lane adds the +1 of taps on their way,
-// and a tap goes to the chat process as a REACT batch within 300 ms.
+// The window's Page owns the lane (protocol v10). The rows show the database set, the lane adds the +1 of taps on their way,
+// and a tap goes to the chat process as a REACT batch within 500 ms.
 describe('multi-react on the desktop', () => {
   it('a tap shows +1 at once and goes out as one REACT batch; a message of mine that is not ACKed yet has the picker too (F7)', async () => {
     signedIn();
@@ -49,11 +49,11 @@ describe('multi-react on the desktop', () => {
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('pending');
     expect(api.chat.reactBatch).not.toHaveBeenCalled();
     await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledTimes(1), { timeout: 2_000 });
-    expect(api.chat.reactBatch).toHaveBeenCalledWith({ convId: 1, items: [{ clientReactId: expect.any(String), reactKey: 'heart', op: 'add', serverId: 1 }] });
+    expect(api.chat.reactBatch).toHaveBeenCalledWith({ convId: 1, ops: [{ client_react_id: expect.any(String), msg: 1, op: 'add', emoji: 'heart' }] });
     expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1);
   });
 
-  it('shows the counts the page read; my +1 stays until my event is saved (by its id), then the screen is the database set', async () => {
+  it('shows the counts the page read; my +1 stays after the ACK until the page has read its rev, then the screen is the database set', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1, { reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }], pending: false, failed: false }, reactionRev: 4 })]));
     api.chat.reactBatch.mockResolvedValue(ok({ sent: true }));
@@ -64,16 +64,15 @@ describe('multi-react on the desktop', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: HEART.label }));
     expect(chip()?.textContent).toBe('3');
     await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledTimes(1), { timeout: 2_000 });
-    const id = api.chat.reactBatch.mock.calls[0]![0].items[0]!.clientReactId;
-    // Another conversation's saved set is not this one's.
-    act(() => fakeDesktop.emit('chatReactEvent', heartOf(9, 1, 9, [{ user: 'x', clientReactId: 'zz' }])));
+    const id = api.chat.reactBatch.mock.calls[0]![0].ops[0]!.client_react_id;
+    // An ACK for ids this lane does not have in flight is not this one's.
+    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 9, ids: ['zz'], status: 'OK', seqs: [{ clientReactId: 'zz', seq: 9 }] } }));
     expect(chip()?.textContent).toBe('3');
-    // The ACK saves nothing: the +1 stays.
-    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', convId: 1, items: [{ clientReactId: id, status: 'ok', rev: 5 }] }));
+    // The ACK names the op's log seq and carries no counts: the +1 stays until the page has read the message at that seq.
+    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 1, ids: [id], status: 'OK', seqs: [{ clientReactId: id, seq: 5 }] } }));
     expect(chip()?.textContent).toBe('3');
-    // My event is saved (the page reads the new set with rev 5): the +1 goes by id, the count is the database's.
+    // The log pull applied my row: the page reads the message at seq 5, the overlay goes, the count is the database's.
     api.chat.messages.mockResolvedValue(page([msg(1, { reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }, { userId: 'bob', reactKey: 'heart', count: 1 }], pending: false, failed: false }, reactionRev: 5 })]));
-    act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 5, [{ user: 'bob', clientReactId: id }])));
     act(() => fakeDesktop.emit('chatChanged', { convId: 1 }));
     await waitFor(() => expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('confirmed'));
     expect(chip()?.textContent).toBe('3');
@@ -83,7 +82,7 @@ describe('multi-react on the desktop', () => {
     // The picker stays open between taps.
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove my reactions' }));
     expect(chip()?.textContent).toBe('2');
-    await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledWith({ convId: 1, items: [{ clientReactId: expect.any(String), reactKey: null, op: 'clear', serverId: 1 }] }), { timeout: 2_000 });
+    await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledWith({ convId: 1, ops: [{ client_react_id: expect.any(String), msg: 1, op: 'clear' }] }), { timeout: 2_000 });
   });
 
   it('REJECTED takes the +1 away: the screen is the database set again', async () => {
@@ -96,15 +95,15 @@ describe('multi-react on the desktop', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: HEART.label }));
     expect(chip()?.textContent).toBe('3');
     await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledTimes(1), { timeout: 2_000 });
-    const id = api.chat.reactBatch.mock.calls[0]![0].items[0]!.clientReactId;
-    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', convId: 1, items: [{ clientReactId: id, status: 'rejected', code: 'unknown_message' }] }));
-    expect(chip()?.textContent).toBe('2');
+    const id = api.chat.reactBatch.mock.calls[0]![0].ops[0]!.client_react_id;
+    act(() => fakeDesktop.emit('chatReactEvent', { type: 'ack', ack: { conv: 1, ids: [id], status: 'OK', seqs: [], rejected: [{ client_react_id: id, code: 'unknown_message' }] } }));
+    await waitFor(() => expect(chip()?.textContent).toBe('2'));
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('confirmed');
   });
 
   it('after a restart a kept tap shows "sending…" and no +1', async () => {
     signedIn();
-    localStorage.setItem(KEY, JSON.stringify([{ clientReactId: 'old-1', convId: 1, serverId: 1, reactKey: 'heart', op: 'add', at: Date.now() - 60_000 }]));
+    localStorage.setItem(KEY, JSON.stringify([{ clientReactId: 'old-1', conv: 1, serverId: 1, emoji: 'heart', op: 'add', at: Date.now() - 60_000, seq: 1 }]));
     api.chat.messages.mockResolvedValue(page([msg(1, { reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }], pending: false, failed: false }, reactionRev: 4 })]));
     api.chat.reactBatch.mockResolvedValue(ok({ sent: true }));
     render(<ChatPanel access={access()} />);
@@ -113,7 +112,7 @@ describe('multi-react on the desktop', () => {
     expect(screen.getByTestId('react-sending').textContent).toContain('sending…');
     expect(screen.getByTestId('message-reacts').getAttribute('data-status')).toBe('sending');
     // The chat is caught up (status online): the same id goes out.
-    await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledWith({ convId: 1, items: [{ clientReactId: 'old-1', reactKey: 'heart', op: 'add', serverId: 1 }] }), { timeout: 2_000 });
+    await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledWith({ convId: 1, ops: [{ client_react_id: 'old-1', msg: 1, op: 'add', emoji: 'heart' }] }), { timeout: 2_000 });
   });
 
   it('my message\'s unplayed tap is marked played through the chat process once its pill is seen', async () => {
@@ -135,16 +134,15 @@ describe('multi-react on the desktop', () => {
       api.chat.markReactionPlayed.mockResolvedValue(ok({ played: true }));
       render(<ChatPanel access={access()} />);
       await openConversation(1);
-      // Someone else's message with an unplayed tap is not mine to play; my own tap on any device is never played.
-      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 2, 2, [{ user: 'carol', clientReactId: 'c1' }])));
-      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 3, [{ user: 'bob', clientReactId: 'mine-elsewhere' }])));
+      // Someone else's message with an unplayed tap is not mine to play.
+      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 2, 2)));
       expect(api.chat.markReactionPlayed).not.toHaveBeenCalled();
-      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 4, [{ user: 'alice', clientReactId: 'c2', effect: 'big' }])));
+      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 4, 'big')));
       await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 4 }));
       expect(api.chat.markReactionPlayed).toHaveBeenCalledTimes(1);
       // A refused mark is silent: an animation never puts up the error line.
       api.chat.markReactionPlayed.mockResolvedValue({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true } } as never);
-      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 5, [{ user: 'alice', clientReactId: 'c3' }])));
+      act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 5)));
       await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 5 }));
       await act(async () => undefined);
       expect(screen.queryByRole('alert')).toBeNull();

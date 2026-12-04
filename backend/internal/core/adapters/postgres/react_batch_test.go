@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/huydang/backend/internal/platform/observability"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	appreaction "github.com/huydang/backend/internal/core/application/reaction"
 	"github.com/huydang/backend/internal/domain/chat"
 	"github.com/huydang/backend/internal/domain/reaction"
 	"github.com/jackc/pgx/v5"
@@ -18,13 +22,14 @@ import (
 const reactConv = 91
 
 var (
-	reactAlice = reaction.Actor{User: "alice", Device: "phone"}
-	reactBob   = reaction.Actor{User: "bob", Device: "laptop"}
-	reactCarol = reaction.Actor{User: "carol", Device: "pc"}
-	reactDave  = reaction.Actor{User: "dave", Device: "pc"}
+	reactAlice  = reaction.Actor{User: "alice", Device: "phone"}
+	reactAlice2 = reaction.Actor{User: "alice", Device: "laptop"}
+	reactBob    = reaction.Actor{User: "bob", Device: "laptop"}
+	reactCarol  = reaction.Actor{User: "carol", Device: "pc"}
+	reactDave   = reaction.Actor{User: "dave", Device: "pc"}
 )
 
-func reactSetup(t *testing.T) (*Frames, pgFixture) {
+func reactSetup(t testing.TB) (*Frames, pgFixture) {
 	t.Helper()
 	f, fx := openFrames(t)
 	for _, u := range []string{"alice", "bob", "carol"} {
@@ -43,15 +48,21 @@ func clearTaps(id string, sid int64) reaction.Item {
 	return reaction.Item{ClientReactID: id, ServerID: sid, Op: reaction.OpClear}
 }
 
-// apply runs one batch and fails the test on an error that is not a rejection.
-func apply(t *testing.T, f *Frames, a reaction.Actor, items ...reaction.Item) []reaction.ItemResult {
+func clearKey(id string, sid int64, key string) reaction.Item {
+	return reaction.Item{ClientReactID: id, ServerID: sid, ReactKey: key, Op: reaction.OpClear}
+}
+
+// apply runs one batch through the service (no fan-out) and fails the test on an error.
+func apply(t *testing.T, f *Frames, a reaction.Actor, items ...reaction.Item) appreaction.BatchResult {
 	t.Helper()
-	res, err := f.ApplyBatch(context.Background(), a, reactConv, items)
+	return applyOver(t, f, a, 0, items...)
+}
+
+func applyOver(t *testing.T, f *Frames, a reaction.Actor, over time.Duration, items ...reaction.Item) appreaction.BatchResult {
+	t.Helper()
+	res, err := appreaction.NewService(appreaction.Deps{Store: f}).ApplyBatch(context.Background(), a, reactConv, items, over)
 	if err != nil {
 		t.Fatalf("ApplyBatch(%s %+v): %v", a.User, items, err)
-	}
-	if len(res) != len(items) {
-		t.Fatalf("ApplyBatch returned %d results for %d items", len(res), len(items))
 	}
 	return res
 }
@@ -66,276 +77,475 @@ func (f pgFixture) n(query string, args ...any) int {
 	return n
 }
 
-func (f pgFixture) reactionRev(sid int64) int64 {
-	f.t.Helper()
-	var rev int64
-	if err := f.p.pgx.QueryRow(context.Background(),
-		`SELECT reaction_revision FROM messages WHERE conv_id = $1 AND server_id = $2`, reactConv, sid).Scan(&rev); err != nil {
-		f.t.Fatal(err)
+// seqs are the seqs of a batch's answers, in op order.
+func seqs(res appreaction.BatchResult) []int64 {
+	out := make([]int64, len(res.Ops))
+	for i, o := range res.Ops {
+		out[i] = o.Seq
 	}
-	return rev
+	return out
 }
 
-// TestReactBatchOneTx: a failure before COMMIT leaves nothing of the batch: no count, no
-// revision, no react_ops row, no outbox row, no update in any member's log.
-func TestReactBatchOneTx(t *testing.T) {
+// seqOfRow is the id of the react_ops row of client id (the answer's seq must be it).
+func (f pgFixture) seqOfRow(id string) int64 {
+	f.t.Helper()
+	var seq int64
+	if err := f.p.pgx.QueryRow(context.Background(), `SELECT id FROM react_ops WHERE client_react_id = $1`, id).Scan(&seq); err != nil {
+		f.t.Fatalf("react_ops row %s: %v", id, err)
+	}
+	return seq
+}
+
+// wantHeld checks what user holds on message sid by folding the log: emoji -> taps, nothing else.
+func wantHeld(t *testing.T, fx pgFixture, user string, sid int64, want map[string]int64) {
+	t.Helper()
+	held, bad := foldLog(fx.opRows(user, sid))
+	if bad != "" {
+		t.Fatalf("%s's log on %d: %s", user, sid, bad)
+	}
+	for k, v := range held {
+		if v == 0 {
+			delete(held, k)
+		}
+	}
+	if fmt.Sprint(held) != fmt.Sprint(want) {
+		t.Fatalf("%s holds %v on message %d, want %v", user, held, sid, want)
+	}
+}
+
+// TestApplyBatchOpsCarrySeqs: every op of an OK batch is answered with the seq of its own react_ops row, and
+// seqs only grow. (The old ACK carried the message's counts; the server keeps none now.)
+func TestApplyBatchOpsCarrySeqs(t *testing.T) {
+	f, fx := reactSetup(t)
+	first := apply(t, f, reactAlice, tap("a1", 1, "like"), tap("a2", 1, "like"))
+	apply(t, f, reactBob, tap("b1", 1, "heart"))
+	res := apply(t, f, reactAlice, tap("a3", 1, "heart"))
+	if res.Status != appreaction.StatusOK || len(res.Ops) != 1 || len(res.Rejected) != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	if res.Ops[0].ClientReactID != "a3" || res.Ops[0].Status != reaction.StatusOK || res.Ops[0].Seq != fx.seqOfRow("a3") {
+		t.Fatalf("op = %+v, want a3 ok with the seq of its row (%d)", res.Ops[0], fx.seqOfRow("a3"))
+	}
+	if got := seqs(first); got[0] != fx.seqOfRow("a1") || got[1] != fx.seqOfRow("a2") || got[0] >= got[1] || got[1] >= fx.seqOfRow("b1") || fx.seqOfRow("b1") >= res.Ops[0].Seq {
+		t.Fatalf("seqs %v, b1 %d, a3 %d: want one per op, increasing in commit order", got, fx.seqOfRow("b1"), res.Ops[0].Seq)
+	}
+	wantHeld(t, fx, "alice", 1, map[string]int64{"like": 2, "heart": 1})
+}
+
+// TestApplyBatchOneResultPerOp: 3 ops over 2 messages answer 3 ops in the batch's order and signal each
+// changed message once, with the highest seq written to it.
+func TestApplyBatchOneResultPerOp(t *testing.T) {
+	f, fx := reactSetup(t)
+	res := apply(t, f, reactAlice, tap("a", 2, "like"), tap("b", 1, "like"), tap("c", 2, "heart"))
+	if len(res.Ops) != 3 || res.Ops[0].ClientReactID != "a" || res.Ops[1].ClientReactID != "b" || res.Ops[2].ClientReactID != "c" {
+		t.Fatalf("ops = %+v, want [a b c]", res.Ops)
+	}
+	for _, o := range res.Ops {
+		if o.Seq != fx.seqOfRow(o.ClientReactID) {
+			t.Fatalf("op %s answers seq %d, its row is %d", o.ClientReactID, o.Seq, fx.seqOfRow(o.ClientReactID))
+		}
+	}
+	if len(res.Signals) != 2 || res.Signals[0].Msg != 2 || res.Signals[0].Seq != res.Ops[2].Seq || res.Signals[1].Msg != 1 || res.Signals[1].Seq != res.Ops[1].Seq {
+		t.Fatalf("signals = %+v, want message 2 at seq %d then message 1 at seq %d", res.Signals, res.Ops[2].Seq, res.Ops[1].Seq)
+	}
+}
+
+// TestApplyBatchEmptyClearRecordedNoSignal: an empty clear is OK, writes an amount-0 row (so a resend
+// replays), and signals nothing.
+func TestApplyBatchEmptyClearRecordedNoSignal(t *testing.T) {
+	f, fx := reactSetup(t)
+	apply(t, f, reactBob, tap("b", 1, "like"))
+	for _, it := range []reaction.Item{clearTaps("c1", 1), clearKey("c2", 1, "heart")} {
+		res := apply(t, f, reactAlice, it)
+		if res.Status != appreaction.StatusOK || len(res.Rejected) != 0 || len(res.Signals) != 0 || len(res.Ops) != 1 || res.Ops[0].Seq != fx.seqOfRow(it.ClientReactID) {
+			t.Fatalf("empty clear %+v = %+v", it, res)
+		}
+	}
+	if got := fx.n(`SELECT count(*) FROM react_ops WHERE user_id = 'alice' AND status = 'ok' AND op = 'clear' AND count = 0`); got != 2 {
+		t.Fatalf("react_ops rows of alice = %d, want 2 (both empty clears recorded, amount 0)", got)
+	}
+}
+
+// TestApplyBatchEmptyClearResendIsReplay: alice's phone clears an emoji it does not have; her laptop
+// then adds that emoji; a lost-ACK resend of the phone's clear is a replay (the same seq) and must not
+// clear what the laptop added.
+func TestApplyBatchEmptyClearResendIsReplay(t *testing.T) {
+	f, fx := reactSetup(t)
+	first := apply(t, f, reactAlice, clearKey("c", 1, "like"))
+	apply(t, f, reactAlice2, tap("l", 1, "like"))
+	again := apply(t, f, reactAlice, clearKey("c", 1, "like"))
+	if again.Status != appreaction.StatusOK || len(again.Rejected) != 0 || len(again.Signals) != 0 || again.Ops[0].Seq != first.Ops[0].Seq {
+		t.Fatalf("resend = %+v, want a replay of seq %d", again, first.Ops[0].Seq)
+	}
+	wantHeld(t, fx, "alice", 1, map[string]int64{"like": 1})
+}
+
+// TestApplyBatchClearOneEmoji: clear + emoji removes that emoji only (amount: what I held of it), clear
+// without removes all of mine.
+func TestApplyBatchClearOneEmoji(t *testing.T) {
+	f, fx := reactSetup(t)
+	apply(t, f, reactAlice, tap("a1", 1, "like"), tap("a2", 1, "heart"), tap("a3", 1, "like"))
+	apply(t, f, reactAlice, clearKey("c1", 1, "like"))
+	if got := fx.n(`SELECT count FROM react_ops WHERE client_react_id = 'c1'`); got != 2 {
+		t.Fatalf("clear of like removed %d, want 2", got)
+	}
+	wantHeld(t, fx, "alice", 1, map[string]int64{"heart": 1})
+	apply(t, f, reactAlice, clearTaps("c2", 1))
+	wantHeld(t, fx, "alice", 1, map[string]int64{})
+	// Taps after a clear count from zero again.
+	apply(t, f, reactAlice, tap("a4", 1, "like"))
+	wantHeld(t, fx, "alice", 1, map[string]int64{"like": 1})
+}
+
+// TestApplyBatchNoUserUpdatesNoOutbox: reactions are off the pts log and the outbox.
+func TestApplyBatchNoUserUpdatesNoOutbox(t *testing.T) {
+	f, fx := reactSetup(t)
+	fx.Delivered(reactConv) // the setup messages' own outbox rows
+	before := fx.n(`SELECT count(*) FROM user_updates`)
+	res := apply(t, f, reactAlice, tap("a", 1, "like"))
+	if res.Ops[0].Seq <= 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	if got := fx.n(`SELECT count(*) FROM user_updates`); got != before {
+		t.Fatalf("user_updates rows %d -> %d, a react wrote to the log", before, got)
+	}
+	if got := fx.n(`SELECT count(*) FROM outbox WHERE conv_id = $1`, reactConv); got != 0 {
+		t.Fatalf("outbox rows = %d, want 0", got)
+	}
+}
+
+// TestReplayAnswersSameSeq (P4): the same batch again answers the same seq per op, writes no row and signals
+// nothing. A resend after another member tapped still answers the first commit's seq. A batch of one replayed
+// op and one new op answers the old seq and a newer one.
+func TestReplayAnswersSameSeq(t *testing.T) {
+	f, fx := reactSetup(t)
+	first := apply(t, f, reactAlice, tap("a", 1, "like"), tap("b", 1, "heart"))
+	rows := fx.n(`SELECT count(*) FROM react_ops`)
+	again := apply(t, f, reactAlice, tap("a", 1, "like"), tap("b", 1, "heart"))
+	if again.Status != appreaction.StatusOK || len(again.Signals) != 0 || len(again.Rejected) != 0 || !slices.Equal(seqs(again), seqs(first)) {
+		t.Fatalf("resend = %+v, want seqs %v and no signal", again, seqs(first))
+	}
+	apply(t, f, reactBob, tap("c", 1, "like"))
+	late := apply(t, f, reactAlice, tap("a", 1, "like"))
+	if late.Ops[0].Seq != first.Ops[0].Seq {
+		t.Fatalf("late resend answers seq %d, want the first commit's %d", late.Ops[0].Seq, first.Ops[0].Seq)
+	}
+	mixed := apply(t, f, reactAlice, tap("a", 1, "like"), tap("d", 1, "like"))
+	if mixed.Ops[0].Seq != first.Ops[0].Seq || mixed.Ops[1].Seq != fx.seqOfRow("d") || mixed.Ops[1].Seq <= fx.seqOfRow("c") || len(mixed.Signals) != 1 {
+		t.Fatalf("mixed batch = %+v, want a's old seq, d's new seq and one signal", mixed)
+	}
+	if got := fx.n(`SELECT count(*) FROM react_ops`); got != rows+2 {
+		t.Fatalf("react_ops rows %d -> %d, want only c and d added", rows, got)
+	}
+	wantHeld(t, fx, "alice", 1, map[string]int64{"like": 2, "heart": 1})
+}
+
+// TestReplayOfClearAllAnswersSameSeq: a clear of everything writes one row per emoji; its resend finds the
+// row that holds the op's id and answers its seq, the highest of the op's rows, without a second clear.
+func TestReplayOfClearAllAnswersSameSeq(t *testing.T) {
+	f, fx := reactSetup(t)
+	apply(t, f, reactAlice, tap("a1", 1, "like"), tap("a2", 1, "heart"), tap("a3", 1, "like"))
+	first := apply(t, f, reactAlice, clearTaps("c", 1))
+	var maxClear int64
+	if err := fx.p.pgx.QueryRow(context.Background(), `SELECT max(id) FROM react_ops WHERE user_id = 'alice' AND op = 'clear'`).Scan(&maxClear); err != nil {
+		t.Fatal(err)
+	}
+	if first.Ops[0].Seq != maxClear || first.Signals[0].Seq != maxClear {
+		t.Fatalf("clear answers seq %d, signal %d; want the highest row %d", first.Ops[0].Seq, first.Signals[0].Seq, maxClear)
+	}
+	apply(t, f, reactAlice2, tap("l", 1, "heart"))
+	again := apply(t, f, reactAlice, clearTaps("c", 1))
+	if again.Ops[0].Seq != first.Ops[0].Seq || len(again.Signals) != 0 || len(again.Rejected) != 0 {
+		t.Fatalf("resend = %+v, want a replay of seq %d", again, first.Ops[0].Seq)
+	}
+	wantHeld(t, fx, "alice", 1, map[string]int64{"heart": 1})
+}
+
+// TestApplyBatchRejectedListed: an unknown key is listed in rejected, the other ops are applied, and a
+// resend of the rejection answers the same code.
+func TestApplyBatchRejectedListed(t *testing.T) {
+	f, fx := reactSetup(t)
+	res := apply(t, f, reactAlice, tap("x", 1, "nope"), tap("ok", 1, "like"))
+	if len(res.Rejected) != 1 || res.Rejected[0] != (reaction.Rejected{ClientReactID: "x", Code: reaction.CodeUnknownReact}) {
+		t.Fatalf("rejected = %+v", res.Rejected)
+	}
+	if len(res.Ops) != 2 || res.Ops[0] != (reaction.OpResult{ClientReactID: "x", Status: reaction.StatusRejected, Code: reaction.CodeUnknownReact, Outcome: reaction.OutcomeRejected}) ||
+		res.Ops[1].Status != reaction.StatusOK || res.Ops[1].Seq != fx.seqOfRow("ok") {
+		t.Fatalf("ops = %+v, want the rejection with no seq, then ok with its row's seq", res.Ops)
+	}
+	again := apply(t, f, reactAlice, tap("x", 1, "nope"))
+	if len(again.Rejected) != 1 || again.Rejected[0].Code != reaction.CodeUnknownReact {
+		t.Fatalf("resend = %+v, want the same rejection", again)
+	}
+	if fx.n(`SELECT count(*) FROM react_ops WHERE client_react_id = 'x' AND status = 'rejected' AND code = 'unknown_react'`) != 1 {
+		t.Fatal("the rejected op is not one react_ops row with its code")
+	}
+}
+
+// TestApplyBatchTwoDevicesSameUser (diagram "2 devices, same user"): alice holds a like; device A adds a
+// heart and device B clears everything. Under her advisory lock they run one after the other: A then B
+// leaves nothing (the clear takes the like AND the heart, two rows); B then A leaves one heart.
+func TestApplyBatchTwoDevicesSameUser(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		aFirst    bool
+		wantHeld  map[string]int64
+		wantClear int
+	}{
+		{"add then clear", true, map[string]int64{}, 2},
+		{"clear then add", false, map[string]int64{"heart": 1}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, fx := reactSetup(t)
+			apply(t, f, reactAlice, tap("l", 1, "like"))
+			add, clr := tap("a", 1, "heart"), clearTaps("b", 1)
+			if tc.aFirst {
+				apply(t, f, reactAlice, add)
+				apply(t, f, reactAlice2, clr)
+			} else {
+				apply(t, f, reactAlice2, clr)
+				apply(t, f, reactAlice, add)
+			}
+			if got := fx.n(`SELECT count(*) FROM react_ops WHERE user_id = 'alice' AND op = 'clear' AND count > 0`); got != tc.wantClear {
+				t.Fatalf("clear rows = %d, want %d", got, tc.wantClear)
+			}
+			wantHeld(t, fx, "alice", 1, tc.wantHeld)
+		})
+	}
+}
+
+// TestApplyBatchOverBudget: over budget and new ids: RATE_LIMITED with the wait, nothing written.
+func TestApplyBatchOverBudget(t *testing.T) {
+	f, fx := reactSetup(t)
+	res := applyOver(t, f, reactAlice, 1500*time.Millisecond, tap("a", 1, "like"))
+	if res.Status != appreaction.StatusRateLimited || res.RetryAfter != 1500*time.Millisecond || len(res.Ops) != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	if fx.n(`SELECT count(*) FROM react_ops`) != 0 {
+		t.Fatal("a rate limited batch wrote")
+	}
+}
+
+// TestReactBatchOverBudgetReplayGetsAck (review focus): an applied batch whose ACK was lost is resent
+// while the bucket is empty (over_budget_ms > 0): it gets its first answer, never RATE_LIMITED.
+func TestReactBatchOverBudgetReplayGetsAck(t *testing.T) {
+	f, _ := reactSetup(t)
+	first := apply(t, f, reactAlice, tap("a", 1, "like"), tap("b", 2, "heart"))
+	res := applyOver(t, f, reactAlice, 2*time.Second, tap("a", 1, "like"), tap("b", 2, "heart"))
+	if res.Status != appreaction.StatusOK || len(res.Ops) != 2 || len(res.Signals) != 0 || !slices.Equal(seqs(res), seqs(first)) {
+		t.Fatalf("resend over budget = %+v, want OK with both seqs %v", res, seqs(first))
+	}
+	// A batch with one new id is still limited.
+	if got := applyOver(t, f, reactAlice, 2*time.Second, tap("a", 1, "like"), tap("c", 1, "heart")); got.Status != appreaction.StatusRateLimited {
+		t.Fatalf("a batch with a new id over budget = %+v, want RATE_LIMITED", got)
+	}
+}
+
+// TestApplyMessageOneTx: a failure before COMMIT leaves nothing of the message: no react_ops row (the ops
+// are all in one transaction).
+func TestApplyMessageOneTx(t *testing.T) {
 	f, fx := reactSetup(t)
 	boom := errors.New("injected failure before commit")
 	f.beforeCommit = func(context.Context, pgx.Tx) error { return boom }
-	_, err := f.ApplyBatch(context.Background(), reactAlice, reactConv, []reaction.Item{tap("a", 1, "like"), tap("b", 2, "heart")})
+	logs := captureLog(t)
+	_, err := f.ApplyMessage(context.Background(), reactAlice, reactConv, 1, []reaction.Item{tap("a", 1, "like"), tap("b", 1, "heart")})
 	if !errors.Is(err, boom) {
-		t.Fatalf("ApplyBatch err = %v, want the injected one", err)
+		t.Fatalf("ApplyMessage err = %v, want the injected one", err)
 	}
-	for what, q := range map[string]string{
-		"react_ops rows":           `SELECT count(*) FROM react_ops`,
-		"message_reactions rows":   `SELECT count(*) FROM message_reactions`,
-		"react outbox rows":        `SELECT count(*) FROM outbox WHERE kind = 'react'`,
-		"react updates":            `SELECT count(*) FROM user_updates WHERE kind = 'react'`,
-		"messages with a revision": `SELECT count(*) FROM messages WHERE reaction_revision <> 0`,
-	} {
+	for what, q := range map[string]string{"react_ops rows": `SELECT count(*) FROM react_ops`} {
 		if got := fx.n(q); got != 0 {
-			t.Errorf("%s after a failed batch = %d, want 0", what, got)
+			t.Errorf("%s after a failed message = %d, want 0", what, got)
 		}
+	}
+	if strings.Contains(logs.String(), "react.logged") {
+		t.Errorf("react.logged for rows that were rolled back:\n%s", logs.String())
 	}
 }
 
-// TestReactBatchRevPlusOnePerItem: the revision moves by one per applied tap, in batch order and
-// per message; each item's result carries the message's FULL set at its rev, and each member gets
-// one `react` update per applied item with pts_count 1 and the item's rev.
-func TestReactBatchRevPlusOnePerItem(t *testing.T) {
+// TestApplyMessageLogsEachRow: react.logged is one line per row written, after the commit, with the seq.
+func TestApplyMessageLogsEachRow(t *testing.T) {
+	f, fx := reactSetup(t)
+	logs := captureLog(t)
+	apply(t, f, reactAlice, tap("a", 1, "like"), tap("b", 1, "heart"), clearTaps("c", 1))
+	if got := strings.Count(logs.String(), "react.logged"); got != 4 { // two adds and a clear row per emoji
+		t.Fatalf("react.logged lines = %d, want 4:\n%s", got, logs.String())
+	}
+	if !strings.Contains(logs.String(), fmt.Sprintf("seq=%d", fx.seqOfRow("a"))) || !strings.Contains(logs.String(), "op=clear") || !strings.Contains(logs.String(), "user_hash="+observability.UserHash("alice")) {
+		t.Fatalf("react.logged lacks seq, op or user_hash:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "user=alice") {
+		t.Fatalf("react.logged carries the user id:\n%s", logs.String())
+	}
+}
+
+// TestApplyBatchSignalSeqIsHighestWritten: a signal carries the highest seq written to the message, also for a
+// clear of everything (several rows).
+func TestApplyBatchSignalSeqIsHighestWritten(t *testing.T) {
 	f, fx := reactSetup(t)
 	res := apply(t, f, reactAlice, tap("a", 1, "like"), tap("b", 1, "heart"), tap("c", 2, "like"), clearTaps("d", 1))
-	wantRev := []int64{1, 2, 1, 3}
-	wantCount := []int64{1, 1, 1, 0}
-	wantSet := [][]chat.Reaction{
-		{{User: "alice", ReactKey: "like", Count: 1}},
-		{{User: "alice", ReactKey: "heart", Count: 1}, {User: "alice", ReactKey: "like", Count: 1}},
-		{{User: "alice", ReactKey: "like", Count: 1}},
-		nil,
+	if len(res.Signals) != 2 || res.Signals[0].Msg != 1 || res.Signals[1].Msg != 2 {
+		t.Fatalf("signals = %+v, want message 1 then 2", res.Signals)
 	}
-	for i, r := range res {
-		if r.Status != reaction.StatusOK || r.Rev != wantRev[i] || r.Count != wantCount[i] || r.Replay || fmt.Sprint(r.Set) != fmt.Sprint(wantSet[i]) {
-			t.Errorf("item %d = %+v, want ok rev %d count %d set %v", i, r, wantRev[i], wantCount[i], wantSet[i])
-		}
+	if res.Signals[0].Seq != res.Ops[3].Seq || res.Signals[1].Seq != res.Ops[2].Seq {
+		t.Fatalf("signals = %+v, want the highest seqs %d and %d", res.Signals, res.Ops[3].Seq, res.Ops[2].Seq)
 	}
-	if fx.reactionRev(1) != 3 || fx.reactionRev(2) != 1 {
-		t.Fatalf("revisions = %d, %d; want 3, 1", fx.reactionRev(1), fx.reactionRev(2))
-	}
-	if got := fx.n(`SELECT count(*) FROM react_ops WHERE status = 'ok'`); got != 4 {
-		t.Fatalf("react_ops ok rows = %d, want 4", got)
-	}
-	if got := fx.n(`SELECT count(*) FROM outbox WHERE kind = 'react'`); got != 4 {
-		t.Fatalf("react outbox rows = %d, want 4", got)
-	}
-	// 4 items x 3 members, every one pts_count 1; alice's pts go up by one per item in batch order.
-	if got := fx.n(`SELECT count(*) FROM user_updates WHERE kind = 'react' AND pts_count = 1 AND rev IS NOT NULL`); got != 12 {
-		t.Fatalf("react update rows = %d, want 12", got)
-	}
-	for i := 1; i < len(res); i++ {
-		if res[i].Pts["alice"].Pts != res[i-1].Pts["alice"].Pts+1 {
-			t.Errorf("alice's pts at item %d = %d after %d, want +1", i, res[i].Pts["alice"].Pts, res[i-1].Pts["alice"].Pts)
-		}
+	if got := fx.n(`SELECT count(*) FROM react_ops WHERE status = 'ok'`); got != 5 { // a, b, c and d's two rows
+		t.Fatalf("react_ops ok rows = %d, want 5", got)
 	}
 }
 
-// TestReactSeenIDReturnsOriginalRevAndPts: a resend of an applied id (its ACK was lost) is answered
-// ok with the ORIGINAL rev and pts, even after the message moved on, and writes and counts nothing.
-func TestReactSeenIDReturnsOriginalRevAndPts(t *testing.T) {
+// TestApplyBatchSignalEffectIsLastAdd: the signal carries the last applied add's effect.
+func TestApplyBatchSignalEffectIsLastAdd(t *testing.T) {
 	f, fx := reactSetup(t)
-	first := apply(t, f, reactAlice, tap("a", 1, "like"))[0]
-	apply(t, f, reactBob, tap("b", 1, "like")) // the message is at rev 2 now
-	again := apply(t, f, reactAlice, tap("a", 1, "like"))[0]
-	if again.Status != reaction.StatusOK || !again.Replay || again.Rev != first.Rev || again.Rev != 1 ||
-		again.Pts["alice"] != first.Pts["alice"] || again.Pts["alice"].Pts == 0 {
-		t.Fatalf("resend = %+v, want ok, replay, rev %d at alice's pts %+v", again, first.Rev, first.Pts["alice"])
+	big := reaction.Item{ClientReactID: "a", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd, Effect: reaction.EffectBig}
+	res := apply(t, f, reactAlice, big)
+	// CommitMs is the core's clock after the commit (react observability): set, then every other field is exact.
+	if len(res.Signals) == 1 && res.Signals[0].CommitMs == 0 {
+		t.Fatalf("signal without commit_ms: %+v", res.Signals)
 	}
-	if got := fx.n(`SELECT count FROM message_reactions WHERE user_id = 'alice' AND react_key = 'like'`); got != 1 {
-		t.Fatalf("alice's count after a resend = %d, want 1 (no second +1)", got)
+	if len(res.Signals) == 1 {
+		res.Signals[0].CommitMs = 0
 	}
-	if fx.reactionRev(1) != 2 || fx.n(`SELECT count(*) FROM react_ops`) != 2 || fx.n(`SELECT count(*) FROM user_updates WHERE kind = 'react'`) != 6 {
-		t.Fatal("a resend wrote a revision, a react_ops row or an update")
+	if len(res.Signals) != 1 || res.Signals[0] != (chat.ReactSignalItem{Msg: 1, Seq: fx.seqOfRow("a"), By: "alice", Effect: "big"}) {
+		t.Fatalf("signals = %+v", res.Signals)
 	}
 }
 
-// TestReactSeenIDOtherContentIDReused: an id that already named other content is REJECTED
-// id_reused, writes nothing, and is not stored (the first tap's row stays as it was).
+// TestReactSeenIDOtherContentIDReused: an id that already named other content is REJECTED id_reused,
+// writes nothing, and is not stored.
 func TestReactSeenIDOtherContentIDReused(t *testing.T) {
 	f, fx := reactSetup(t)
 	apply(t, f, reactAlice, tap("a", 1, "like"))
 	for _, other := range []reaction.Item{tap("a", 1, "heart"), tap("a", 2, "like"), clearTaps("a", 1)} {
-		got := apply(t, f, reactAlice, other)[0]
-		if got.Status != reaction.StatusRejected || got.Code != reaction.CodeIDReused || got.Replay {
+		got := apply(t, f, reactAlice, other)
+		if len(got.Rejected) != 1 || got.Rejected[0].Code != reaction.CodeIDReused {
 			t.Fatalf("id reused for %+v = %+v, want rejected id_reused", other, got)
 		}
 	}
-	if fx.n(`SELECT count(*) FROM react_ops`) != 1 || fx.n(`SELECT count(*) FROM react_ops WHERE react_key = 'like' AND op = 'add' AND server_id = 1 AND status = 'ok'`) != 1 ||
-		fx.n(`SELECT count(*) FROM message_reactions`) != 1 || fx.reactionRev(1) != 1 || fx.reactionRev(2) != 0 {
-		t.Fatal("a reused id changed the stored tap or the counts")
-	}
-}
-
-// TestReactRejectedRecordedNoRevNoUpdate: a refused tap is a react_ops row with its code and no
-// rev, and changes no count and writes no update or outbox row.
-func TestReactRejectedRecordedNoRevNoUpdate(t *testing.T) {
-	f, fx := reactSetup(t)
-	got := apply(t, f, reactAlice, tap("x", 99, "like"))[0]
-	if got.Status != reaction.StatusRejected || got.Code != reaction.CodeUnknownMessage || got.Rev != 0 || len(got.Pts) != 0 {
-		t.Fatalf("result = %+v, want rejected unknown_message, no rev, no pts", got)
-	}
-	if fx.n(`SELECT count(*) FROM react_ops WHERE client_react_id = 'x' AND status = 'rejected' AND code = 'unknown_message' AND rev IS NULL`) != 1 {
-		t.Fatal("the rejected tap is not a react_ops row with its code")
-	}
-	if fx.n(`SELECT count(*) FROM message_reactions`) != 0 || fx.n(`SELECT count(*) FROM user_updates WHERE kind = 'react'`) != 0 ||
-		fx.n(`SELECT count(*) FROM outbox WHERE kind = 'react'`) != 0 {
-		t.Fatal("a rejected tap wrote a count, an update or an outbox row")
-	}
-}
-
-// TestReactSeenRejectedSameAnswer: a resend of a rejected id gets the same rejection, from the row.
-func TestReactSeenRejectedSameAnswer(t *testing.T) {
-	f, fx := reactSetup(t)
-	apply(t, f, reactAlice, tap("x", 99, "like"))
-	again := apply(t, f, reactAlice, tap("x", 99, "like"))[0]
-	if again.Status != reaction.StatusRejected || again.Code != reaction.CodeUnknownMessage || !again.Replay {
-		t.Fatalf("resend = %+v, want the same rejection as a replay", again)
-	}
 	if fx.n(`SELECT count(*) FROM react_ops`) != 1 {
-		t.Fatal("a resend of a rejected id wrote another row")
+		t.Fatal("a reused id changed the stored op")
 	}
 }
 
-// TestReactUnknownMessageRejected: a server_id that does not exist, and the server_id of a recall
-// row (not something anybody can react to), are unknown_message.
+// TestReactUnknownMessageRejected: a server_id that does not exist, and a recall row, are
+// unknown_message with no seq.
 func TestReactUnknownMessageRejected(t *testing.T) {
 	f, fx := reactSetup(t)
 	fx.Recall(reactConv, 2) // the recall is row 3
-	for _, sid := range []int64{99, 3} {
-		got := apply(t, f, reactAlice, tap(fmt.Sprint("u-", sid), sid, "like"))[0]
-		if got.Status != reaction.StatusRejected || got.Code != reaction.CodeUnknownMessage {
-			t.Errorf("server_id %d = %+v, want rejected unknown_message", sid, got)
+	for _, sid := range []int64{99, 3, 2} {
+		got := apply(t, f, reactAlice, tap(fmt.Sprint("u-", sid), sid, "like"))
+		if len(got.Rejected) != 1 || got.Rejected[0].Code != reaction.CodeUnknownMessage || len(got.Ops) != 1 || got.Ops[0].Seq != 0 || len(got.Signals) != 0 {
+			t.Errorf("server_id %d = %+v, want rejected unknown_message, no seq and no signal", sid, got)
 		}
 	}
-}
-
-// TestReactRecalledRejected: a message recalled before the tap is unknown_message, and no react
-// row appears on it.
-func TestReactRecalledRejected(t *testing.T) {
-	f, fx := reactSetup(t)
-	fx.Recall(reactConv, 1)
-	got := apply(t, f, reactBob, tap("r", 1, "like"))[0]
-	if got.Status != reaction.StatusRejected || got.Code != reaction.CodeUnknownMessage {
-		t.Fatalf("tap on a recalled message = %+v, want rejected unknown_message", got)
-	}
-	if fx.n(`SELECT count(*) FROM message_reactions`) != 0 {
-		t.Fatal("a react row was written on a recalled message")
+	if fx.n(`SELECT count(*) FROM react_ops WHERE status = 'ok'`) != 0 {
+		t.Fatal("an ok row was written on a recalled or missing message")
 	}
 }
 
-// TestReactNotMemberRejectsAll: a non-member's whole batch is forbidden, item by item, and writes
-// no count and no update.
+// TestReactNotMemberRejectsAll: a non-member's whole batch is forbidden, op by op, with no seq.
 func TestReactNotMemberRejectsAll(t *testing.T) {
 	f, fx := reactSetup(t)
 	res := apply(t, f, reactDave, tap("d1", 1, "like"), tap("d2", 2, "heart"))
-	for i, r := range res {
-		if r.Status != reaction.StatusRejected || r.Code != reaction.CodeForbidden {
-			t.Errorf("item %d = %+v, want rejected forbidden", i, r)
+	if len(res.Rejected) != 2 || len(res.Ops) != 2 || len(res.Signals) != 0 {
+		t.Fatalf("result = %+v, want 2 forbidden and nothing else", res)
+	}
+	for _, r := range res.Rejected {
+		if r.Code != reaction.CodeForbidden {
+			t.Errorf("rejected = %+v, want forbidden", r)
 		}
 	}
-	if fx.n(`SELECT count(*) FROM message_reactions`) != 0 || fx.n(`SELECT count(*) FROM user_updates WHERE kind = 'react'`) != 0 ||
-		fx.reactionRev(1) != 0 {
+	if fx.n(`SELECT count(*) FROM react_ops WHERE status = 'ok'`) != 0 {
 		t.Fatal("a non-member's batch changed state")
 	}
 }
 
-// TestReactTapCapRejectedLimit: a member whose count of a react is at the cap is REJECTED limit;
-// another member's tap on the same message still counts.
-func TestReactTapCapRejectedLimit(t *testing.T) {
+// TestTapCapStillRejects: a member whose adds of one react since her last clear are at TapCap is REJECTED
+// limit, and the rejected tap writes no ok row; another member's tap on the same message still counts.
+// TapCap is 2^31-1, so the store's test hook (tapsBefore) stands in for that many earlier rows.
+func TestTapCapStillRejects(t *testing.T) {
 	f, fx := reactSetup(t)
-	fx.exec(`INSERT INTO message_reactions (conv_id, message_seq, user_id, react_key, react_id, count)
-	         VALUES ($1, 1, 'alice', 'like', '00000000-0000-7000-8000-000000000001', $2)`, reactConv, reaction.TapCap)
-	got := apply(t, f, reactAlice, tap("cap", 1, "like"))[0]
-	if got.Status != reaction.StatusRejected || got.Code != reaction.CodeLimit {
-		t.Fatalf("tap at the cap = %+v, want rejected limit", got)
+	f.tapsBefore = reaction.TapCap - 1
+	if ok := apply(t, f, reactAlice, tap("last", 1, "like")); len(ok.Rejected) != 0 {
+		t.Fatalf("the TapCap-th tap = %+v, want ok", ok)
 	}
-	if fx.n(`SELECT count FROM message_reactions WHERE user_id = 'alice'`) != reaction.TapCap {
-		t.Fatal("the count moved past the cap")
+	got := apply(t, f, reactAlice, tap("cap", 1, "like"))
+	if len(got.Rejected) != 1 || got.Rejected[0].Code != reaction.CodeLimit {
+		t.Fatalf("tap past the cap = %+v, want rejected limit", got)
 	}
-	if ok := apply(t, f, reactBob, tap("b", 1, "like"))[0]; ok.Status != reaction.StatusOK || ok.Count != 1 {
-		t.Fatalf("bob's tap = %+v, want ok count 1", ok)
+	if fx.n(`SELECT count(*) FROM react_ops WHERE user_id = 'alice' AND op = 'add' AND status = 'ok'`) != 1 {
+		t.Fatal("a tap past the cap wrote an ok row")
+	}
+	f.tapsBefore = 0
+	if ok := apply(t, f, reactBob, tap("b", 1, "like")); len(ok.Rejected) != 0 || ok.Ops[0].Seq <= 0 {
+		t.Fatalf("bob's tap = %+v, want ok", ok)
 	}
 }
 
-// TestReactUpdateEveryMemberWithRev: an applied tap writes one `react` update per member, the tapper
-// included, each at that member's own next pts and the item's rev, and an outbox row keyed by rev.
-func TestReactUpdateEveryMemberWithRev(t *testing.T) {
-	f, fx := reactSetup(t)
-	r := apply(t, f, reactAlice, tap("a", 1, "like"))[0]
-	rows, err := f.p.pgx.Query(context.Background(),
-		`SELECT user_id, pts, pts_count, server_id, rev FROM user_updates WHERE kind = 'react' AND conv_id = $1 ORDER BY user_id`, reactConv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var users []string
-	for rows.Next() {
-		var u string
-		var pts, count, sid, rev int64
-		if err := rows.Scan(&u, &pts, &count, &sid, &rev); err != nil {
-			t.Fatal(err)
-		}
-		if count != 1 || sid != 1 || rev != 1 || r.Pts[u] != (chat.UserPts{Pts: pts, PtsCount: 1}) {
-			t.Errorf("%s update = pts %d count %d server_id %d rev %d, result says %+v", u, pts, count, sid, rev, r.Pts[u])
-		}
-		users = append(users, u)
-	}
-	if !slices.Equal(users, []string{"alice", "bob", "carol"}) {
-		t.Fatalf("react updates went to %v, want alice, bob, carol", users)
-	}
-	if fx.n(`SELECT count(*) FROM outbox WHERE conv_id = $1 AND server_id = 1 AND kind = 'react' AND rev = 1`, reactConv) != 1 {
-		t.Fatal("no outbox row (conv, 1, react, rev 1)")
-	}
-}
-
-// TestReactConcurrentTwoMembers: two members tapping the same message at once both commit, one
-// after the other under the message row's lock, so their revs are n+1 and n+2, and their update
-// rows follow rev order in every member's log.
+// TestReactConcurrentTwoMembers: two members tapping the same message at once both commit without waiting
+// for each other: two rows, two different seqs, both above the first tap's.
 func TestReactConcurrentTwoMembers(t *testing.T) {
 	f, fx := reactSetup(t)
-	apply(t, f, reactAlice, tap("a0", 1, "like")) // n = 1
+	first := apply(t, f, reactAlice, tap("a0", 1, "like"))
+	svc := appreaction.NewService(appreaction.Deps{Store: f})
 	var wg sync.WaitGroup
-	revs := make(chan int64, 2)
+	got := make(chan int64, 2)
 	start := make(chan struct{})
 	for i, who := range []reaction.Actor{reactBob, reactCarol} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			res, err := f.ApplyBatch(context.Background(), who, reactConv, []reaction.Item{tap(fmt.Sprint("c", i), 1, "heart")})
-			if err != nil || res[0].Status != reaction.StatusOK {
+			res, err := svc.ApplyBatch(context.Background(), who, reactConv, []reaction.Item{tap(fmt.Sprint("c", i), 1, "heart")}, 0)
+			if err != nil || len(res.Ops) != 1 {
 				t.Errorf("%s: %+v, %v", who.User, res, err)
 				return
 			}
-			revs <- res[0].Rev
+			got <- res.Ops[0].Seq
 		}()
 	}
 	close(start)
 	wg.Wait()
-	close(revs)
-	var got []int64
-	for r := range revs {
-		got = append(got, r)
+	close(got)
+	var seqs []int64
+	for s := range got {
+		seqs = append(seqs, s)
 	}
-	slices.Sort(got)
-	if !slices.Equal(got, []int64{2, 3}) || fx.reactionRev(1) != 3 {
-		t.Fatalf("revs = %v, message at %d; want [2 3] and 3", got, fx.reactionRev(1))
+	slices.Sort(seqs)
+	if len(seqs) != 2 || seqs[0] == seqs[1] || seqs[0] <= first.Ops[0].Seq {
+		t.Fatalf("seqs = %v after %d; want two different, both newer", seqs, first.Ops[0].Seq)
 	}
-	rows, err := f.p.pgx.Query(context.Background(),
-		`SELECT rev FROM user_updates WHERE user_id = 'alice' AND kind = 'react' ORDER BY pts`)
-	if err != nil {
-		t.Fatal(err)
+	if got := fx.n(`SELECT count(*) FROM react_ops WHERE conv_id = $1 AND server_id = 1 AND status = 'ok'`, reactConv); got != 3 {
+		t.Fatalf("rows = %d, want 3", got)
 	}
-	order, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil || !slices.Equal(order, []int64{1, 2, 3}) {
-		t.Fatalf("alice's react updates by pts have revs %v (%v), want 1 2 3", order, err)
+}
+
+// TestApplyBatchReportsOutcomes (react observability): the store says what each op did: applied, noop for a
+// clear with nothing to remove, replayed for a seen id, rejected (an unknown react, or an id reused for
+// other content).
+func TestApplyBatchReportsOutcomes(t *testing.T) {
+	f, _ := reactSetup(t)
+	apply(t, f, reactAlice, tap("a0", 2, "like"))
+
+	outcomes := func(res appreaction.BatchResult) string {
+		var out []string
+		for _, o := range res.Ops {
+			out = append(out, o.ClientReactID+":"+o.Outcome)
+		}
+		return strings.Join(out, ",")
+	}
+	res := apply(t, f, reactAlice, tap("a1", 1, "like"), clearKey("a2", 1, "wow"), tap("a3", 1, "no_such_react"))
+	if got, want := outcomes(res), "a1:applied,a2:noop,a3:rejected"; got != want {
+		t.Fatalf("outcomes = %s, want %s", got, want)
+	}
+	// A resend of a0 (message 2) next to one new op on message 1: a0 replays.
+	res = apply(t, f, reactAlice, tap("a0", 2, "like"), tap("a4", 1, "like"))
+	if got, want := outcomes(res), "a0:replayed,a4:applied"; got != want {
+		t.Fatalf("outcomes = %s, want %s", got, want)
+	}
+	// An id reused for other content is refused, not replayed.
+	res = apply(t, f, reactAlice, tap("a0", 2, "heart"))
+	if got, want := outcomes(res), "a0:rejected"; got != want {
+		t.Fatalf("outcomes = %s, want %s", got, want)
 	}
 }

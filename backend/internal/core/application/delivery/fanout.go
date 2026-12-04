@@ -74,34 +74,6 @@ func (f *Fanout) Deliver(ctx context.Context, m chat.Message) error {
 	return errors.Join(lookupErr, f.publishMessage(ctx, m, byNode))
 }
 
-// DeliverReact pushes one react update (v1/4) to every online device of every member in r.Pts,
-// the tapping device included (R5: its own copy is how it saves the set and drops its +1 overlay).
-// Each target carries its own user's pts, pts_count 1. A member with no pts (rows pruned) gets no
-// push: there is no pts to put it at. It bumps no read cursor: a react is not a new message. Two
-// round trips: one lookup, one publish.
-func (f *Fanout) DeliverReact(ctx context.Context, r chat.ReactPush) error {
-	users := make([]string, 0, len(r.Pts))
-	for u := range r.Pts {
-		users = append(users, u)
-	}
-	sort.Strings(users)
-	sessions, lookupErr := f.rcpt.Locate(ctx, users)
-	byNode := map[string][]Target{}
-	for _, s := range sessions {
-		p, ok := r.Pts[s.User]
-		if !ok {
-			continue
-		}
-		u := chat.Update{Pts: p.Pts, PtsCount: max(p.PtsCount, 1), Kind: chat.UpdateReact, ConvID: r.ConvID,
-			ServerID: r.React.ServerID, Rev: r.React.Rev, React: &r.React}
-		byNode[s.Node] = append(byNode[s.Node], Target{User: s.User, Device: s.Device, Update: u})
-	}
-	if len(byNode) == 0 {
-		return lookupErr
-	}
-	return errors.Join(lookupErr, f.pub.PublishUpdate(ctx, byNode))
-}
-
 func (f *Fanout) publishMessage(ctx context.Context, m chat.Message, byNode map[string][]Target) error {
 	if len(byNode) == 0 {
 		return nil

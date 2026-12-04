@@ -38,4 +38,10 @@ describe('buildCsp', () => {
     expect(csp.split('; ').filter((x) => x.includes('blob:'))).toEqual(["img-src 'self' media: blob:"]);
     expect(csp).not.toMatch(/jsdelivr|unpkg|'unsafe-eval'/);
   });
+
+  it('observing (the test harness) adds only the collector origin to connect-src; unset, the prod policy is unchanged', () => {
+    expect(directives(buildCsp({ observeOrigin: 'http://127.0.0.1:7090' })).get('connect-src')).toBe("'self' http://127.0.0.1:7090");
+    expect(buildCsp({ observeOrigin: undefined })).toBe(buildCsp({}));
+    expect(buildCsp({ observeOrigin: 'http://127.0.0.1:7090' }).replace(' http://127.0.0.1:7090', '')).toBe(buildCsp({}));
+  });
 });

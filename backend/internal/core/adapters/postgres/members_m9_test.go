@@ -39,7 +39,6 @@ func wipeConvs(t testing.TB, st fixture, convs ...int64) func() {
 				`DELETE FROM outbox WHERE conv_id = $1`,
 				`DELETE FROM user_updates WHERE conv_id = $1`,
 				`DELETE FROM react_ops WHERE conv_id = $1`,
-				`DELETE FROM message_reactions WHERE conv_id = $1`, // references messages
 				`DELETE FROM messages WHERE conv_id = $1`,
 				`DELETE FROM conv_members WHERE conv_id = $1`,
 				`DELETE FROM conversations WHERE conv_id = $1`,

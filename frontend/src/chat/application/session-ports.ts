@@ -1,7 +1,7 @@
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import type { ReactUploads } from './react-uploads';
 import type { ReactCatalogue } from './react-catalogue';
-import type { OutboxAttachment, ReactTap } from '@shared/domain/chat-domain';
+import type { OutboxAttachment, ReactOpWire, ReactView } from '@shared/domain/chat-domain';
 import type { ChatEngine, PeerReceipts } from './chat-engine';
 
 export interface SessionIdentity {
@@ -34,22 +34,28 @@ export type SessionCommand =
   | { op: 'history'; convId: number; older: boolean; beforeSeq?: number }
   | { op: 'discard'; clientMsgId: string }
   | { op: 'retry'; clientMsgId: string }
-  /** v1/4: the Page's REACT batch (≤ 12 taps of one chat, tap order); the engine relays it as it is. */
-  | { op: 'reactBatch'; convId: number; items: ReactTap[] }
-  /** v1/5: my READ of reactions (`items` absent: every unread one of the chat); the engine writes it at once and sends REACT_READ. */
-  | { op: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
+  /** v11: the Page's REACT batch (the ops of one chat its lane kept after the merge, tap order); the engine relays it as it is. */
+  | { op: 'reactBatch'; convId: number; ops: ReactOpWire[] }
+  /** v11: what the Page shows (open chats, messages in view): the receiver pulls those chats' react logs from their cursors. */
+  | ({ op: 'reactView' } & ReactView)
+  /** v10: the priority pull of a reconnect or app start; settles when it is done (or failed). */
+  | { op: 'reactPull' }
   | { op: 'reactUpload'; pick: SelectedReact }
   | { op: 'reactUploads' }
   | { op: 'reactDismiss'; uploadId: string }
   | { op: 'reactDelete'; reactKey: string }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 
-export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { read: number } | { played: boolean } | { loaded: number; more: boolean }
+export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { pulled: true } | { read: number } | { played: boolean } | { loaded: number; more: boolean }
   | { uploadId: string } | { catalogue: ChatViewReact[]; uploads: ChatViewReactUpload[] } | { accepted: true };
 
 /** Owned session ports. No paths, URLs, transport client or persistence adapter types cross this boundary. */
 export interface SessionResources {
-  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit' | 'sendReacts' | 'reactRead' | 'reactReadChat'>;
+  engine: Pick<ChatEngine, 'outbox' | 'convs' | 'notSaved' | 'markRead' | 'receipts' | 'discard' | 'retry' | 'submit' | 'sendReacts'>;
+  /** The Page's view for the receiver's pulls; a store or server without reactions ignores it. */
+  reactView?(view: ReactView): void;
+  /** The receiver's priority pull (`pullPriority`); a store or server without reactions has none. */
+  reactPull?(): Promise<void>;
   /** The author's pill played an unplayed tap through `rev` (spec 5.6): the device keeps it. A store with no reactions does nothing. */
   markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
   connected(): boolean;

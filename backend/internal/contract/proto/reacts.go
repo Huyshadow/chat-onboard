@@ -1,5 +1,7 @@
 package proto
 
+import "time"
+
 // The v1 react catalogue and custom reacts over HTTP (spec §6.5, §8.14), on the core's public mux
 // beside /difference and /media, with the same Bearer device token:
 //
@@ -71,4 +73,56 @@ type CustomReactResult struct {
 	Rev      int             `json:"rev,omitempty"`
 	React    *CatalogueReact `json:"react,omitempty"`
 	Error    string          `json:"error,omitempty"`
+}
+
+// GET /reacts/log?conv=&since=&limit= (spec 2026-12-03-react-log-design): the react log of one chat, the
+// rows after a cursor, on the core's public mux with the same Bearer device token. It replaces POST
+// /reacts/pull, which answered counts by reaction_rev: the server keeps no counts now, a client sums the
+// rows it reads. since is the seq of the last row the client applied (default 0); limit is at most
+// ReactLogMaxLimit (default and cap). A malformed conv, since or limit is 400; every other answer is 200
+// with a status:
+//
+//	OK                rows in seq order after since; last_seq is the seq of the last row (the next
+//	                  since), or since when there are none; more says the page was cut at limit
+//	RESYNC_REQUIRED   since is below the chat's prune watermark (retention deleted rows the client
+//	                  never read; a since of 0 on a chat that was never pruned is OK): no rows; the
+//	                  client marks the chat's counts stale and reads again from log_start_seq - 1;
+//	                  last_seq is the newest row
+//	FORBIDDEN         the caller is not an active member of the chat
+//
+// log_start_seq is the oldest seq the log keeps for the chat: the watermark + 1 after a prune, else its
+// first row (last_seq + 1 when it has no rows).
+// Seqs of one chat increase but have holes: a seq is txid * 4096 + the row's place in its transaction, so
+// the numbers of one chat jump between transactions. They stay below 2^53 while the txid is below 2^41.
+
+// Statuses of the log answer.
+const (
+	ReactLogOK        = "OK"
+	ReactLogResync    = "RESYNC_REQUIRED" // since is older than the react log keeps
+	ReactLogForbidden = "FORBIDDEN"       // the caller is not an active member of the chat
+)
+
+// ReactLogMaxLimit is the most rows one read returns, and the default limit.
+const ReactLogMaxLimit = 500
+
+// ReactLogRow is one op of one user on one message. Op is "add" (amount 1) or "clear" (amount: how many
+// taps of Key it removed; 0 is a no-op that is still a row). Key is the emoji; a clear that found nothing
+// to remove has an empty one.
+type ReactLogRow struct {
+	Seq    int64     `json:"seq"`
+	Msg    int64     `json:"msg"`
+	User   string    `json:"user"`
+	Key    string    `json:"key"`
+	Op     string    `json:"op"`
+	Amount int64     `json:"amount"`
+	At     time.Time `json:"at"`
+}
+
+// ReactLogResponse answers GET /reacts/log. Rows is never null.
+type ReactLogResponse struct {
+	Status      string        `json:"status"`
+	Rows        []ReactLogRow `json:"rows"`
+	LastSeq     int64         `json:"last_seq"`
+	LogStartSeq int64         `json:"log_start_seq"`
+	More        bool          `json:"more"`
 }

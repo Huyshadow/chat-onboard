@@ -1,9 +1,9 @@
-import type { ReceiptRow as DomainReceiptRow, ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactCount as DomainReactCount, ReactRecord as DomainReactRecord, ReactUploadRecord as DomainReactUploadRecord, ReactSaved as DomainReactSaved, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedUnsentRow, WriteOp as DomainWriteOp } from '../domain/chat-domain';
+import type { ReceiptRow as DomainReceiptRow, ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactCount as DomainReactCount, ReactRecord as DomainReactRecord, ReactUploadRecord as DomainReactUploadRecord, AppliedReact as DomainAppliedReact, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedUnsentRow, WriteOp as DomainWriteOp } from '../domain/chat-domain';
 import { z } from 'zod';
 import { chatConversations, chatMessages, chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
 import { defineChannel } from './contract';
 import { ClientMsgId, ConvId, Sha256Hex } from './primitives';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_UNSENT, MAX_DAL_MEMBERS, MAX_DAL_RECEIPTS, MAX_DAL_REACTS, MAX_REACT_ROWS } from '../limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_CONVS, MAX_DAL_UNSENT, MAX_DAL_MEMBERS, MAX_DAL_RECEIPTS, MAX_DAL_REACTS, MAX_LOG_ROWS, MAX_REACT_ROWS } from '../limits';
 import { MAX_UPLOAD_BYTES } from '../media';
 
 const Count = z.number().int().nonnegative();
@@ -17,7 +17,7 @@ export const StoredAttachment = z
 export type StoredAttachment = DomainStoredAttachment;
 
 const ReactCountRow = z
-  .object({ userId: z.string().min(1).max(64), reactKey: z.string().min(1).max(64), count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) })
+  .object({ userId: z.string().max(64), reactKey: z.string().min(1).max(64), count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) })
   .strict() satisfies z.ZodType<DomainReactCount>;
 
 export const StoredMessage = z
@@ -31,8 +31,6 @@ export const StoredMessage = z
     attachment: StoredAttachment.optional(),
     clientMsgId: ClientMsgId.optional(),
     senderDeviceId: z.string().max(64).optional(),
-    reactionRev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-    reactions: z.array(ReactCountRow).max(MAX_REACT_ROWS).optional(),
     recalled: z.boolean().optional(),
   })
   .strict() satisfies z.ZodType<StoredMessage>;
@@ -137,25 +135,13 @@ export const ReactRecord = z
 export type ReactRecord = DomainReactRecord;
 
 const UserId = z.string().min(1).max(64);
+/** Messages of one chat in one write or read: a log page of 500 rows touches at most that many messages; the Page names at most 200 in view. */
+const MAX_SYNC_PULL_MSGS = 5_000;
 
 export const MessageReacts = z
   .object({ rows: z.array(ReactCountRow).max(MAX_REACT_ROWS), reactionRev: Revision, playedRev: Revision.optional() })
   .strict() satisfies z.ZodType<DomainMessageReacts>;
 
-/** A message's full reaction set at `rev` (§8.8): `reactSets` of an applyUpdates page. A count of 0 is accepted and never stored. */
-const ReactSetWire = z
-  .object({
-    convId: ConvId, serverId: z.number().int().positive(), rev: Revision,
-    rows: z.array(ReactCountRow.extend({ count: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) })).max(MAX_REACT_ROWS),
-  })
-  .strict();
-const ReactSavedRow = z
-  .object({
-    convId: ConvId, serverId: z.number().int().positive(), rev: Revision,
-    // v1/5: the receiver state after the set (my message only) and the others' reactions it added; `read`: a react_read.
-    unread: z.boolean().optional(), added: z.array(ReactCountRow).max(MAX_REACT_ROWS).optional(), read: z.literal(true).optional(),
-  })
-  .strict() satisfies z.ZodType<DomainReactSaved>;
 export const MemberRecord = z.object({ userId: UserId, name: z.string().max(255) }).strict() satisfies z.ZodType<DomainMemberRecord>;
 
 const dalChannel = <const Name extends `dal:${string}`, Req extends z.ZodType, Res extends z.ZodType>(name: Name, request: Req, response: Res) =>
@@ -164,12 +150,44 @@ const dalChannel = <const Name extends `dal:${string}`, Req extends z.ZodType, R
 export const dalMessageReacts = dalChannel('dal:messageReacts', MessageAt, MessageReacts.nullable());
 export const dalMarkReactionPlayed = dalChannel('dal:markReactionPlayed',
   z.object({ convId: ConvId, seq: z.number().int().positive(), rev: Revision }).strict(), z.object({ saved: z.literal(true) }).strict());
-/** C4/C5 → C6 on this device (spec 6.6): my READ of a message's reactions, written at once; answers the receiver state after it. */
-export const dalMarkReactRead = dalChannel('dal:markReactRead',
-  z.object({ convId: ConvId, serverId: z.number().int().positive(), rev: Revision }).strict(), z.object({ saved: ReactSavedRow.nullable() }).strict());
-/** My messages of a chat with a reaction not read yet, with the rev to read (Mark all read). */
-export const dalUnreadReacts = dalChannel('dal:unreadReacts',
-  z.object({ convId: ConvId }).strict(), z.array(z.object({ serverId: z.number().int().positive(), rev: Revision }).strict()).max(10_000));
+const AppliedReactWire = z
+  .object({ conv: ConvId, serverId: z.number().int().positive(), rev: Revision, added: z.array(z.string().min(1).max(64)).max(MAX_REACT_ROWS), mismatch: z.number().int().positive().optional() })
+  .strict() satisfies z.ZodType<DomainAppliedReact>;
+/** One page of the react log (a chat's rows after its cursor): the rows of GET /reacts/log. */
+const LogRowWire = z
+  .object({
+    seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), msg: z.number().int().positive(), user: UserId, key: z.string().min(1).max(64),
+    op: z.enum(['add', 'clear']), amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), at: z.string().max(64),
+  })
+  .strict();
+/** One rule for a log page: each message folds its rows (seq <= its reaction_rev skipped), and the rows, the chat's cursor (`react_last_seq`, never lower) and `last_react_sync_at` are ONE transaction. */
+export const dalApplyReactLog = dalChannel('dal:applyReactLog',
+  z.object({
+    convId: ConvId, rows: z.array(LogRowWire).max(MAX_LOG_ROWS), lastSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    syncedAt: z.number().finite().optional(), play: z.boolean().optional(),
+  }).strict(),
+  z.object({ applied: z.array(AppliedReactWire).max(MAX_SYNC_PULL_MSGS) }).strict());
+export const dalReactLastSeq = dalChannel('dal:reactLastSeq', z.object({ convId: ConvId }).strict(), z.object({ seq: Revision }).strict());
+export const dalMarkReactResync = dalChannel('dal:markReactResync',
+  z.object({ convId: ConvId, logStartSeq: Revision }).strict(), z.object({ saved: z.literal(true) }).strict());
+/** The stored rows and seq of messages, to fold a page in memory before it is written (the early draw). */
+export const dalReactStates = dalChannel('dal:reactStates',
+  z.object({ convId: ConvId, serverIds: z.array(z.number().int().positive()).max(MAX_SYNC_PULL_MSGS) }).strict(),
+  z.array(z.object({
+    msg: z.number().int().positive(), rev: Revision, mine: z.boolean(),
+    rows: z.array(z.object({ userId: z.string().max(64), reactKey: z.string().min(1).max(64), count: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), reactedAt: z.number().finite().nullable() }).strict()).max(MAX_REACT_ROWS),
+  }).strict()).max(MAX_SYNC_PULL_MSGS));
+export const dalMarkReactStale = dalChannel('dal:markReactStale',
+  z.object({ convId: ConvId, serverIds: z.array(z.number().int().positive()).max(MAX_SYNC_PULL_MSGS) }).strict(),
+  z.object({ saved: z.literal(true) }).strict());
+export const dalStaleReacts = dalChannel('dal:staleReacts', z.object({ convId: ConvId }).strict(),
+  z.array(z.object({ serverId: z.number().int().positive(), rev: Revision }).strict()).max(MAX_SYNC_PULL_MSGS));
+export const dalDueReactChats = dalChannel('dal:dueReactChats',
+  z.object({ now: z.number().finite(), limit: z.number().int().min(1).max(MAX_DAL_CONVS) }).strict(),
+  z.array(z.object({ conv: ConvId, lastReactSyncAt: z.number().finite().nullable() }).strict()).max(MAX_DAL_CONVS));
+export const dalKnownRevs = dalChannel('dal:knownRevs',
+  z.object({ convId: ConvId, serverIds: z.array(z.number().int().positive()).max(MAX_SYNC_PULL_MSGS) }).strict(),
+  z.array(z.object({ msg: z.number().int().positive(), rev: Revision }).strict()).max(MAX_SYNC_PULL_MSGS));
 export const dalUpsertMembers = dalChannel('dal:upsertMembers',
   z.object({ convId: ConvId, rows: z.array(MemberRecord).max(MAX_DAL_MEMBERS) }).strict(), z.object({ saved: z.literal(true) }).strict());
 export const dalMembers = dalChannel('dal:members', z.object({ convId: ConvId }).strict(), z.array(MemberRecord).max(MAX_DAL_MEMBERS));
@@ -226,13 +244,8 @@ export const dalApplyUpdates = dalChannel('dal:applyUpdates',
     recalls: z.array(z.object({ convId: ConvId, serverId: ServerId }).strict()).max(MAX_SYNC_MESSAGES).optional(),
     // too_far (D2): the snapshot's conversation heads, with `snapshot`.
     heads: z.array(z.object({ convId: ConvId, lastServerId: ServerId, readId: ServerId, lastTs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() }).strict()).max(MAX_DAL_CONVS).optional(),
-    // F8, §8.8: reaction sets of `react` and message updates.
-    reactSets: z.array(ReactSetWire).max(MAX_SYNC_MESSAGES).optional(),
-    // v1/5: `react_read` updates from my other devices: seen up to `rev` (never lowered).
-    reactReads: z.array(z.object({ convId: ConvId, serverId: ServerId, rev: Revision }).strict()).max(MAX_SYNC_MESSAGES).optional(),
   }).strict(),
-  // The sets that were stored (a newer rev for a stored message): the engine's `reactsSaved`.
-  z.object({ saved: z.literal(true), reacts: z.array(ReactSavedRow).max(MAX_SYNC_MESSAGES) }).strict());
+  z.object({ saved: z.literal(true) }).strict());
 // History paging (G7): 50 per page from the server; history_from null = none loaded yet, 0 = nothing older is left.
 export const dalHistoryFrom = dalChannel('dal:historyFrom', z.object({ convId: ConvId }).strict(), z.object({ historyFrom: ServerId.nullable() }).strict());
 export const dalSaveHistory = dalChannel('dal:saveHistory',
@@ -254,7 +267,7 @@ export const DAL_CHAT_CHANNELS = [
   dalLoad, dalAppendPage, dalSaveState,
   dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
   dalClaimWriter, dalWriteBatch, dalLoadUnsent, dalMaxClientMsgId,
-  dalMessageReacts, dalMarkReactionPlayed, dalMarkReactRead, dalUnreadReacts, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
+  dalMessageReacts, dalMarkReactionPlayed, dalApplyReactLog, dalReactLastSeq, dalMarkReactResync, dalReactStates, dalMarkReactStale, dalStaleReacts, dalDueReactChats, dalKnownRevs, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
   dalMyReacts, dalReactsRev, dalSetReactStill, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
 ] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];

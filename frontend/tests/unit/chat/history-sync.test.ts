@@ -85,13 +85,12 @@ describe('history paging', () => {
     expect(t.saved).toHaveLength(1);
   });
 
-  it('a row\'s reactions and reaction_rev go into the one history save (F8, §8.8)', async () => {
+  it('a saved row carries no reaction fields: the store starts it at the chat\'s react cursor', async () => {
     const t = setup();
-    const reactions = [{ userId: 'carol', reactKey: 'like', count: 2 }];
-    t.answers.push(pageOf([msg(1, 1), msg(1, 2, { reactionRev: 7, reactions })]));
+    t.answers.push(pageOf([msg(1, 1), msg(1, 2)]));
     await t.sync.open(1);
     expect(t.order).toEqual(['save']);
-    expect(t.savedRows[0]!.map((m) => [m.serverId, m.reactionRev, m.reactions])).toEqual([[1, undefined, undefined], [2, 7, reactions]]);
+    expect(t.savedRows[0]!.map((m) => Object.keys(m).filter((k) => k.startsWith('reaction')))).toEqual([[], []]);
   });
 
   it('offline or a failed request saves nothing and keeps history_from', async () => {

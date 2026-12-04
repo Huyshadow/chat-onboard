@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,6 +82,13 @@ func runCS(ctx context.Context, args []string) error {
 		Core:     corehttp.New(corehttp.Config{Cores: coreList, AuthSecret: secret}),
 		Presence: csredis.NewPresence(rdb), Subscriber: csredis.NewSubscriber(rdb, *node), Revocations: csredis.NewRevocations(rdb),
 		MediaURL: *mediaURL, SendRate: *sendRate, SendBurst: *sendBurst, Accounts: accounts, AuthSecret: secret})
+	// limit.config: the limits in force, one line per key. They are flags, read once; there is no
+	// runtime change path. One that is added must log limit.change with key, before, after, actor_hash.
+	limits := srv.Limits()
+	limits["account_send_limit"], limits["account_react_limit"] = float64(*acctLimit), float64(*acctReact)
+	for _, k := range slices.Sorted(maps.Keys(limits)) {
+		slog.Info("limit.config", "key", k, "value", limits[k])
+	}
 	metrics.Gauge("cs_sessions", func() any { return srv.Sessions() })
 	if *admin != "" {
 		mux := http.NewServeMux()

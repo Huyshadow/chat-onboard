@@ -1,0 +1,30 @@
+# Scrape config of the local observe stack. Every target is on the host (host.docker.internal).
+# A target that is not running just shows as down: the demo nodes (scripts/demo.sh up) and the
+# live harness nodes (frontend/scripts/test-live.sh) use different ports, so both are listed.
+# The backend serves /metrics on its core port and on a CS's --admin port (cmd/chat/ops.go).
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: core
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8001", "host.docker.internal:8002", "host.docker.internal:8003"]
+        labels: { stack: demo }
+      - targets: ["host.docker.internal:18001"]
+        labels: { stack: live }
+
+  - job_name: cs
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:9101", "host.docker.internal:9102"]
+        labels: { stack: demo }
+      - targets: ["host.docker.internal:19101"]
+        labels: { stack: live }
+
+  # The client side: `pnpm observe` (frontend/scripts/observe/collector.mjs), port 7090.
+  - job_name: collector
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:7090"]

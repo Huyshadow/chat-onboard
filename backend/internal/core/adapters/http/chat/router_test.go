@@ -30,18 +30,20 @@ type env struct {
 	st  *postgres.Pool
 	rdb *redis.Client
 	reg *csredis.Presence
+	url string // the test database's URL (testenv.PGURL resets the database, so it is asked once)
 }
 
 // newEnv resets the databases and returns shared handles.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := postgres.Open(context.Background(), testenv.PGURL(t))
+	url := testenv.PGURL(t)
+	st, err := postgres.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
 	rdb := testenv.Redis(t)
-	return &env{st: st, rdb: rdb, reg: csredis.NewPresence(rdb)}
+	return &env{st: st, rdb: rdb, reg: csredis.NewPresence(rdb), url: url}
 }
 
 // startCore runs a full core (router + sequencer + leases + fan-out) on an httptest server.

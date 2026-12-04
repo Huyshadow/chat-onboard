@@ -2,7 +2,7 @@ import type { Logger } from '../platform/logger';
 import { createPortRouter, type PortRouter, type ServedPort } from '../platform/port-router';
 import { IpcError } from '../shared/ipc/errors';
 import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConversationRecord, type ConvMeta, type ReactRecord, type StoredMessage, type WriteOp } from '../shared/ipc/dal';
-import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type MemberRecord, type ReactUploadRecord, type ReceiptRow, type SyncPage } from '../shared/domain/chat-domain';
+import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type LogRow, type MemberRecord, type ReactUploadRecord, type ReceiptRow, type SyncPage } from '../shared/domain/chat-domain';
 import { ToDb, type FromDb } from './adapters/control/control-protocol';
 import { InterruptedImportError, KeyMismatchError, openChatDatabase, type ChatDatabase, type DbAccount } from './adapters/sqlite/database';
 import { SchemaError } from './adapters/sqlite/schema';
@@ -95,23 +95,22 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         database.saveState(req as ChatSnapshot);
         return { saved: true };
       case 'dal:applyUpdates': {
-        const { messages, syncedIds, pts, snapshot, readIds, recalls, heads, reactSets, reactReads } = req as {
+        const { messages, syncedIds, pts, snapshot, readIds, recalls, heads } = req as {
           messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
-          heads?: SyncPage['heads']; reactSets?: SyncPage['reactSets']; reactReads?: SyncPage['reactReads'];
+          heads?: SyncPage['heads'];
         };
         const page: SyncPage = {
           messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }),
-          ...(heads && { heads }), ...(reactSets && { reactSets }), ...(reactReads && { reactReads }),
+          ...(heads && { heads }),
         };
-        let reacts;
         try {
-          reacts = database.applyUpdates(page);
+          database.applyUpdates(page);
         } catch (err) {
           // G10: a full disk is not worth retrying; the engine stops catch-up and shows "Storage full".
           if (/SQLITE_FULL|database or disk is full/i.test(String(err))) throw new IpcError('E_STORAGE_FULL', 'Storage is full');
           throw err;
         }
-        return { saved: true, reacts };
+        return { saved: true };
       }
       case 'dal:syncState': return { pts: database.loadPts(), serverOffset: database.loadServerOffset(), syncedIds: [...database.loadSyncedIds()] };
       case 'dal:saveServerOffset':
@@ -149,11 +148,34 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         const { convId, seq } = req as { convId: number; seq: number };
         return reactions.messageReacts(convId, seq);
       }
-      case 'dal:markReactRead': {
-        const { convId, serverId, rev } = req as { convId: number; serverId: number; rev: number };
-        return { saved: database.markReactRead(convId, serverId, rev) };
+      case 'dal:applyReactLog': {
+        const { convId, rows, lastSeq, syncedAt, play } = req as { convId: number; rows: LogRow[]; lastSeq: number; syncedAt?: number; play?: boolean };
+        return { applied: reactions.applyReactLog(convId, rows, lastSeq, { ...(syncedAt !== undefined && { syncedAt }), ...(play && { play }) }) };
       }
-      case 'dal:unreadReacts': return database.unreadReacts((req as { convId: number }).convId);
+      case 'dal:reactLastSeq': return { seq: reactions.reactLastSeq((req as { convId: number }).convId) };
+      case 'dal:markReactResync': {
+        const { convId, logStartSeq } = req as { convId: number; logStartSeq: number };
+        reactions.markReactResync(convId, logStartSeq);
+        return { saved: true };
+      }
+      case 'dal:reactStates': {
+        const { convId, serverIds } = req as { convId: number; serverIds: number[] };
+        return reactions.reactStates(convId, serverIds);
+      }
+      case 'dal:markReactStale': {
+        const { convId, serverIds } = req as { convId: number; serverIds: number[] };
+        reactions.markReactStale(convId, serverIds);
+        return { saved: true };
+      }
+      case 'dal:staleReacts': return reactions.staleReacts((req as { convId: number }).convId);
+      case 'dal:dueReactChats': {
+        const { now, limit } = req as { now: number; limit: number };
+        return reactions.dueReactChats(now, limit);
+      }
+      case 'dal:knownRevs': {
+        const { convId, serverIds } = req as { convId: number; serverIds: number[] };
+        return reactions.knownRevs(convId, serverIds);
+      }
       case 'dal:markReactionPlayed': {
         const { convId, seq, rev } = req as { convId: number; seq: number; rev: number };
         reactions.markReactionPlayed(convId, seq, rev);

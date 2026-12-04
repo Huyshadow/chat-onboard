@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactRead, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -41,10 +41,10 @@ export interface DesktopApi {
     receipts(convId: number): Promise<ResultOf<typeof chatReceipts>>;
     /** History paging (G7): the chat process loads a page from the server into the local database. */
     history(req: RequestIn<typeof chatHistory>): Promise<ResultOf<typeof chatHistory>>;
-    /** One REACT batch of the Page's sender lane (spec 6.5); its answer comes back as a `reactEvent`. */
+    /** One REACT batch of the Page's sender lane (protocol v10); its answer comes back as a `reactEvent`. */
     reactBatch(req: RequestIn<typeof chatReactBatch>): Promise<ResultOf<typeof chatReactBatch>>;
-    /** My READ of the reactions of my messages (C5 → C6, Mark all read): seen rev written at once, REACT_READ batched. */
-    reactRead(req: RequestIn<typeof chatReactRead>): Promise<ResultOf<typeof chatReactRead>>;
+    reactView(req: RequestIn<typeof chatReactView>): Promise<ResultOf<typeof chatReactView>>;
+    reactPull(): Promise<ResultOf<typeof chatReactPull>>;
     /** My message's pill was seen and its unplayed tap played (spec 5.6). */
     markReactionPlayed(req: RequestIn<typeof chatMarkReactionPlayed>): Promise<ResultOf<typeof chatMarkReactionPlayed>>;
     reactUpload(req: RequestIn<typeof chatReactUpload>): Promise<ResultOf<typeof chatReactUpload>>;

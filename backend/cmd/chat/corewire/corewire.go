@@ -126,7 +126,7 @@ func New(cfg Config) *Core {
 	if cfg.Frames == nil {
 		cfg.Frames = postgres.NewFrames(cfg.Store)
 	}
-	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames, Fanout: sched, Pusher: fan, Runner: sched})
+	frames := appreaction.NewService(appreaction.Deps{Store: cfg.Frames, Fanout: sched})
 	return &Core{
 		h: httpchat.New(httpchat.Config{Send: send, Receipts: receipts, Frames: frames, Devices: appchat.NewDeviceService(cfg.Messages),
 			Background: sched, AuthSecret: cfg.AuthSecret}),
@@ -244,6 +244,7 @@ func MountReacts(mux *http.ServeMux, cfg ReactsConfig) {
 	h := httpchat.NewReacts(httpchat.ReactsConfig{
 		Catalogue:  appreaction.NewCatalogueService(cfg.Store),
 		Custom:     appreaction.NewCustomService(cfg.Store, media),
+		Log:        appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(cfg.Store)}),
 		AuthSecret: cfg.AuthSecret,
 	}).Handler()
 	for _, pattern := range httpchat.ReactsRoutes {
@@ -282,6 +283,12 @@ func (m reactMedia) ReadMedia(_ context.Context, id string, limit int64) ([]byte
 // NewUpdatePruner builds the update-log retention job (v1, spec §10 F6) over the Postgres store.
 func NewUpdatePruner(st *postgres.Pool) *appchat.UpdatePruner {
 	return appchat.NewUpdatePruner(st, time.Now)
+}
+
+// NewReactLogPruner builds the react log retention job (spec 2026-12-03-react-log-design): react_ops rows
+// older than 7 days, hourly.
+func NewReactLogPruner(st *postgres.Pool) *appreaction.ReactLogPrune {
+	return appreaction.NewReactLogPrune(postgres.NewFrames(st), time.Now)
 }
 
 // receiptMetrics counts receipt events under the metric names the dashboards know.

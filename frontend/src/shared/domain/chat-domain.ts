@@ -34,14 +34,6 @@ export interface StoredMessage {
    * turned sent, never stored twice. Absent: my own message is taken as this device's, another sender's as ''.
    */
   senderDeviceId?: string;
-  /**
-   * The wire message's `reaction_revision` when it arrived; absent (0) for a message this device sent. The first stored
-   * copy uses it as the baseline of `MessageReacts.playedRev` (reactions already there never play). With `reactions` (a
-   * history page, F8) it is also the revision of that set.
-   */
-  reactionRev?: number;
-  /** A history row's full reaction set at `reactionRev` (F8, §8.8); it replaces the stored set when newer. */
-  reactions?: ReactCount[];
   /** G5: the server had already recalled it (a history page): stored blank and marked recalled, never unread. */
   recalled?: boolean;
 }
@@ -77,33 +69,6 @@ export interface SyncPage {
   readIds?: Map<number, number>;
   /** Messages recalled (G5): their stored copy loses its body and attachment in the same transaction. */
   recalls?: { convId: number; serverId: number }[];
-  /**
-   * Reaction sets (F8, §8.8) of `react` updates and of message updates that carry reactions: each replaces its message's
-   * rows as a whole when `rev` is newer than the stored `reaction_rev`, and is skipped when it is not or when the message
-   * is not stored here (history brings it later). Written after the page's messages, in the same transaction.
-   */
-  reactSets?: ReactSet[];
-  /**
-   * `react_read` updates (spec 6.6 C2 → C6, from my other devices): each raises the message's `reaction_seen_rev` to `rev`
-   * (never lowers it) and recounts `react_unread`, in the same transaction.
-   */
-  reactReads?: { convId: number; serverId: number; rev: number }[];
-}
-
-/** A reaction set the store kept: the engine tells the Page about it after the commit (`reactsSaved`). */
-export interface ReactSaved {
-  convId: number;
-  serverId: number;
-  rev: number;
-  /**
-   * The receiver state after the set (my message only, G13): unread = another member's reaction not read yet. Absent: not my
-   * message, so there is no state to tell.
-   */
-  unread?: boolean;
-  /** Other members' reactions this set added or raised (G13); the newest names who reacted with what, for a notification. */
-  added?: ReactCount[];
-  /** Set for a `react_read` (mine, from another device or this one): `rev` is the rev read, not a stored set. */
-  read?: true;
 }
 
 /** One member's `conv_receipts` row. My own row holds my `readId`. `delivered` and `read` only go up. */
@@ -179,69 +144,111 @@ export interface ReactCount {
   count: number;
 }
 
-/** A message's whole reaction set at `rev`, as a `react` update, a message update or a history row carries it (§8.8). */
-export interface ReactSet {
-  convId: number;
+/**
+ * One op of a REACT batch, in the wire's names (protocol v10): the Page's sender lane hands it to the chat process, which
+ * relays it unchanged. `msg` is the message's server_id, `emoji` its react_key. `clear` with an emoji removes that emoji
+ * of mine, `clear` without one removes all of mine on the message. `effect` is `big` for a long press.
+ */
+export interface ReactOpWire {
+  client_react_id: string;
+  msg: number;
+  op: 'add' | 'clear';
+  emoji?: string;
+  effect?: 'big';
+  /** A clear's hint: how many taps of mine on that emoji the sender counts (ACKed plus in flight). The server computes its own amount. */
+  amount?: number;
+}
+
+/** What a state write kept: the message went to `rev` (the seq of its last applied log row), and `added` lists the emojis other members raised. */
+export interface AppliedReact {
+  conv: number;
   serverId: number;
   rev: number;
-  rows: ReactCount[];
+  added: string[];
+  /** Clears in this write that asked for more than the rows held (clamped to 0): the observer's `react.clear_mismatch`. */
+  mismatch?: number;
+}
+
+/** One row of the react log (`GET /reacts/log`): who did what to which message. `seq` orders the rows of a chat; `at` is the commit time (ISO). */
+export interface LogRow {
+  seq: number;
+  msg: number;
+  user: string;
+  key: string;
+  op: 'add' | 'clear';
+  /** A clear's server-computed amount; 1 for an add. */
+  amount: number;
+  at: string;
 }
 
 /**
- * The tap behind a `react` update (§6.5): who tapped what. The tapping device matches its +1 overlay by `clientReactId`
- * (D1); the author's pill plays another member's `add` (spec 5.6). `reactKey` is null for a `clear`.
+ * One page of the log. OK: the rows after `since` in seq order, `lastSeq` the newest row of the chat, `logStartSeq` the oldest the
+ * server still keeps (the prune moves it), `more` another page follows. RESYNC_REQUIRED: `since` is older than what the server
+ * keeps, so rows between are gone: the device marks the chat stale and pulls from `logStartSeq - 1`. FORBIDDEN: not a member.
  */
-export interface ReactOp {
-  user: string;
-  device: string;
-  clientReactId: string;
-  reactKey: string | null;
-  op: 'add' | 'clear';
-  effect?: 'big';
-  rev: number;
+export type LogPage =
+  | { status: 'OK'; rows: LogRow[]; lastSeq: number; logStartSeq: number; more: boolean }
+  | { status: 'RESYNC_REQUIRED'; since: number; logStartSeq: number; lastSeq: number }
+  | { status: 'FORBIDDEN' };
+
+/**
+ * The answer to one REACT batch (REACT_ACK_BATCH). `ids` are the batch's client_react_ids. OK: the batch was decided, `seqs` has the
+ * log seq of each applied op (the row the pull will bring) and `rejected` the ops that cannot apply (final, never resent). No counts
+ * come with it. RATE_LIMITED / RETRY decided nothing: resend the same batch (after `retry_after_ms` for RATE_LIMITED).
+ */
+export type ReactAck =
+  | { conv: number; ids: string[]; status: 'OK'; seqs: { clientReactId: string; seq: number }[]; rejected?: { client_react_id: string; code: string }[]; /** The core's clock, Unix ms, after the commit (observability only). */ server_ts?: number; /** The CS clock when it queued the ACK for the socket (observability only). */ ack_enqueued_ms?: number }
+  | { conv: number; ids: string[]; status: 'RATE_LIMITED'; retry_after_ms: number }
+  | { conv: number; ids: string[]; status: 'RETRY' };
+
+/**
+ * What the Page shows, for the receiver's pulls: the chat on screen, the chats that are open (a window shows one), and the
+ * message ids of each that are in view (at most 200 per chat, the newest first when there are more).
+ */
+export interface ReactView {
+  active: number | null;
+  open: number[];
+  visible: Record<number, number[]>;
 }
 
-/** One tap of a REACT batch as the Page hands it to the chat process (`client_react_id` ... `server_id` on the wire). */
-export interface ReactTap {
-  clientReactId: string;
-  /** null for `clear` (remove all my reacts on the message, R6). */
-  reactKey: string | null;
-  op: 'add' | 'clear';
-  effect?: 'big';
-  serverId: number;
-}
-
-/** The verdict on one tap of a REACT batch (REACT_ACK_BATCH). */
-export interface ReactAckItem {
-  clientReactId: string;
-  status: 'ok' | 'rejected';
-  code?: string;
-  /** The message's reaction_rev that my tap produced (a seen id returns the original rev). */
-  rev?: number;
+/** REACT_SIGNAL (S to C push, no counts): these messages' reactions changed up to `seq`; the receiver pulls the chat's log. */
+export interface ReactSignal {
+  type: 'REACT_SIGNAL';
+  conv: number;
+  /** `commit_ms`: the core's clock, Unix ms, after that seq committed (observability only). */
+  msgs: { msg: number; seq: number; by: string; effect?: 'big'; commit_ms?: number }[];
+  /** The CS clock, Unix ms, when it queued the frame and when the writer wrote it to the socket (observability only; either may be absent). */
+  enqueued_ms?: number;
+  written_ms?: number;
 }
 
 /**
  * What the chat process (Engine) tells the Page about reactions, in the order things happened: the answer to a REACT
- * batch (`ack`: saves nothing), a committed reaction set with the taps behind it (`saved`: the only thing that writes
- * `message_reacts`, after its commit), a getDifference loop that ended caught up, and my own message getting its
- * server_id (the F7 gate of taps on it opens).
+ * batch (`ack`: saves nothing), a getDifference loop that ended caught up, my own message getting its server_id (the F7 gate
+ * of taps on it opens), and the states a log pull stored (`reactsApplied`).
  */
 export type ReactEvent =
-  | { type: 'ack'; convId: number; status?: 'rate_limited' | 'retry'; retryAfterMs?: number; items: ReactAckItem[] }
-  | { type: 'saved'; convId: number; serverId: number; rev: number; ops: ReactOp[] }
-  /**
-   * The receiver state of my message after a saved set or a `react_read` (spec 6.6, G13): `unread` is C2 (or, false, C6 / REACTION
-   * REMOVED / my own reaction); `reactKey`, `from` and `effect` name the newest reaction by someone else that this set added.
-   */
-  | { type: 'state'; convId: number; serverId: number; unread: boolean; rev: number; reactKey?: string; effect?: 'big'; from?: string }
+  /** The batch's answer: it carries each op's log seq and saves nothing. */
+  | { type: 'ack'; ack: ReactAck }
   | { type: 'caughtUp' }
-  | { type: 'messageAcked'; clientMsgId: string; serverId: number };
+  | { type: 'messageAcked'; clientMsgId: string; serverId: number }
+  /**
+   * v11: a log pull stored newer reaction states (a seq-ordered fold of the log rows). `added` lists the emojis whose count went up (empty for a clear: it
+   * never plays) and `effect` is `big` when the REACT_SIGNAL for that seq said so (long press). The Page plays only what is added.
+   */
+  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big'; /** Harness only: when the SIGNAL that caused this reached the chat process (Date.now()), for `ms_since_signal`. */ signalAt?: number }[] }
+  /**
+   * R4: a pull answer's states that are newer than what the device holds, sent before the store has written them, as the rows the
+   * chat view draws (`rows`: what `reactViewRows` makes of the stored rows). The Page draws them under the rev rule (a state older
+   * than the stored one never shows) until its own read of the store reaches that rev.
+   */
+  | { type: 'reactsPulled'; conv: number; msgs: { msg: number; rev: number; rows: ReactCount[] }[] };
 
-/** A message's reactions as stored: every member's counts and the revision of that set (`messages.reaction_rev`). */
+/** A message's reactions as stored: every member's counts and the seq of the last log row applied to them (`messages.reaction_rev`). */
 export interface MessageReacts {
   rows: ReactCount[];
   reactionRev: number;
-  /** The newest revision the receiver has played (or that was already there when the message arrived); absent reads as 0. */
+  /** The newest seq the receiver has played; absent reads as 0. */
   playedRev?: number;
 }
 
@@ -334,68 +341,4 @@ export interface ReactUploadRecord {
 export function reactUploadViewOf(row: ReactUploadRecord) {
   const { uploadId, name, status, error } = row;
   return { uploadId, name, status, error };
-}
-
-// The receiver state machine on the message author's devices (spec §6.6, C0–C6; G13), as pure functions.
-//
-// A message's state is three revisions beside `reaction_rev`: `otherRev` (the rev of the newest reaction by someone else)
-// and `seenRev` (the rev up to which I have read), with unread = `otherRev > seenRev`. The diff of the stored set with the
-// new one, per reactor, is what moves them: nothing is parsed from the event itself (G13). Animation is not decided here
-// (C4 / C5 are the Page's: only it knows that the pill is on screen and the window is active).
-
-export type ReactRow = ReactCount;
-
-export interface MsgReactState {
-  /** The message is mine. The C-states are the author's: a message of somebody else is never unread. */
-  mine: boolean;
-  reactionRev: number;
-  /** I have read up to this rev (my own `REACT_READ`, or one from another of my devices). */
-  seenRev: number;
-  /** The rev of the newest reaction by somebody else (0: none yet). */
-  otherRev: number;
-  /** The newest rev whose animation played (§8.6). */
-  playedRev: number;
-}
-
-/** `animate` is always false: a saved reaction never plays by itself, the Page plays it once it is seen (C4 → C5). */
-export type ReceiverEffect = { unread: boolean; badgeDelta: -1 | 0 | 1; animate: false };
-
-const unreadOf = (s: MsgReactState): boolean => s.mine && s.otherRev > s.seenRev;
-const delta = (before: MsgReactState, after: MsgReactState): -1 | 0 | 1 => (Number(unreadOf(after)) - Number(unreadOf(before))) as -1 | 0 | 1;
-
-/**
- * One saved react update for a message: the stored set (`before`) against the new one (`after`) at `rev`.
- * - Not my message: nothing is unread (only `reactionRev` moves).
- * - A reaction of mine (any of my devices) is OWN REACTION: the pill only, never unread, badge or animation.
- * - Someone else's new reaction or a higher count: `otherRev = rev`, unread. More taps while unread change the count only.
- * - Someone else's reaction gone and none of theirs left: nothing is left to see, the unread is gone (REACTION REMOVED, R7).
- *   While another member's reaction remains it stays unread: the stored rows carry no rev to say which one was unseen.
- * An update that is not newer than `reactionRev` changes nothing (the store skips it too).
- */
-export function diffReactions(me: string, s: MsgReactState, before: ReactRow[], after: ReactRow[], rev: number):
-  { next: MsgReactState; effect: ReceiverEffect; added: ReactRow[]; removed: string[] } {
-  if (rev <= s.reactionRev) return { next: s, effect: { unread: unreadOf(s), badgeDelta: 0, animate: false }, added: [], removed: [] };
-  const base: MsgReactState = { ...s, reactionRev: rev };
-  if (!s.mine) return { next: base, effect: { unread: false, badgeDelta: 0, animate: false }, added: [], removed: [] };
-
-  const was = new Map(before.filter((r) => r.userId !== me).map((r) => [`${r.userId}\u0000${r.reactKey}`, r.count]));
-  const others = after.filter((r) => r.userId !== me && r.count >= 1);
-  const added = others.filter((r) => r.count > (was.get(`${r.userId}\u0000${r.reactKey}`) ?? 0));
-  const reactorsNow = new Set(others.map((r) => r.userId));
-  const removed = [...new Set(before.filter((r) => r.userId !== me && !reactorsNow.has(r.userId)).map((r) => r.userId))];
-
-  let next = base;
-  if (added.length > 0) next = { ...base, otherRev: rev };
-  else if (removed.length > 0 && others.length === 0) next = { ...base, seenRev: Math.max(base.seenRev, base.otherRev) };
-  return { next, effect: { unread: unreadOf(next), badgeDelta: delta(s, next), animate: false }, added, removed };
-}
-
-/**
- * `react_read` from another of my devices (or my own READ saved locally): everything up to `rev` is read, no animation.
- * A rev that is not above `seenRev` changes nothing; a read of an older rev leaves a newer reaction unread.
- */
-export function applyReactRead(s: MsgReactState, rev: number): { next: MsgReactState; badgeDelta: -1 | 0 } {
-  if (rev <= s.seenRev) return { next: s, badgeDelta: 0 };
-  const next = { ...s, seenRev: rev };
-  return { next, badgeDelta: delta(s, next) as -1 | 0 };
 }

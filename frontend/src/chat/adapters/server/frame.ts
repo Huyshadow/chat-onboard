@@ -43,8 +43,9 @@ export const FrameType = {
   // v8 (v1/4): one batch of taps of a chat, and one verdict per tap (or the whole batch rate_limited / retry).
   React: 30,
   ReactAckBatch: 31,
-  // v9 (v1/5): the reactions of my messages I have read (up to 50 per frame), answered by READ_ACK with a `react` field.
-  ReactRead: 32,
+  // 32 (REACT_READ, v9) is reserved since v10: the server answers it with bad_request and this client never sends it.
+  // v10: S to C push, "these messages' reactions changed" (no counts; the receiver pulls them by rev).
+  ReactSignal: 33,
 } as const;
 export type FrameType = (typeof FrameType)[keyof typeof FrameType];
 

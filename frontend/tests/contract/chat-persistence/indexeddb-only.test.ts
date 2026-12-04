@@ -5,7 +5,7 @@ import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blo
 import { openIndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { CHAT_DB_VERSION } from '../../../src/chat/adapters/storage/indexeddb-schema';
 import { createLogger } from '../../../src/platform/logger';
-import type { ReactSet } from '../../../src/shared/domain/chat-domain';
+import type { LogRow } from '../../../src/shared/domain/chat-domain';
 import { batch, entry, msg, snapshot } from './cases';
 
 const deps = (idb: IDBFactory, dbName: string) => ({ idb, keyRange: IDBKeyRange, dbName, sources: createBlobSourceRegistry(), log: createLogger([]) });
@@ -251,17 +251,18 @@ describe('indexeddb only', () => {
     store.close();
   });
 
-  it('applyUpdates: a react set that throws leaves the earlier sets, the messages and pts of the page unwritten', async () => {
+  it('applyReactLog: a row that throws leaves the earlier rows of the page, the cursor and the stored counts unwritten', async () => {
     const idb = new IDBFactory();
     const store = await openIndexedDbStore(deps(idb, 'chat-apply-react-atomic'));
-    const heart = (count: number) => [{ userId: 'alice', reactKey: 'heart', count }];
-    await store.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 3, reactSets: [{ convId: 1, serverId: 1, rev: 1, rows: heart(1) }] });
-    // A function cannot be cloned into the store: the second set throws after the first one's writes were queued.
-    const poisoned = { convId: 1, serverId: 2, rev: 1, rows: [{ userId: 'bob', reactKey: () => 'x', count: 1 }] } as unknown as ReactSet;
-    await expect(store.applyUpdates({ messages: [msg(1, 3)], syncedIds: new Map([[1, 3]]), pts: 9, reactSets: [{ convId: 1, serverId: 1, rev: 2, rows: heart(2) }, poisoned] })).rejects.toBeDefined();
-    expect(await store.messageReacts(1, 1)).toMatchObject({ rows: heart(1), reactionRev: 1 });
-    expect(await store.messageReacts(1, 3)).toBeNull();
-    expect(await store.loadPts()).toBe(3);
+    const row = (seq: number, m: number, user: string, key = 'heart'): LogRow => ({ seq, msg: m, user, key, op: 'add', amount: 1, at: '2026-12-03T10:00:00Z' });
+    await store.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 3 });
+    await store.applyReactLog(1, [row(1, 1, 'alice')], 1);
+    // An empty react key is refused by the store's own check before anything is queued: the first row's write never happens.
+    const poisoned = { ...row(3, 2, 'bob'), key: '' };
+    await expect(store.applyReactLog(1, [row(2, 1, 'alice'), poisoned], 3)).rejects.toBeDefined();
+    expect(await store.messageReacts(1, 1)).toMatchObject({ rows: [{ userId: '', reactKey: 'heart', count: 1 }], reactionRev: 1 });
+    expect(await store.messageReacts(1, 2)).toMatchObject({ rows: [], reactionRev: 0 });
+    expect(await store.reactLastSeq(1)).toBe(1);
     store.close();
   });
 
@@ -278,6 +279,27 @@ describe('indexeddb only', () => {
     });
     expect(rows).toEqual([{ userId: 'alice', deviceId: 'web-1', pts: 2, serverOffset: -30 }]);
     raw.close();
+    store.close();
+  });
+});
+
+describe('indexeddb only: the chat list reaction line (v12)', () => {
+  it('reactLatest is the newest reaction by someone else on my messages, per chat', async () => {
+    const idb = new IDBFactory();
+    const store = await openIndexedDbStore({ ...deps(idb, 'chat-react-latest'), account: { userId: 'bob', deviceId: 'd1' } });
+    const mine = (convId: number, seq: number) => ({ ...msg(convId, seq), sender: 'bob' });
+    expect((await store.append(batch(1, [mine(1, 1), mine(1, 2), msg(1, 3)], 3, 1))).ok).toBe(true);
+    expect((await store.append(batch(2, [mine(2, 1)], 1, 2))).ok).toBe(true);
+    const add = (seq: number, m: number, user: string, key: string, time: string): LogRow => ({ seq, msg: m, user, key, op: 'add', amount: 1, at: time });
+    await store.applyReactLog(1, [
+      add(1, 1, 'alice', 'heart', '2026-12-02T10:00:00Z'),
+      // My own reaction is never someone else's; carol's is the newest of the others.
+      add(2, 2, 'bob', 'wow', '2026-12-02T12:00:00Z'),
+      add(3, 2, 'carol', 'wow', '2026-12-02T11:00:00Z'),
+      // Somebody else's message says nothing about mine.
+      add(4, 3, 'dave', 'like', '2026-12-02T13:00:00Z'),
+    ], 4);
+    expect([...(await store.reactLatest())]).toEqual([[1, { at: Date.parse('2026-12-02T11:00:00Z'), by: 'carol', emoji: 'wow' }]]);
     store.close();
   });
 });

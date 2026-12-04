@@ -45,6 +45,10 @@ interface Play {
   firstAt: number | null;
   /** When the current loop pass started. */
   cycleAt: number;
+  /** Harness measures: time spent inside `setFrame`, the time of the last tick and the longest gap between two ticks (ms). */
+  drawMs: number;
+  lastTickAt: number | null;
+  maxGapMs: number;
 }
 
 export function createLottiePlayer(deps: LottiePlayerDeps) {
@@ -78,7 +82,11 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
   const end = (p: Play) => {
     if (plays.get(p.id) !== p) return;
     drop(p);
-    deps.post({ type: 'ended', id: p.id, frames: p.frames, ms: p.firstAt === null ? 0 : deps.now() - p.firstAt });
+    // draw_ms and max_frame_ms only when something was drawn (a stop before the file loaded answers zeros, as it always did).
+    deps.post({
+      type: 'ended', id: p.id, frames: p.frames, ms: p.firstAt === null ? 0 : deps.now() - p.firstAt,
+      ...(p.frames > 0 && { draw_ms: Math.round(p.drawMs * 10) / 10, max_frame_ms: Math.round(p.maxGapMs * 10) / 10 }),
+    });
   };
 
   const fail = (p: Play, error: unknown) => {
@@ -97,7 +105,10 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
       const rate = p.anim.duration > 0 ? p.anim.totalFrames / p.anim.duration : 60;
       const frame = Math.max(0, ((t - p.cycleAt) / 1000) * rate);
       const atEnd = frame >= last;
+      if (p.lastTickAt !== null) p.maxGapMs = Math.max(p.maxGapMs, t - p.lastTickAt);
+      p.lastTickAt = t;
       p.anim.setFrame(atEnd ? last : frame);
+      p.drawMs += deps.now() - t;
       p.frames++;
       const next = p.firstAt + p.frames * FRAME_MS;
       if (atEnd) {
@@ -114,7 +125,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
   const play = async (msg: Extract<WorkerRequest, { type: 'play' }>) => {
     const old = plays.get(msg.id);
     if (old) drop(old);
-    const p: Play = { id: msg.id, loop: msg.loop, anim: null, timer: undefined, frames: 0, firstAt: null, cycleAt: 0 };
+    const p: Play = { id: msg.id, loop: msg.loop, anim: null, timer: undefined, frames: 0, firstAt: null, cycleAt: 0, drawMs: 0, lastTickAt: null, maxGapMs: 0 };
     plays.set(msg.id, p);
     try {
       msg.canvas.width = msg.width;

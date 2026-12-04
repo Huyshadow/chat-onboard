@@ -37,8 +37,18 @@ func (p *Publisher) PublishReceipt(ctx context.Context, rc chat.ReceiptState, by
 	return p.publish(ctx, byNode, proto.Envelope{Receipt: &r})
 }
 
-// PublishUpdate sends each node's targets with their own log update (v1/3: my READ; v1/4: a react
-// update). Every target of one call carries the same update, at its own pts.
+// PublishSignal sends one REACT_SIGNAL (v10) of conversation conv to every node's targets. The
+// targets carry no pts (a signal is not in the log); members rides along for the CS's throttle.
+func (p *Publisher) PublishSignal(ctx context.Context, conv int64, members int, items []chat.ReactSignalItem, byNode map[string][]appdelivery.Target) error {
+	sig := proto.ReactSignalMsg{Type: proto.ReactSignalType, Conv: conv, Msgs: make([]proto.ReactSignalItem, len(items))}
+	for i, it := range items {
+		sig.Msgs[i] = proto.ReactSignalItem{Msg: it.Msg, Seq: it.Seq, By: it.By, Effect: it.Effect, CommitMs: it.CommitMs}
+	}
+	return p.publish(ctx, byNode, proto.Envelope{Signal: &sig, Members: members, Trace: trace.From(ctx)})
+}
+
+// PublishUpdate sends each node's targets with their own log update (v1/3: my READ). Every target of
+// one call carries the same update, at its own pts.
 func (p *Publisher) PublishUpdate(ctx context.Context, byNode map[string][]appdelivery.Target) error {
 	for _, ts := range byNode {
 		if len(ts) > 0 {

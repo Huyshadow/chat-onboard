@@ -26,10 +26,6 @@ type Message struct {
 	RefSeq                                  int64
 	Recalled                                bool
 	Sealed                                  []byte
-	// The message's reacts, read with history and getDifference (F8): every member's count per
-	// react, and the revision they are at.
-	Reactions        []Reaction
-	ReactionRevision int64
 	// Pts (v1, spec §6.1) is where this message landed in each member's update log, by user id:
 	// the pts the write ended at and how many it took (one range per user per write, spec §10 F2b).
 	// The core pushes each member their own entry; it is not part of the message on the wire.
@@ -79,10 +75,3 @@ type UserPts struct{ Pts, PtsCount int64 }
 // spec §8.13). conv_members_admit enforces it in Postgres; a message writes at most this many
 // update-log rows.
 const MaxGroupMembers = 50
-
-// Reaction is one member's count of one react on a message.
-type Reaction struct {
-	User     string
-	ReactKey string
-	Count    int64
-}

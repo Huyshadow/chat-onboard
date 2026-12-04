@@ -2,14 +2,17 @@ import { DAL_WRITE_MAX_DELAY_MS, DAL_WRITE_MAX_ITEMS } from '@shared/limits';
 
 interface Entry<Op> {
   op: Op;
+  /** When it was queued (`stats().oldest_ms`). */
+  at: number;
   resolve(): void;
   reject(error: unknown): void;
 }
 
 export function createWriteQueue<Op>(
-  deps: { commit(ops: Op[]): Promise<void>; schedule(fn: () => void, ms: number): () => void },
+  deps: { commit(ops: Op[]): Promise<void>; schedule(fn: () => void, ms: number): () => void; /** Clock for `stats` (ms); absent: Date.now. */ now?(): number },
   { maxItems = DAL_WRITE_MAX_ITEMS, maxDelayMs = DAL_WRITE_MAX_DELAY_MS }: { maxItems?: number; maxDelayMs?: number } = {},
-): { push(op: Op): Promise<void>; flush(): Promise<void>; readonly size: number } {
+): { push(op: Op): Promise<void>; flush(): Promise<void>; readonly size: number; /** For the harness: writes waiting (the batch in flight included) and the oldest one's wait. */ stats(): { depth: number; oldest_ms: number } } {
+  const clock = deps.now ?? Date.now;
   const pending: Entry<Op>[] = [];
   let active: Promise<void> | undefined;
   let cancelTimer: (() => void) | undefined;
@@ -51,12 +54,13 @@ export function createWriteQueue<Op>(
 
   return {
     push(op) {
-      const result = new Promise<void>((resolve, reject) => pending.push({ op, resolve, reject }));
+      const result = new Promise<void>((resolve, reject) => pending.push({ op, at: clock(), resolve, reject }));
       if (pending.length >= maxItems) flushInBackground();
       else if (!active) cancelTimer ??= deps.schedule(flushInBackground, maxDelayMs);
       return result;
     },
     flush,
     get size() { return pending.length; },
+    stats: () => ({ depth: pending.length, oldest_ms: pending.length === 0 ? 0 : Math.max(0, clock() - pending[0]!.at) }),
   };
 }

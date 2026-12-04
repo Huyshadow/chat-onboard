@@ -56,13 +56,13 @@ function startClient(port: number, server: () => { difference: DifferencePort })
 }
 
 describe('chat client against a fake CS', () => {
-  it('says HELLO with protocol v9 and pts (v2+ gets session_revoked and token_expired), syncs history, and goes online on the node it landed on', async () => {
+  it('says HELLO with protocol v11 and pts (v2+ gets session_revoked and token_expired), syncs history, and goes online on the node it landed on', async () => {
     const server = fakeServer('cs-1', new Map([[1, [{ seq: 1, body: 'hi' }, { seq: 2, body: 'there' }]]]));
     const port = await server.listen();
     cleanup.push(() => server.close());
     const { engine, states } = startClient(port, () => server);
     await until(() => states.some(([s]) => s === 'online'));
-    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 9, user: 'bob', device: 'deskflow-test', token: 'tok', pts: 0 } });
+    expect(server.received[0]).toEqual({ type: FrameType.Hello, payload: { v: 11, user: 'bob', device: 'deskflow-test', token: 'tok', pts: 0 } });
     expect(states).toContainEqual(['syncing', 'cs-1']);
     expect(engine.convs.get(1)!.cursor).toBe(2);
   });
@@ -75,7 +75,7 @@ describe('chat client against a fake CS', () => {
     const received: Frame[] = [];
     socket.on('data', (chunk) => { received.push(...decoder.push(chunk)); });
     socket.on('connect', () => {
-      socket.write(encodeFrame(FrameType.Hello, { v: 9, user: 'bob', device: 'pc', token: 'tok', pts: 0 }));
+      socket.write(encodeFrame(FrameType.Hello, { v: 11, user: 'bob', device: 'pc', token: 'tok', pts: 0 }));
     });
     await until(() => received.some((f) => f.type === FrameType.HelloOK));
     const batch = { conv_id: 1, items: [{ client_msg_id: 'c-1', body: 'first' }, { client_msg_id: 'c-2', body: 'second' }] };

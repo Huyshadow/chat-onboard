@@ -57,7 +57,9 @@ describe('browser chat screen', () => {
     const api: Api = {
       snapshot: async () => current,
       action: async (action) => {
-        current = action.type === 'configure' ? online : SIGNED_OUT;
+        // Only configure and signOut change who is signed in (the page also tells the worker what it shows: reactView).
+        if (action.type === 'configure') current = online;
+        else if (action.type === 'signOut') current = SIGNED_OUT;
         return current;
       },
     };

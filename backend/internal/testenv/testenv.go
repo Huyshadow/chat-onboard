@@ -67,14 +67,21 @@ func PGURL(t testing.TB) string {
 	defer conn.Close(ctx)
 	for _, q := range []string{
 		migrations.SQL,
+		// Migration 006 skips the historical seed on a rerun. Restore fixture members a test deleted.
+		`INSERT INTO conv_members (conv_id, user_id) VALUES
+			(1, 'alice'), (1, 'bob'), (2, 'alice'), (2, 'bob'), (2, 'carol')
+			ON CONFLICT DO NOTHING`,
 		// audit_log refuses TRUNCATE (ZL-M7); the owner can switch that off, which is exactly the
 		// power its hash chain exists to expose. Tests need a clean log, so they use it.
 		// react_ops is wiped with the messages it describes (it has no foreign key to them, so a
 		// stale row would answer the next test's reuse of an id).
 		"ALTER TABLE audit_log DISABLE TRIGGER USER",
-		"TRUNCATE react_ops, message_reactions, messages, outbox, user_updates, user_pts, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
+		"TRUNCATE react_ops, messages, outbox, user_updates, user_pts, media, media_chunks, media_jobs, audit_log, auth_sessions, e2e_devices, e2e_prekeys, e2e_mail, e2e_convs",
 		// v1/5: custom reacts (an owner) are test data; the seeded builtins stay.
 		"DELETE FROM reacts WHERE owner_id IS NOT NULL",
+		// conversations survives the TRUNCATE (members and chats are kept); a prune watermark belongs to the
+		// react_ops rows that were just wiped, so it goes back to "never pruned".
+		"UPDATE conversations SET react_pruned_seq = 0 WHERE react_pruned_seq <> 0",
 		"ALTER TABLE audit_log ENABLE TRIGGER USER",
 		"UPDATE partition_epoch SET epoch = 0",
 	} {

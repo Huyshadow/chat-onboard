@@ -32,17 +32,9 @@ export function messageFromWire(message: WireMessage, convId = message.conv_id):
     body: message.sealed && message.body === '' ? SEALED_PLACEHOLDER : message.body,
     ts: message.ts,
     ...(attachment && { attachment: { mediaId: attachment.media_id, name: attachment.name, size: attachment.size, mime: attachment.mime, sha256: attachment.sha256 } }),
-    // The baseline of the stored played revision: reactions the message already had when it arrived never play. A
-    // history row stores its whole set with it (F8, §8.8).
-    ...(message.reaction_revision !== undefined && { reactionRev: Number(message.reaction_revision), reactions: reactionsFromWire(message) ?? [] }),
     // G5: already recalled on the server (a history page): stored blank and marked, so it is never counted unread.
     ...(message.recalled && { recalled: true }),
   };
-}
-
-/** A message's reacts as the wire carries them (F8): every member's count, numbers instead of decimal strings. */
-export function reactionsFromWire(message: WireMessage): { userId: string; reactKey: string; count: number }[] | undefined {
-  return message.reactions?.map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: Number(r.count) }));
 }
 
 /** One update of my log (MSG_BATCH or a getDifference page) in the inbound queue's shape. */
@@ -56,19 +48,6 @@ export function updateFromWire(update: WireUpdate): Update {
     ...(update.message?.ref_seq !== undefined && { refSeq: update.message.ref_seq }),
     ...(update.message?.recalled && { recalled: true }),
     ...(update.read && { read: { upTo: update.read.up_to, readAt: update.read.read_at } }),
-    ...(update.react_read && { reactRead: { serverId: update.react_read.server_id, rev: update.react_read.rev } }),
-    ...(update.react && {
-      react: {
-        serverId: update.react.server_id, rev: update.react.rev,
-        rows: (update.react.rows ?? []).map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: Number(r.count) })),
-        ...(update.react.op && {
-          op: {
-            user: update.react.op.user, device: update.react.op.device, clientReactId: update.react.op.client_react_id,
-            reactKey: update.react.op.react_key ?? null, op: update.react.op.op, ...(update.react.op.effect && { effect: update.react.op.effect }), rev: update.react.op.rev,
-          },
-        }),
-      },
-    }),
   };
 }
 
@@ -78,8 +57,6 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
     case FrameType.Receipt:
       return { type: 'receipt', convId: payload.conv_id, user: payload.user, deliveredId: payload.delivered_id, readId: payload.read_id, readAt: payload.read_at > 0 ? payload.read_at : null };
     case FrameType.ReadAck:
-      // v9: the answer to a REACT_READ (R6): one item per message, each with where its `react_read` landed in my log.
-      if (payload.react) return { type: 'reactReadAck', items: (payload.react.items ?? []).map((i) => ({ convId: i.conv_id, serverId: i.server_id, pts: i.pts, ptsCount: i.pts_count })) };
       return { type: 'readAck', convId: payload.conv_id, upTo: payload.up_to, pts: payload.pts, ptsCount: payload.pts_count };
     case FrameType.AckBatch:
       return {
@@ -105,16 +82,10 @@ export function eventFromFrame(...[type, payload]: InboundFrame): ChatEvent | nu
     case FrameType.HelloOK:
       return null; // Handshake belongs to the TCP client, not the application.
     case FrameType.ReactAckBatch:
-      return {
-        type: 'reactAck', convId: payload.conv_id,
-        ...(payload.status && { status: payload.status }),
-        ...(payload.retry_after_ms !== undefined && { retryAfterMs: payload.retry_after_ms }),
-        items: (payload.items ?? []).map((item) => ({
-          clientReactId: item.client_react_id, status: item.status,
-          ...(item.code && { code: item.code }),
-          ...(item.rev !== undefined && item.rev > 0 && { rev: item.rev }),
-        })),
-      };
+      // The wire's own names go on to the Page's lane unchanged (the v10 ACK is the lane's input).
+      return { type: 'reactAck', ack: payload };
+    case FrameType.ReactSignal:
+      return { type: 'reactSignal', signal: payload };
     case FrameType.ReactsResult:
       return null; // The catalogue's (react-catalogue.ts); never the chat engine's.
   }
@@ -131,20 +102,12 @@ export function createEngine(deps: EngineDeps, initial?: ChatEngineState): Engin
         case 'read':
           deps.send(FrameType.Read, { conv_id: command.convId, up_to: command.upTo });
           return;
-        case 'reactRead':
-          deps.send(FrameType.ReactRead, { items: command.items.map((i) => ({ conv_id: i.convId, server_id: i.serverId, rev: i.rev })) });
-          return;
         case 'delivered':
           deps.send(FrameType.Delivered, { items: command.items.map((i) => ({ conv_id: i.convId, up_to: i.upTo })) });
           return;
         case 'react':
-          deps.send(FrameType.React, {
-            conv_id: command.convId,
-            items: command.items.map((t) => ({
-              client_react_id: t.clientReactId, op: t.op, server_id: t.serverId,
-              ...(t.reactKey !== null && { react_key: t.reactKey }), ...(t.effect && { effect: t.effect }),
-            })),
-          });
+          // Byte for byte what the Page's lane built: a resend must be the first batch again.
+          deps.send(FrameType.React, { conv: command.convId, ops: command.ops });
           return;
       }
     },

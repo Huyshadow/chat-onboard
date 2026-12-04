@@ -120,6 +120,26 @@ func runCore(ctx context.Context, args []string) error {
 		}
 		return n
 	})
+	// A transaction left open anywhere in the cluster holds every reaction log read back (OldestXactMs).
+	metrics.Gauge("pg_oldest_xact_ms", func() any {
+		c, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		ms, err := st.OldestXactMs(c)
+		if err != nil {
+			return -1
+		}
+		return ms
+	})
+	// The oldest waiting row's age: a small but old backlog delays SIGNALs as much as a big one.
+	metrics.Gauge("outbox_backlog_age_ms", func() any {
+		c, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, ageMs, err := st.OutboxBacklog(c)
+		if err != nil {
+			return -1
+		}
+		return ageMs
+	})
 	checks := map[string]check{"postgres": st.Ping, "redis": func(c context.Context) error { return rdb.Ping(c).Err() },
 		"draining": draining}
 	// One port, two APIs: /media/* is the media service (ZL-M3), everything else the chat API.
@@ -185,7 +205,7 @@ func advertiseFor(listen string) string {
 
 // startBackground starts the loops that run beside the HTTP server: idle-counter eviction,
 // membership cache invalidation, the outbox sweeper, the observation-event prune (RC-30) and the
-// update-log prune (v1, F6). The lease loop is NOT here: it must
+// update-log prune (v1, F6) and the react log prune (v10). The lease loop is NOT here: it must
 // outlive the HTTP drain (see runCore). Wait on the returned group during shutdown, before
 // releasing leases.
 func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, mem *appconv.MembershipCache, fan *appdelivery.Fanout,
@@ -198,6 +218,7 @@ func startBackground(ctx context.Context, st *postgres.Pool, skipNotify bool, me
 		wg.Go(func() { corewire.ListenOutbox(ctx, st, sweeper, nil) })
 	}
 	wg.Go(func() { sweeper.Run(ctx) })
-	wg.Go(func() { corewire.NewUpdatePruner(st).Run(ctx) }) // v1 update-log retention, hourly (F6)
+	wg.Go(func() { corewire.NewUpdatePruner(st).Run(ctx) })   // v1 update-log retention, hourly (F6)
+	wg.Go(func() { corewire.NewReactLogPruner(st).Run(ctx) }) // react log (react_ops) retention, 7 days, hourly
 	return &wg
 }

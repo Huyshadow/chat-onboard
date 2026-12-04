@@ -1,0 +1,78 @@
+# Local observability for the reaction work (reaction observability, Task 6). TEST/DEV ONLY: it
+# reads the backend's /metrics, the logs under backend/.run and frontend/.run, and the collector's
+# NDJSON, and shows them in Grafana. Start it with `scripts/demo.sh observe up`.
+#
+# It is its own compose project ("chat-observe"), separate from the Postgres/Redis compose, and
+# every container name starts with "chat-observe-", so `docker compose down -v` of either project
+# and the chaos suites (which stop and start the main project's containers) never touch it.
+#
+# Everything binds 127.0.0.1: Grafana allows anonymous admin so there is nothing to log in to,
+# which is only safe because it is not reachable from the network.
+#
+# Host ports: Grafana 3000, Prometheus 9090, Loki 3100, Alloy 12345. host.docker.internal is how a
+# container reaches the nodes running on the host (Docker Desktop provides it; the extra_hosts line
+# does the same on Linux, where the nodes must then listen on an address the bridge can reach).
+name: chat-observe
+
+x-host: &host
+  extra_hosts: ["host.docker.internal:host-gateway"]
+
+services:
+  prometheus:
+    <<: *host
+    container_name: chat-observe-prometheus
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+
+  loki:
+    container_name: chat-observe-loki
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - loki_data:/loki
+    ports: ["127.0.0.1:3100:3100"]
+
+  # Alloy tails the log files and ships them to Loki. The three mounts are the three places the
+  # lines are written: the demo nodes (backend/.run), the live harness (frontend/.run/live) and
+  # the observe collector's run files (frontend/.run/observe/runs). `scripts/demo.sh observe up`
+  # creates them first, so Docker does not create them as root.
+  alloy:
+    container_name: chat-observe-alloy
+    image: grafana/alloy:v1.5.1
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.river"]
+    volumes:
+      - ./alloy.river:/etc/alloy/config.river:ro
+      - ../../.run:/logs/demo:ro
+      - ../../../frontend/.run/live:/logs/live:ro
+      - ../../../frontend/.run/observe/runs:/logs/observe:ro
+      - alloy_data:/var/lib/alloy/data
+    ports: ["127.0.0.1:12345:12345"]
+    depends_on: [loki]
+
+  grafana:
+    container_name: chat-observe-grafana
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/reactions.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus, loki]
+
+volumes:
+  prometheus_data:
+  loki_data:
+  alloy_data:
+  grafana_data:

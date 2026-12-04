@@ -76,14 +76,17 @@ export function createBrowserChatCoordinator(deps: BrowserChatDeps): BrowserChat
   // The same for a file: retrying the same pick (the same File object) reuses its id, so a retry after a timeout cannot queue it twice.
   let fileKey: { convId: number; body: string; file: File; clientMsgId: string; ts: number } | null = null;
   // v1/2: the page mints client_msg_id (R13: one clock per page), armed by the Worker's ENGINE_READY.
+  const observer = deps.access.observer;
   const sender = createPageSubmission<ChatViewSnapshot>({
     ...(deps.sendRefused && { sendRefused: deps.sendRefused }),
+    ...(observer?.observe && { observe: observer.observe, afterPaint: observer.afterPaint }),
     dispatch: (m) => {
       minted.set(m.clientMsgId, m.key);
       handed.set(m.key, m);
       return deps.access.action({ type: 'send', convId: m.convId, body: m.body, clientMsgId: m.clientMsgId, ts: m.ts, ...(m.held && { held: true }) }, selected);
     },
   });
+  if (observer) observer.queues.send = () => sender.counts();
   // Page-minted id → the key of the bubble drawn for it, so the Worker's row takes that bubble's place.
   const minted = new Map<string, string>();
   // Bubble key → what was handed to the Worker under it, until the Worker answers (a failure keeps it for a retry).

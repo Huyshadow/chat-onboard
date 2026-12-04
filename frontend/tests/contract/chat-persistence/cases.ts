@@ -1,11 +1,15 @@
 // Framework-free conformance cases: they run under Vitest (SQLite and fake-indexeddb) and in a real browser page.
 // Where SQLite and IndexedDB disagree, SQLite is correct and the case or the adapter is wrong, never the DAL.
-import type { ConvState, StoredMessage, UnsentRow } from '@shared/domain/chat-domain';
+import type { ConvState, LogRow, StoredMessage, UnsentRow } from '@shared/domain/chat-domain';
 import type { ChatHistory, HistoryPage } from '@chat/application/history';
 import type { SyncStorage } from '@chat/application/sync-storage';
+import type { ReactionCache } from '@chat/application/reaction-cache';
 import { createPersistenceCoordinator, type AppendBatch, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type UnsentStorage } from '@chat/application/persistence';
 
 export type Store = ChatPersistence & ChatHistory & SyncStorage & UnsentStorage;
+
+/** Both stores (SQLite behind the DAL, IndexedDB) also keep the device's reaction cache; the react log cases use its log methods. */
+const reactions = (s: Store): Pick<ReactionCache, 'applyReactLog' | 'reactLastSeq'> => s as unknown as ReactionCache;
 
 export interface Check {
   equal(actual: unknown, expected: unknown, label: string): void;
@@ -743,95 +747,151 @@ export const CASES: Case[] = [
     },
   },
   {
-    name: 'C42 a newer rev replaces the message\'s whole reaction set (§8.8)',
+    name: 'C42 react log rows are added up per message: its counts, its rev (the seq of the last row) and the chat\'s cursor',
     async run(backend, check) {
       const s = await backend.open();
-      const saved = await s.applyUpdates({
-        messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1,
-        reactSets: [{ convId: 1, serverId: 1, rev: 1, rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }, { userId: 'carol', reactKey: 'like', count: 1 }] }],
-      });
-      check.equal(saved, [{ convId: 1, serverId: 1, rev: 1 }], 'the stored set is reported');
-      check.equal(await backend.reacts(1, 1), { rev: 1, rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }, { userId: 'carol', reactKey: 'like', count: 1 }] }, 'the first set is stored with its rev');
-      const again = await s.applyUpdates({ messages: [], syncedIds: new Map(), pts: 2, reactSets: [{ convId: 1, serverId: 1, rev: 2, rows: [{ userId: 'carol', reactKey: 'like', count: 3 }] }] });
-      check.equal(again, [{ convId: 1, serverId: 1, rev: 2 }], 'the newer one is reported');
-      check.equal(await (await backend.reopen()).load().then(() => backend.reacts(1, 1)), { rev: 2, rows: [{ userId: 'carol', reactKey: 'like', count: 3 }] }, 'alice\'s rows are gone: the set is replaced as a whole, and it survives a reopen');
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      check.equal(await backend.reacts(1, 1), { rev: 0, rows: [] }, 'a message carries no reactions: it starts with none');
+      const applied = await reactions(s).applyReactLog(1, [row(3, 'alice'), row(4, 'alice'), row(5, 'carol', 'like')], 5);
+      check.equal(applied, [{ conv: 1, serverId: 1, rev: 5, added: [] }], 'the message that moved is reported (nothing plays: not asked to)');
+      // Counts are totals (user ''); mine (bob) only when I am among the reactors.
+      check.equal(await backend.reacts(1, 1), { rev: 5, rows: [{ userId: '', reactKey: 'heart', count: 2 }, { userId: '', reactKey: 'like', count: 1 }] }, 'the rows are stored with the last seq as rev');
+      await reactions(s).applyReactLog(1, [clearRow(6, 'alice', 2)], 6);
+      const again = await backend.reopen();
+      check.equal(await backend.reacts(1, 1), { rev: 6, rows: [{ userId: '', reactKey: 'like', count: 1 }] }, 'the clear took alice\'s two taps down, and it survives a reopen');
+      check.equal(await reactions(again).reactLastSeq(1), 6, 'the chat\'s cursor is where the last page left it');
     },
   },
   {
-    name: 'C43 a react set that is not newer is skipped (the older event of a gap)',
+    name: 'C43 a log row that is not above the message\'s rev is skipped (a page replayed after a failed write or an overlapping pull)',
     async run(backend, check) {
       const s = await backend.open();
-      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1, reactSets: [{ convId: 1, serverId: 1, rev: 5, rows: [{ userId: 'alice', reactKey: 'heart', count: 1 }] }] });
-      const skipped = await s.applyUpdates({
-        messages: [], syncedIds: new Map(), pts: 3,
-        reactSets: [{ convId: 1, serverId: 1, rev: 5, rows: [{ userId: 'bob', reactKey: 'wow', count: 9 }] }, { convId: 1, serverId: 1, rev: 3, rows: [] }],
-      });
-      check.equal(skipped, [], 'nothing is reported as saved');
-      check.equal(await backend.reacts(1, 1), { rev: 5, rows: [{ userId: 'alice', reactKey: 'heart', count: 1 }] }, 'an equal or older rev changes nothing');
-      check.equal(await s.loadPts(), 3, 'the page itself still moved pts');
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      await reactions(s).applyReactLog(1, [row(5, 'alice')], 5);
+      const skipped = await reactions(s).applyReactLog(1, [row(5, 'bob', 'wow'), row(3, 'bob', 'wow'), row(5, 'alice')], 5);
+      check.equal(skipped, [], 'nothing moved');
+      check.equal(await backend.reacts(1, 1), { rev: 5, rows: [{ userId: '', reactKey: 'heart', count: 1 }] }, 'an equal or older seq changes nothing, so a replayed page does not double a count');
+      check.equal(await reactions(s).reactLastSeq(1), 5, 'and the cursor never goes down');
+      await reactions(s).applyReactLog(1, [], 2);
+      check.equal(await reactions(s).reactLastSeq(1), 5, 'not even by a page that says a lower seq');
     },
   },
   {
-    name: 'C44 a react set for a message that is not stored is skipped (F8)',
+    name: 'C44 a log row for a message that is not stored is skipped, and the cursor still moves',
     async run(backend, check) {
       const s = await backend.open();
-      const saved = await s.applyUpdates({
-        messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 2,
-        reactSets: [{ convId: 1, serverId: 9, rev: 1, rows: [{ userId: 'alice', reactKey: 'heart', count: 1 }] }, { convId: 2, serverId: 1, rev: 1, rows: [{ userId: 'alice', reactKey: 'heart', count: 1 }] }],
-      });
-      check.equal(saved, [], 'nothing was stored');
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 2 });
+      const saved = await reactions(s).applyReactLog(1, [row(2, 'alice', 'heart', 9), row(3, 'alice')], 3);
+      check.equal(saved.map((r) => r.serverId), [1], 'only the stored message was written');
       check.equal([await backend.reacts(1, 9), await backend.reacts(2, 1)], [null, null], 'no row for a message this device does not hold');
-      check.equal(await backend.reacts(1, 1), { rev: 0, rows: [] }, 'the stored message has no reactions');
+      check.equal(await reactions(s).reactLastSeq(1), 3, 'the page was read: the cursor moved past the row nobody could take');
     },
   },
   {
-    name: 'C45 a count below 1 is never stored; an empty set at a newer rev clears the message',
+    name: 'C45 a clear below 0 clamps to 0: a count below 1 is never stored',
     async run(backend, check) {
       const s = await backend.open();
-      await s.applyUpdates({
-        messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1,
-        reactSets: [{ convId: 1, serverId: 1, rev: 1, rows: [{ userId: 'alice', reactKey: 'heart', count: 1 }, { userId: 'bob', reactKey: 'like', count: 0 }] }],
-      });
-      check.equal(await backend.reacts(1, 1), { rev: 1, rows: [{ userId: 'alice', reactKey: 'heart', count: 1 }] }, 'the count 0 row is not stored');
-      await s.applyUpdates({ messages: [], syncedIds: new Map(), pts: 2, reactSets: [{ convId: 1, serverId: 1, rev: 2, rows: [] }] });
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      const applied = await reactions(s).applyReactLog(1, [row(1, 'alice'), clearRow(2, 'alice', 3)], 2);
+      check.equal(applied[0]?.mismatch, 1, 'the clear asked for more than the rows held: counted as a mismatch');
       check.equal(await backend.reacts(1, 1), { rev: 2, rows: [] }, 'the last react cleared: no rows, the rev moved');
     },
   },
   {
-    name: 'C46 too far and history replace the set with the row\'s reaction_rev (F8)',
+    name: 'C46 too far drops the reactions of a dropped chat and its cursor; history brings no reactions and does not move the cursor',
     async run(backend, check) {
       const s = await backend.open();
-      const heart = (count: number) => [{ userId: 'alice', reactKey: 'heart', count }];
-      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1, reactSets: [{ convId: 1, serverId: 1, rev: 1, rows: heart(1) }] });
-      // A history page carries rows and the revision: a newer one replaces the stored set, a new row stores its own.
-      await s.saveHistory(1, [{ ...msg(1, 1), reactionRev: 4, reactions: heart(4) }, { ...msg(1, 2), reactionRev: 2, reactions: heart(2) }], 1);
-      check.equal([await backend.reacts(1, 1), await backend.reacts(1, 2)], [{ rev: 4, rows: heart(4) }, { rev: 2, rows: heart(2) }], 'history replaced the old set and stored the new row\'s');
-      await s.saveHistory(1, [{ ...msg(1, 1), reactionRev: 3, reactions: heart(99) }], 1);
-      check.equal(await backend.reacts(1, 1), { rev: 4, rows: heart(4) }, 'an older history set is skipped');
-      // too_far: a chat whose head moved past synced_id loses its rows and their reactions; history brings them back.
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      await reactions(s).applyReactLog(1, [row(2, 'alice'), row(3, 'alice', 'heart', 5)], 3);
+      // History brings rows and no reactions. A copy of a stored row, or a new row, leaves the counts and the cursor alone.
+      await s.saveHistory(1, [msg(1, 1), msg(1, 7)], 1);
+      check.equal([await backend.reacts(1, 1), await reactions(s).reactLastSeq(1)], [{ rev: 2, rows: [{ userId: '', reactKey: 'heart', count: 1 }] }, 3], 'the stored row\'s counts and the cursor are as they were');
+      // too_far: a chat whose head moved past synced_id loses its rows and their reactions, and its cursor.
       await s.applyUpdates({ messages: [], syncedIds: new Map(), pts: 9, snapshot: true, heads: [{ convId: 1, lastServerId: 9, readId: 0 }] });
-      check.equal(await backend.reacts(1, 1), null, 'the reactions of a dropped row are gone with it');
-      await s.saveHistory(1, [{ ...msg(1, 8), reactionRev: 7, reactions: heart(7) }], 8);
-      check.equal(await (await backend.reopen()).load().then(() => backend.reacts(1, 8)), { rev: 7, rows: heart(7) }, 'history after too far stores the full set');
+      check.equal([await backend.reacts(1, 1), await reactions(s).reactLastSeq(1)], [null, 0], 'the reactions of a dropped row are gone with it, and the cursor with them');
     },
   },
   {
-    name: 'C47 react sets, messages and pts are one transaction: a failing write saves none of them',
+    name: 'C47 a log page\'s rows and the chat\'s cursor are one transaction: a failing write saves neither',
     async run(backend, check) {
       const s = await backend.open();
-      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1, reactSets: [{ convId: 1, serverId: 1, rev: 1, rows: [{ userId: 'alice', reactKey: 'heart', count: 1 }] }] });
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      await reactions(s).applyReactLog(1, [row(1, 'alice')], 1);
       backend.breakNextWrite();
       let refused = false;
       try {
-        await s.applyUpdates({
-          messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 5,
-          reactSets: [{ convId: 1, serverId: 1, rev: 2, rows: [{ userId: 'bob', reactKey: 'like', count: 2 }] }],
-        });
+        await reactions(s).applyReactLog(1, [row(2, 'bob', 'like')], 2);
       } catch { refused = true; }
       check.ok(refused, 'the broken page is refused');
       const again = await backend.reopen();
-      check.equal(await backend.reacts(1, 1), { rev: 1, rows: [{ userId: 'alice', reactKey: 'heart', count: 1 }] }, 'the set is as it was');
-      check.equal([await again.loadPts(), await backend.reacts(1, 2)], [1, null], 'pts and the new message are as they were');
+      check.equal(await backend.reacts(1, 1), { rev: 1, rows: [{ userId: '', reactKey: 'heart', count: 1 }] }, 'the counts are as they were');
+      check.equal(await reactions(again).reactLastSeq(1), 1, 'and so is the cursor');
+    },
+  },
+  {
+    name: 'C48 a log row for a message that is not stored yet is folded; the message stored later shows its count, at the cursor, with no pull',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      const applied = await reactions(s).applyReactLog(1, [row(2, 'alice', 'heart', 50), row(3, 'carol', 'heart', 50), row(4, 'alice', 'like', 1)], 4);
+      check.equal(applied.map((a) => a.serverId), [1], 'only the stored message is reported (an unknown one draws nothing and never animates)');
+      check.equal(await backend.reacts(1, 50), null, 'message 50 is not stored yet');
+      await s.saveHistory(1, [msg(1, 50)], 50);
+      check.equal(await backend.reacts(1, 50), { rev: 4, rows: [{ userId: '', reactKey: 'heart', count: 2 }] }, 'the count is there once the row is stored, at the cursor');
+      check.equal(await reactions(s).reactLastSeq(1), 4, 'the cursor did not move');
+      // The same page again changes nothing: not for the stored message and not for the one that was unknown.
+      await reactions(s).applyReactLog(1, [row(2, 'alice', 'heart', 50), row(3, 'carol', 'heart', 50), row(4, 'alice', 'like', 1)], 4);
+      check.equal(await backend.reacts(1, 50), { rev: 4, rows: [{ userId: '', reactKey: 'heart', count: 2 }] }, 'a replayed page does not double the count');
+      check.equal(await backend.reacts(1, 1), { rev: 4, rows: [{ userId: '', reactKey: 'like', count: 1 }] }, 'nor the stored message\'s');
+      // And rows that come after, for a message that now exists, add on top.
+      await reactions(s).applyReactLog(1, [row(5, 'alice', 'heart', 50)], 5);
+      check.equal(await backend.reacts(1, 50), { rev: 5, rows: [{ userId: '', reactKey: 'heart', count: 3 }] }, 'a later row adds');
+    },
+  },
+  {
+    name: 'C49 a message row stored for the first time starts at the chat\'s react cursor, by every way a row is stored',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      check.equal((await backend.reacts(1, 1))?.rev, 0, 'with no reactions the cursor is 0');
+      await reactions(s).applyReactLog(1, [row(7, 'alice')], 7);
+      await s.applyUpdates({ messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 2 });
+      check.equal((await backend.reacts(1, 2))?.rev, 7, 'a pushed or getDifference row');
+      await s.saveHistory(1, [msg(1, 3)], 3);
+      check.equal((await backend.reacts(1, 3))?.rev, 7, 'a history row');
+      await s.append(batch(1, [msg(1, 4)], 4, 9));
+      check.equal((await backend.reacts(1, 4))?.rev, 7, 'an appended row');
+      check.equal((await backend.reacts(1, 1))?.rev, 7, 'a row stored before keeps the rev its own rows gave it');
+      check.equal((await backend.reacts(2, 1)), null, 'another chat is untouched');
+      await s.applyUpdates({ messages: [msg(2, 1)], syncedIds: new Map([[2, 1]]), pts: 3 });
+      check.equal((await backend.reacts(2, 1))?.rev, 0, 'whose cursor is 0');
+      // A row of mine that was unsent and is turned sent starts there too.
+      await s.writeBatch([{ op: 'saveUnsent', row: { clientMsgId: '1700000000001', convId: 1, body: 'mine', ts: 1, status: 'pending', attempts: 0 } }]);
+      await reactions(s).applyReactLog(1, [row(9, 'alice')], 9);
+      await s.writeBatch([{ op: 'markSent', message: { ...msg(1, 8), sender: 'bob', clientMsgId: '1700000000001', senderDeviceId: backend.device } }]);
+      check.equal((await backend.reacts(1, 8))?.rev, 9, 'my own message turned sent by its ACK');
+    },
+  },
+  {
+    name: 'C50 who rows written for a message that was not stored are dropped when it is stored by somebody else, and kept when it is mine',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      await reactions(s).applyReactLog(1, [row(2, 'alice', 'heart', 60), row(3, 'alice', 'heart', 60), row(4, 'bob', 'heart', 60), row(5, 'alice', 'like', 61), row(6, 'carol', 'like', 61)], 6);
+      await s.saveHistory(1, [msg(1, 60), { ...msg(1, 61), sender: 'bob' }], 60);
+      // Somebody else's message: the aggregate and my own row stay, the others' who rows go.
+      check.equal(await backend.reacts(1, 60), { rev: 6, rows: [{ userId: '', reactKey: 'heart', count: 3 }, { userId: 'bob', reactKey: 'heart', count: 1 }] }, 'not mine: no who rows');
+      // My own message keeps them.
+      check.equal(await backend.reacts(1, 61), { rev: 6, rows: [{ userId: '', reactKey: 'like', count: 2 }, { userId: 'alice', reactKey: 'like', count: 1 }, { userId: 'carol', reactKey: 'like', count: 1 }] }, 'mine: who rows kept');
     },
   },
 ];
+
+/** A log row of chat 1, message `m`: an add (amount 1). */
+function row(seq: number, user: string, key = 'heart', m = 1): LogRow {
+  return { seq, msg: m, user, key, op: 'add', amount: 1, at: new Date(1_700_000_000_000 + seq * 1000).toISOString() };
+}
+
+function clearRow(seq: number, user: string, amount: number, key = 'heart', m = 1): LogRow {
+  return { seq, msg: m, user, key, op: 'clear', amount, at: new Date(1_700_000_000_000 + seq * 1000).toISOString() };
+}

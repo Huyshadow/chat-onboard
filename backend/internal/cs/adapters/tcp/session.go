@@ -102,6 +102,10 @@ type session struct {
 	syncPts   int64 // highest pts dropped for the pending SYNC_NEEDED
 	closed    bool  // set by close: nothing is queued and no timer is armed after it
 
+	// REACT_SIGNAL throttle state of the big groups this socket is in (react_signal.go).
+	sigMu sync.Mutex
+	sigs  map[int64]*signalState
+
 	// beforeTake is a test hook: flushUpdates calls it between the writer's wake-up and take, so a
 	// test can park the writer exactly there. nil in production.
 	beforeTake func()
@@ -125,6 +129,22 @@ func newSession(conn net.Conn, user, device string, v int, pts int64) *session {
 // cut the socket: the client reconnects and calls getDifference, and the messages are safe in the
 // Log. Dropping the connection is cheaper and more honest than buffering without limit.
 func (s *session) enqueue(typ proto.Type, v any) bool { return s.put(outFrame{typ: typ, v: v}) }
+
+// enqueueDroppable queues a best-effort frame (REACT_SIGNAL): when the outbox is full it is dropped
+// instead of cutting the client, because the next pull makes the same change known.
+func (s *session) enqueueDroppable(typ proto.Type, v any) bool {
+	select {
+	case <-s.done:
+		return false
+	default:
+	}
+	select {
+	case s.out <- outFrame{typ: typ, v: v}:
+		return true
+	default:
+		return false
+	}
+}
 
 // finish queues a last ERROR and closes the socket once it has been written. A plain enqueue then
 // close would race the writer and drop the frame the client needs to know why it was cut.
@@ -171,22 +191,20 @@ func (s *session) enqueueAckBatch(a proto.AckBatchMsg) {
 	}
 }
 
+// enqueueReactAck queues a REACT_ACK_BATCH, stamping ack_enqueued_ms with the CS's clock (react observability:
+// the core's server_ts says when the batch committed, this says when the CS handed the answer to the socket).
+// Like every ACK it is a control frame, never dropped for SYNC_NEEDED.
+func (s *session) enqueueReactAck(a proto.ReactAckBatchMsg) {
+	a.AckEnqueuedMs = time.Now().UnixMilli()
+	s.enqueue(proto.ReactAckBatch, a)
+}
+
 // enqueueReadAck queues a READ_ACK (v1/3) and then records its pts as the device's own, like
 // enqueueAckBatch: the reading device gets its read update in this frame, never as a push, so
 // the reorder buffer must not wait for it. A control frame: never dropped for SYNC_NEEDED (F5).
 func (s *session) enqueueReadAck(a proto.ReadAckMsg) {
 	s.enqueue(proto.ReadAck, a)
 	s.own(a.Pts, a.PtsCount)
-}
-
-// enqueueReactReadAck queues the READ_ACK of a REACT_READ (v9, R6) and then records the pts of each
-// item as the device's own, like enqueueReadAck: the reading device gets its react_read updates in
-// this frame, never as pushes. A control frame: never dropped for SYNC_NEEDED (F5).
-func (s *session) enqueueReactReadAck(a proto.ReactReadAck) {
-	s.enqueue(proto.ReadAck, proto.ReadAckMsg{React: &a})
-	for _, it := range a.Items {
-		s.own(it.Pts, it.PtsCount)
-	}
 }
 
 // own records that the device got the update at pts through its own ACK (the sending device gets
@@ -460,7 +478,15 @@ func (s *session) drainOut() bool {
 }
 
 // writeOut writes one control frame; false means the socket is closed (or closes after it).
+//
+// A REACT_SIGNAL is stamped with written_ms here, the last moment before the frame is encoded and written:
+// control frames wait in out as Go values and are only marshalled by write, so the stamp is a field set
+// on the value, not a second encoding. The frame was queued as a copy, so its enqueued_ms stays.
 func (s *session) writeOut(f outFrame) bool {
+	if sig, ok := f.v.(proto.ReactSignalMsg); ok && f.typ == proto.ReactSignal {
+		sig.WrittenMs = time.Now().UnixMilli()
+		f.v = sig
+	}
 	if !s.write(f.typ, f.v) {
 		return false
 	}
@@ -543,6 +569,7 @@ func (s *session) close() {
 		s.queue = nil
 		s.umu.Unlock()
 		s.cursors.Clear()
+		s.stopSignals()
 		s.conn.Close()
 	})
 }

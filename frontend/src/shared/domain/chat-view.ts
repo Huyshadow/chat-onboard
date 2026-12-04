@@ -1,7 +1,7 @@
-import type { ReactTap } from './chat-domain';
+import type { ReactOpWire } from './chat-domain';
 
 // The plain values of the reaction lane's hand-over with the chat process: the renderer's application imports them from here.
-export type { ReactEvent, ReactTap } from './chat-domain';
+export type { ReactAck, ReactEvent, ReactOpWire, ReactView } from './chat-domain';
 
 /** Plain view values shared by the browser bridge and its renderer; schemas conform to them, never the reverse. */
 export type ChatViewState = 'off' | 'offline' | 'connecting' | 'syncing' | 'online';
@@ -26,13 +26,20 @@ export interface ChatViewMessage {
   attachment: ChatViewAttachment | null;
   /** The message's reacts (multi-react): every member's taps per react, as the database has them (the Page adds its overlay). */
   reacts?: ChatViewReacts;
-  /** The revision of that stored set (`reaction_rev`), when above 0: my +1 overlay goes once it is saved (D1). */
+  /** The seq of the last react log row applied to this message (`reaction_rev`), when above 0: my +1 overlay goes once its ACK seq is reached (D1). */
   reactionRev?: number;
   /**
    * The composer's key for a send of mine, while the Worker still remembers it: the bubble drawn on Send, its saved
    * row and its sent row all carry it, so the page keeps one row for them instead of swapping it under the reader.
    */
   requestKey?: string;
+}
+
+/** The newest reaction by someone else on a message of mine in a chat: when (ms), who, and which react (its key). */
+export interface ReactLast {
+  at: number;
+  by: string;
+  emoji: string;
 }
 
 /**
@@ -50,11 +57,6 @@ export interface ChatViewReacts {
    * the pill is seen, then sends `markReactionPlayed`. Absent or null: nothing to play (history, or already played).
    */
   unplayed?: { reactKey: string; rev: number; effect?: 'big' } | null;
-  /**
-   * v1/5 (spec 6.6 C2/C3): a reaction by someone else on my message that is not read yet, at `rev`. The pill reports when it is
-   * seen (in view, window active): that is C4, and the READ goes out once (C6). Absent or null: nothing unread.
-   */
-  unread?: { rev: number } | null;
 }
 
 /** One other member's progress (G12): every message up to `deliveredId` is on a device of theirs, up to `readId` read at `readAt` (ms; null: never said). */
@@ -124,8 +126,8 @@ export interface ChatViewSnapshot {
   /** Unread messages by conversation id (JSON object keys), only the ones above zero: last seq minus read seq, as the
    * desktop counts them. Absent where the runtime keeps no read state. */
   unread?: Record<string, number>;
-  /** v1/5 (R8): my messages with a reaction not read yet, by conversation id (only above zero): the reaction badge. */
-  reactUnread?: Record<string, number>;
+  /** v12: the newest reaction by someone else on a message of mine, by conversation id: the chat list's reaction line and time. */
+  reactLast?: Record<string, ReactLast>;
   /** The react catalogue this device keeps, ordered by id; absent until the store has one (the picker then shows the seeded six). */
   reacts?: ChatViewReact[];
   /** v1/5: my custom react uploads still in flight or rejected; absent until the store has been read. */
@@ -146,10 +148,12 @@ export type ChatViewAction =
   | { type: 'sendFile'; convId: number; body: string; clientMsgId: string; ts: number; file: File }
   | { type: 'retry'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
-  /** v1/4: one REACT batch of the Page's sender lane (≤ 12 taps of one chat, tap order, ids kept on a resend). */
-  | { type: 'reactBatch'; convId: number; items: ReactTap[] }
-  /** v1/5: my READ of the reactions of my messages (`items` absent: every unread one of the chat, Mark all read). */
-  | { type: 'reactRead'; convId: number; items?: { serverId: number; rev: number }[] }
+  /** One REACT batch of the Page's sender lane (every merged op of one chat, tap order, ids and content kept on a resend). */
+  | { type: 'reactBatch'; convId: number; ops: ReactOpWire[] }
+  /** What the Page shows (open chats and the messages in view): the receiver pulls their reactions by rev. */
+  | { type: 'reactView'; active: number | null; open: number[]; visible: Record<number, number[]> }
+  /** The priority pull of a reconnect or app start: settles when it is done (the sender lane resends after it). */
+  | { type: 'reactPull' }
   /** The author saw the pill and its unplayed tap played (or could not): no play again until a newer tap. */
   | { type: 'markReactionPlayed'; convId: number; seq: number; rev: number }
   /** v1/5: a custom react from a picked file (SVG / Lottie JSON ≤ 10 MB) with its rendered still PNG. */

@@ -1,22 +1,47 @@
-import type { ConversationRecord, MemberRecord, MessageReacts, ReactRecord, ReactSaved, ReactUploadRecord } from '@shared/domain/chat-domain';
+import type { AppliedReact, ConversationRecord, LogRow, MemberRecord, MessageReacts, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
+import type { StoredReactRow } from '@shared/domain/react-state';
 
 /**
- * What a device keeps beside the v1 ERD tables: a message's stored reactions and played revision, member names and the
- * chat list for offline, and the react catalogue. Both storage adapters implement it. The reaction rows themselves are
- * written only by `SyncStorage.applyUpdates` / `saveHistory` (a full set at a newer rev, §8.8), never from here.
+ * What a device keeps beside the v1 ERD tables: a message's stored reactions and played seq, member names and the chat list for
+ * offline, and the react catalogue. Both storage adapters implement it. Reactions are written by `applyReactLog` only (the react log,
+ * protocol v11): a message row carries none and an ACK writes none.
  */
+export interface ReactionApplyOptions {
+  /** The server's `synced_at` of a scheduled sync (ms): `last_react_sync_at` moves to it in the same transaction. */
+  syncedAt?: number;
+  /** The emojis other members raised may animate (false: first pull of a chat, a replay, a scheduled sync). */
+  play?: boolean;
+}
+
 export interface ReactionCache {
   /** Null when the message is not stored. `playedRev` is always set. */
   messageReacts(convId: number, seq: number): Promise<MessageReacts | null>;
-  /** Raises the message's played revision to `rev` (never lowers it); a message that is not stored is a no-op. */
+  /** Raises the message's played seq to `rev` (never lowers it); a message that is not stored is a no-op. */
   markReactionPlayed(convId: number, seq: number, rev: number): Promise<void>;
   /**
-   * C4/C5 → C6 on this device (spec 6.6): my READ of a message's reactions (`reaction_seen_rev = max(old, rev)`) is written at
-   * once, the badge recounted, and the receiver state after it is returned (null when the message is not stored).
+   * The react log of one chat: `rows` (a page of GET /reacts/log) are folded per message (`foldLogRows`: a row at or below the
+   * message's `reaction_rev` is skipped, a message this device does not store is skipped) and written, `react_stale` of the messages
+   * that got rows is cleared, and the chat's cursor `react_last_seq` becomes max(old, `lastSeq`), all in ONE transaction. A row
+   * that cannot be stored rejects and writes nothing. Answers the messages whose state moved, with the emojis other members raised.
    */
-  markReactRead(convId: number, serverId: number, rev: number): Promise<ReactSaved | null>;
-  /** My messages of a chat with a reaction not read yet, with the rev to read (Mark all read). */
-  unreadReacts(convId: number): Promise<{ serverId: number; rev: number }[]>;
+  applyReactLog(conv: number, rows: LogRow[], lastSeq: number, opts?: ReactionApplyOptions): Promise<AppliedReact[]>;
+  /** The seq of the last log row applied for the chat (0: none yet). */
+  reactLastSeq(conv: number): Promise<number>;
+  /**
+   * RESYNC_REQUIRED: the server no longer keeps the rows between this device's cursor and its log start. The chat's messages
+   * become stale and the cursor moves to `logStartSeq - 1`.
+   */
+  markReactResync(conv: number, logStartSeq: number): Promise<void>;
+  /** The stored rows and seq of these messages (a message not stored is left out): the receiver folds a page in memory with them to draw before the write. */
+  reactStates(conv: number, serverIds: number[]): Promise<{ msg: number; rev: number; mine: boolean; rows: StoredReactRow[] }[]>;
+  /** SIGNALs for messages not on screen: stale until a pull brings their rows; a message not stored is skipped. */
+  markReactStale(conv: number, serverIds: number[]): Promise<void>;
+  /** The chat's stale messages with the rev held for each. */
+  staleReacts(conv: number): Promise<{ serverId: number; rev: number }[]>;
+  /** Chats due for the scheduled sync: never synced first, then the oldest, only those last synced more than 24 h ago. */
+  dueReactChats(now: number, limit: number): Promise<{ conv: number; lastReactSyncAt: number | null }[]>;
+  /** The stored `reaction_rev` (seq of the last applied log row) of each of these messages the device holds (a message it does not store is left out). */
+  knownRevs(conv: number, serverIds: number[]): Promise<{ msg: number; rev: number }[]>;
   upsertMembers(convId: number, rows: MemberRecord[]): Promise<void>;
   /** Ordered by userId. */
   members(convId: number): Promise<MemberRecord[]>;

@@ -10,6 +10,9 @@ import { createBlobSourceRegistry, type BlobSourceRegistry } from '../../../src/
 import type { ChatPersistence, OutboxEntry, PersistenceSnapshot } from '../../../src/chat/application/persistence';
 import { createSessionResources, type AttachmentWiring, type SessionUploadDeps } from '../../../src/chat/session-wiring';
 import { createLogger } from '../../../src/platform/logger';
+import type { ReactLogPort } from '../../../src/chat/application/react-pull';
+import type { LogPage, LogRow } from '../../../src/shared/domain/chat-domain';
+import { createFakeScheduler } from '../../helpers/fake-scheduler';
 import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 import { fakeDifference, memorySync } from '../../helpers/memory-sync';
@@ -254,5 +257,346 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
     for (const convId of asked) expect(t.posts).toContainEqual({ type: 'changed', convId });
     // A chat past the 20 still loads its newest page when opened.
     expect(await resources.history?.(3, false)).toEqual({ loaded: 1, more: false });
+  });
+});
+
+const logRow = (seq: number, msg = 10, key = '👍', user = 'alice'): LogRow => ({ seq, msg, user, key, op: 'add', amount: 1, at: '2026-12-03T10:00:00Z' });
+
+/** A react log API that answers every chat's log from `since` 0 with one row (seq 1 on message 10), and nothing after. */
+function fakeLog(rows: (since: number) => LogRow[] = (since) => (since === 0 ? [logRow(1)] : [])) {
+  const calls: { conv: number; since: number }[] = [];
+  const api: ReactLogPort = {
+    log: async (conv, since): Promise<LogPage> => {
+      calls.push({ conv, since });
+      const out = rows(since);
+      return { status: 'OK', rows: out, lastSeq: out.at(-1)?.seq ?? since, logStartSeq: 1, more: false };
+    },
+  };
+  return { api, calls };
+}
+
+/** A store with reactions: chat 7 was last synced 3 d ago. A catch-up that stamps moves it, like the real stores. */
+function reactionStore(NOW: number, over: { gate?: Promise<void> } = {}) {
+  const base = memoryStore();
+  const chats = new Map<number, number | null>([[7, NOW - 3 * 86_400_000]]);
+  const cursor = new Map<number, number>();
+  const writes: { conv: number; rows: LogRow[]; lastSeq: number; syncedAt?: number; play?: boolean }[] = [];
+  return {
+    store: Object.assign(base, {
+      ...(over.gate && { flush: async () => { await over.gate; return true; } }),
+      reacts: async () => [],
+      reactsRev: async () => 0,
+      upsertReacts: async () => undefined,
+      setReactStill: async () => false,
+      markReactionPlayed: async () => undefined,
+      markReactStale: async () => undefined,
+      knownRevs: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0 })),
+      staleReacts: async () => [],
+      reactStates: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0, mine: false, rows: [] })),
+      reactLastSeq: async (conv: number) => cursor.get(conv) ?? 0,
+      markReactResync: async () => undefined,
+      dueReactChats: async (now: number, limit: number) => [...chats].filter(([, at]) => at === null || at < now - 86_400_000).slice(0, limit).map(([conv, lastReactSyncAt]) => ({ conv, lastReactSyncAt })),
+      applyReactLog: async (conv: number, rows: LogRow[], lastSeq: number, opts?: { syncedAt?: number; play?: boolean }) => {
+        if (over.gate) await over.gate;
+        writes.push({ conv, rows, lastSeq, ...(opts?.syncedAt !== undefined && { syncedAt: opts.syncedAt }), ...(opts?.play !== undefined && { play: opts.play }) });
+        if (opts?.syncedAt !== undefined) chats.set(conv, opts.syncedAt);
+        cursor.set(conv, Math.max(cursor.get(conv) ?? 0, lastSeq));
+        return rows.length === 0 ? [] : [{ conv, serverId: rows[0]!.msg, rev: lastSeq, added: opts?.play ? [rows[0]!.key] : [] }];
+      },
+    }),
+    writes, cursor,
+  };
+}
+
+describe('session wiring: the scheduled reaction sync (spec §6)', () => {
+  const NOW = Date.parse('2026-12-02T12:00:00Z');
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  async function session(allowed?: () => boolean) {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    const { store, writes } = reactionStore(NOW);
+    const log = fakeLog();
+    const posts: { type: string }[] = [];
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReactLog: () => log.api,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      log: createLogger([]),
+      post: (m) => posts.push(m as { type: string }),
+      schedule: clock.schedule,
+      now: () => NOW + clock.now(),
+      ...(allowed && { reactSyncAllowed: allowed }),
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    const online = async () => {
+      client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+      client.engine.onConnected();
+      await settle();
+    };
+    return { clock, calls: log.calls, writes, posts, resources, online, client: () => client };
+  }
+
+  it('30 s after start, online: a due chat is caught up from its cursor, stamped with this device\'s clock in the last page\'s write, and the Page hears it', async () => {
+    const t = await session();
+    await t.online();
+    t.clock.advance(29_999);
+    await settle();
+    expect(t.calls).toEqual([]);
+    t.clock.advance(1);
+    await settle();
+    expect(t.calls).toEqual([{ conv: 7, since: 0 }]);
+    expect(t.writes).toEqual([{ conv: 7, rows: [logRow(1)], lastSeq: 1, syncedAt: NOW + 30_000, play: false }]);
+    expect(t.posts.some((p) => p.type === 'reactEvent')).toBe(true);
+  });
+
+  it('an OK REACT ACK goes to the window at once as it came and writes nothing; the chat on screen is pulled until its cursor reaches the ACK seq', async () => {
+    const t = await session();
+    await t.online();
+    t.resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    t.calls.length = 0;
+    t.writes.length = 0;
+    t.posts.length = 0;
+    t.client().engine.handle(FrameType.ReactAckBatch, { conv: 7, ids: ['r1'], status: 'OK', seqs: [{ clientReactId: 'r1', seq: 1 }], rejected: undefined });
+    const kinds = () => t.posts.map((p) => (p.type === 'reactEvent' ? `reactEvent:${(p as unknown as { event: { type: string } }).event.type}` : p.type));
+    // The ACK itself changes nothing in the store: it is posted before any pull answers.
+    expect(kinds()[0]).toBe('reactEvent:ack');
+    expect(t.writes).toEqual([]);
+    t.clock.advance(100); // a chat's next request is at least 100 ms after the last one
+    await settle();
+    // The pull it triggered: the log from the cursor (the open pull already took row 1, so the cursor is there).
+    expect(t.calls.length).toBeGreaterThanOrEqual(1);
+    expect(t.calls[0]).toEqual({ conv: 7, since: 1 });
+  });
+
+  it('an ACK that names no seq (everything was rejected) starts no pull', async () => {
+    const t = await session();
+    await t.online();
+    t.resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    t.calls.length = 0;
+    t.client().engine.handle(FrameType.ReactAckBatch, { conv: 7, ids: ['r1'], status: 'OK', seqs: [], rejected: [{ client_react_id: 'r1', code: 'unknown_message' }] });
+    t.clock.advance(100);
+    await settle();
+    expect(t.calls).toEqual([]);
+  });
+
+  it('offline at the first run: nothing is asked; the next run (10 min) is', async () => {
+    const t = await session();
+    t.clock.advance(30_000);
+    await settle();
+    expect(t.calls).toEqual([]);
+    await t.online();
+    t.clock.advance(600_000);
+    await settle();
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it('the platform can hold it back (background, low power, metered)', async () => {
+    let allowed = false;
+    const t = await session(() => allowed);
+    await t.online();
+    t.clock.advance(30_000);
+    await settle();
+    expect(t.calls).toEqual([]);
+    allowed = true;
+    t.clock.advance(600_000);
+    await settle();
+    expect(t.calls).toHaveLength(1);
+  });
+
+  it('halt stops it', async () => {
+    const t = await session();
+    await t.online();
+    t.resources.halt();
+    t.clock.advance(30_000 + 600_000);
+    await settle();
+    expect(t.calls).toEqual([]);
+  });
+});
+
+describe('session wiring: a pull asks the catalogue for the emoji it brings', () => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  it('an emoji that only a log page brings reaches catalogue.need', async () => {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    const { store } = reactionStore(0);
+    const byKey = vi.fn(async () => null);
+    const log = fakeLog((since) => (since === 0 ? [logRow(1, 10, '🆕')] : []));
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey, still: async () => '' }),
+      createReactLog: () => log.api,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      log: createLogger([]),
+      post: () => undefined,
+      schedule: clock.schedule,
+      now: () => 0,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    client.engine.onConnected();
+    await settle();
+    // The Page shows chat 7 with message 10: the receiver pulls its log, and the store keeps what comes back.
+    resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    expect(byKey).toHaveBeenCalledWith('🆕');
+  });
+});
+
+describe('session wiring: a pull draws before it saves', () => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  it('posts the folded state at once; the saved event and the re-read wait for the write', async () => {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    let release!: () => void;
+    const written = new Promise<void>((resolve) => { release = resolve; });
+    const { store } = reactionStore(0, { gate: written });
+    const log = fakeLog();
+    const posts: { type: string; event?: { type: string } }[] = [];
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '' }),
+      createReactLog: () => log.api,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      log: createLogger([]),
+      post: (m) => posts.push(m as never),
+      schedule: clock.schedule,
+      now: () => 0,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    client.engine.onConnected();
+    await settle();
+    resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    const reactEvents = () => posts.filter((p) => p.type === 'reactEvent' && p.event?.type !== 'caughtUp');
+    expect(reactEvents()).toEqual([{ type: 'reactEvent', event: { type: 'reactsPulled', conv: 7, msgs: [{ msg: 10, rev: 1, rows: [{ userId: '', reactKey: '👍', count: 1 }] }] } }]);
+    expect(posts.filter((p) => p.type === 'changed')).toEqual([]);
+    release();
+    await settle();
+    expect(reactEvents().map((p) => p.event!.type)).toEqual(['reactsPulled', 'reactsApplied']);
+    expect(posts.filter((p) => p.type === 'changed')).toEqual([{ type: 'changed', convId: 7 }]);
+  });
+});
+
+describe('the observe rows of a session (storage side)', () => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  async function observed(over: Record<string, unknown> = {}) {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    const pushed: { event: string; [k: string]: unknown }[] = [];
+    const sink = { push: (e: { event: string }) => { pushed.push(e as never); }, flush: async () => undefined, flushNow: () => undefined, dispose: async () => undefined, buffered: () => 0 };
+    const { store: base } = reactionStore(0);
+    const store = Object.assign(base, { writeQueueStats: () => ({ depth: 4, oldest_ms: 55 }), ...over });
+    const log = fakeLog();
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '' }),
+      createReactLog: () => log.api,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      observe: {},
+      createObserveSink: () => sink as never,
+      log: createLogger([]),
+      post: () => undefined,
+      schedule: clock.schedule,
+      now: () => 0,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    client.engine.onConnected();
+    await settle();
+    return { resources, clock, pushed };
+  }
+
+  it('a view pull: apply.batch names the writer queue depth', async () => {
+    const t = await observed();
+    t.resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
+    await settle();
+    expect(t.pushed.find((e) => e.event === 'apply.batch')).toMatchObject({ conv_id: 7, n_msgs: 1, queue_depth: 4 });
+  });
+
+  it('once a second: perf.sample {dal_q} from the store\'s writer queue, until the session halts', async () => {
+    const t = await observed();
+    t.clock.advance(1000);
+    expect(t.pushed.filter((e) => e.event === 'perf.sample')).toMatchObject([{ dal_q: { depth: 4, oldest_ms: 55 } }]);
+    t.resources.halt();
+    t.clock.advance(5000);
+    expect(t.pushed.filter((e) => e.event === 'perf.sample')).toHaveLength(1);
+  });
+
+  it('a store with no writer queue to read gives no dal_q row (and queue_depth 0)', async () => {
+    const t = await observed({ writeQueueStats: undefined });
+    t.clock.advance(1000);
+    expect(t.pushed.filter((e) => e.event === 'perf.sample')).toEqual([]);
+  });
+});
+
+describe('the observe sink of a session', () => {
+  async function session(observe: boolean) {
+    const sink = { push: vi.fn(), flush: vi.fn(async () => undefined), flushNow: vi.fn(), dispose: vi.fn(async () => undefined), buffered: () => 0 };
+    const made = vi.fn(() => sink);
+    const opener = createSessionResources({
+      openStore: async () => memoryStore(),
+      createDifference: () => fakeDifference(),
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: () => ({ start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true }),
+      ...(observe && { observe: {}, createObserveSink: made }),
+      log: createLogger([() => undefined]),
+      post: () => undefined,
+      schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
+      now: Date.now,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    return { resources, sink, made };
+  }
+
+  it('is flushed and disposed when the session ends, so the events of its last second reach the collector', async () => {
+    const { resources, sink, made } = await session(true);
+    expect(made).toHaveBeenCalledTimes(1);
+    resources.start();
+    resources.halt();
+    expect(sink.dispose).not.toHaveBeenCalled();
+    resources.dispose();
+    expect(sink.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not built when observing is off', async () => {
+    const { resources, made } = await session(false);
+    resources.dispose();
+    expect(made).not.toHaveBeenCalled();
   });
 });

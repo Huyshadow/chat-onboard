@@ -1,6 +1,6 @@
-// The device's reaction cache (v10): what each message stores beside its set, member names, the chat list and the react
-// catalogue. The same cases run against SQLite, IndexedDB and the desktop DAL. The reaction rows themselves are written by
-// applyUpdates / saveHistory (cases C42-C47).
+// The device's reaction cache (react log, v13): each message's counts as the sum of its react log rows, the chat's cursor
+// (react_last_seq), member names, the chat list and the react catalogue. The same cases run against SQLite, IndexedDB and the
+// desktop DAL. The reaction rows are written by applyReactLog only: a message row carries none.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +16,7 @@ import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-stor
 import { openIndexedDbStore, type IndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
-import type { ConversationRecord, ReactRecord, ReactSet, ReactUploadRecord, StoredMessage } from '../../../src/shared/domain/chat-domain';
+import type { ConversationRecord, LogRow, ReactRecord, ReactUploadRecord, StoredMessage } from '../../../src/shared/domain/chat-domain';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import { batch, msg } from './cases';
 
@@ -24,8 +24,8 @@ interface Harness {
   store: ReactionCache;
   /** Stores messages and the conv's cursor through the existing append path. */
   append(convId: number, messages: StoredMessage[], cursor: number): Promise<void>;
-  /** Stores full reaction sets through applyUpdates (the one writer, §8.8). */
-  applySets(sets: ReactSet[]): Promise<void>;
+  /** One history page (G7) through saveHistory: what a store does with a message it did not have. */
+  history(convId: number, messages: StoredMessage[], historyFrom: number): Promise<void>;
   reopen(): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -36,7 +36,7 @@ function sqlite(): Harness & { file: string } {
   const dir = mkdtempSync(join(tmpdir(), 'chat-reactions-'));
   const file = join(dir, 'chat.db');
   const key = randomBytes(32);
-  let db: ChatDatabase = openChatDatabase({ file, key, log });
+  let db: ChatDatabase = openChatDatabase({ file, key, log, account: { userId: 'bob', deviceId: 'd1' } });
   const store: ReactionCache = {
     messageReacts: async (c, s) => db.reactions.messageReacts(c, s),
     upsertMembers: async (c, rows) => db.reactions.upsertMembers(c, rows),
@@ -53,8 +53,14 @@ function sqlite(): Harness & { file: string } {
     deleteReactUpload: async (id) => db.reactions.deleteReactUpload(id),
     finishReactUpload: async (id, react) => db.reactions.finishReactUpload(id, react),
     markReactionPlayed: async (c, s, rev) => db.reactions.markReactionPlayed(c, s, rev),
-    markReactRead: async (c, s, rev) => db.markReactRead(c, s, rev),
-    unreadReacts: async (c) => db.unreadReacts(c),
+    applyReactLog: async (c, rows, last, opts) => db.reactions.applyReactLog(c, rows, last, opts),
+    reactLastSeq: async (c) => db.reactions.reactLastSeq(c),
+    markReactResync: async (c, start) => db.reactions.markReactResync(c, start),
+    reactStates: async (c, ids) => db.reactions.reactStates(c, ids),
+    markReactStale: async (c, items) => db.reactions.markReactStale(c, items),
+    staleReacts: async (c) => db.reactions.staleReacts(c),
+    dueReactChats: async (now, limit) => db.reactions.dueReactChats(now, limit),
+    knownRevs: async (c, ids) => db.reactions.knownRevs(c, ids),
   };
   return {
     file,
@@ -62,12 +68,12 @@ function sqlite(): Harness & { file: string } {
     async append(convId, messages, cursor) {
       db.appendPage({ convId, messages, meta: { convId, cursor, lastSeq: Math.max(cursor, ...messages.map((m) => m.serverId)), readSeq: 0 } });
     },
-    async applySets(sets) {
-      db.applyUpdates({ messages: [], syncedIds: new Map(), pts: 1, reactSets: sets });
+    async history(convId, messages, historyFrom) {
+      db.saveHistory(convId, messages, historyFrom);
     },
     async reopen() {
       db.close();
-      db = openChatDatabase({ file, key, log });
+      db = openChatDatabase({ file, key, log, account: { userId: 'bob', deviceId: 'd1' } });
     },
     async dispose() {
       db.close();
@@ -78,7 +84,7 @@ function sqlite(): Harness & { file: string } {
 
 async function indexeddb(): Promise<Harness> {
   const idb = new IDBFactory();
-  const open = () => openIndexedDbStore({ idb, keyRange: IDBKeyRange, dbName: 'chat-reactions', sources: createBlobSourceRegistry(), log });
+  const open = () => openIndexedDbStore({ idb, keyRange: IDBKeyRange, dbName: 'chat-reactions', sources: createBlobSourceRegistry(), log, account: { userId: 'bob', deviceId: 'd1' } });
   let current: IndexedDbStore = await open();
   const store: ReactionCache = {
     messageReacts: (c, s) => current.messageReacts(c, s),
@@ -96,16 +102,22 @@ async function indexeddb(): Promise<Harness> {
     deleteReactUpload: (id) => current.deleteReactUpload(id),
     finishReactUpload: (id, react) => current.finishReactUpload(id, react),
     markReactionPlayed: (c, s, rev) => current.markReactionPlayed(c, s, rev),
-    markReactRead: (c, s, rev) => current.markReactRead(c, s, rev),
-    unreadReacts: (c) => current.unreadReacts(c),
+    applyReactLog: (c, rows, last, opts) => current.applyReactLog(c, rows, last, opts),
+    reactLastSeq: (c) => current.reactLastSeq(c),
+    markReactResync: (c, start) => current.markReactResync(c, start),
+    reactStates: (c, ids) => current.reactStates(c, ids),
+    markReactStale: (c, items) => current.markReactStale(c, items),
+    staleReacts: (c) => current.staleReacts(c),
+    dueReactChats: (now, limit) => current.dueReactChats(now, limit),
+    knownRevs: (c, ids) => current.knownRevs(c, ids),
   };
   return {
     store,
     async append(convId, messages, cursor) {
       expect((await current.append(batch(convId, messages, cursor))).ok).toBe(true);
     },
-    async applySets(sets) {
-      await current.applyUpdates({ messages: [], syncedIds: new Map(), pts: 1, reactSets: sets });
+    async history(convId, messages, historyFrom) {
+      await current.saveHistory(convId, messages, historyFrom);
     },
     async reopen() {
       current.close();
@@ -143,16 +155,22 @@ async function dal(): Promise<Harness> {
     deleteReactUpload: (id) => reaction().deleteReactUpload(id),
     finishReactUpload: (id, react) => reaction().finishReactUpload(id, react),
     markReactionPlayed: (c, s, rev) => reaction().markReactionPlayed(c, s, rev),
-    markReactRead: (c, s, rev) => reaction().markReactRead(c, s, rev),
-    unreadReacts: (c) => reaction().unreadReacts(c),
+    applyReactLog: (c, rows, last, opts) => reaction().applyReactLog(c, rows, last, opts),
+    reactLastSeq: (c) => reaction().reactLastSeq(c),
+    markReactResync: (c, start) => reaction().markReactResync(c, start),
+    reactStates: (c, ids) => reaction().reactStates(c, ids),
+    markReactStale: (c, items) => reaction().markReactStale(c, items),
+    staleReacts: (c) => reaction().staleReacts(c),
+    dueReactChats: (now, limit) => reaction().dueReactChats(now, limit),
+    knownRevs: (c, ids) => reaction().knownRevs(c, ids),
   };
   return {
     store,
     async append(convId, messages, cursor) {
       expect((await current.append(batch(convId, messages, cursor))).ok).toBe(true);
     },
-    async applySets(sets) {
-      await current.applyUpdates({ messages: [], syncedIds: new Map(), pts: 1, reactSets: sets });
+    async history(convId, messages, historyFrom) {
+      await current.saveHistory(convId, messages, historyFrom);
     },
     async reopen() {
       await current.flush();
@@ -209,43 +227,38 @@ describe.each([
     return h;
   };
 
-  const heart = (count: number) => [{ userId: 'tom', reactKey: 'heart', count }];
+  // A log row of chat 1, message `m` (default 42), at seq `seq`; `at` is the time the row's `reacted_at` is made from.
+  const at = (n: number) => new Date(Date.UTC(2026, 11, 3, 10, 0, n)).toISOString();
+  const add = (seq: number, user: string, key = 'heart', m = 42): LogRow => ({ seq, msg: m, user, key, op: 'add', amount: 1, at: at(seq) });
+  const clear = (seq: number, user: string, amount: number, key = 'heart', m = 42): LogRow => ({ seq, msg: m, user, key, op: 'clear', amount, at: at(seq) });
+  const other = (seq: number) => msg(1, seq);
+  const mineMsg = (seq: number): StoredMessage => ({ ...msg(1, seq), sender: 'bob' });
+  const byKey = (a: { userId: string; reactKey: string }, b: { userId: string; reactKey: string }) =>
+    (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : a.reactKey < b.reactKey ? -1 : a.reactKey > b.reactKey ? 1 : 0);
 
-  it('a stored message starts with no reactions; its set and rev come from applyUpdates and survive reopen and the message arriving again', async () => {
+  it('a stored message starts with no reactions; the log rows give its counts and rev, which survive reopen and the message arriving again', async () => {
     const h = await setup();
     await h.append(1, [msg(1, 42)], 42);
     expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, playedRev: 0 });
-    await h.applySets([{ convId: 1, serverId: 42, rev: 4, rows: [{ userId: 'tom', reactKey: 'heart', count: 7 }, { userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'laugh', count: 1 }] }]);
+    const rows = [add(3, 'tom'), add(4, 'tom'), add(5, 'tom'), add(6, 'huy'), add(7, 'tom', 'laugh'), add(9, 'bob')];
+    await h.store.applyReactLog(1, rows, 9);
     await h.append(1, [msg(1, 42)], 42);
     await h.reopen();
+    // Totals (user ''), and mine (bob) when I am among the reactors.
     expect(await h.store.messageReacts(1, 42)).toEqual({
-      rows: [{ userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'heart', count: 7 }, { userId: 'tom', reactKey: 'laugh', count: 1 }],
-      reactionRev: 4,
+      rows: [{ userId: '', reactKey: 'heart', count: 5 }, { userId: '', reactKey: 'laugh', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 }].sort(byKey),
+      reactionRev: 9,
       playedRev: 0,
     });
     expect(await h.store.messageReacts(1, 99)).toBeNull();
   });
 
-  // reaction_played_rev: the revision the receiver has already played. A message's first copy sets it to the
-  // reaction revision it arrived with, so reactions that were already there never play.
-  const wire = (seq: number, reactionRev: number): StoredMessage => ({ ...msg(1, seq), reactionRev });
-
-  it('first insert sets playedRev to its reactionRev', async () => {
+  // reaction_played_rev: the seq the receiver has already played.
+  it('a message is stored with playedRev 0, whatever arrives again', async () => {
     const h = await setup();
-    await h.append(1, [wire(42, 4), msg(1, 43)], 43);
-    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [], reactionRev: 0, playedRev: 4 });
-    expect((await h.store.messageReacts(1, 43))?.playedRev).toBe(0); // a message I sent starts at 0
-    await h.reopen();
-    expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(4);
-  });
-
-  it('re-insert does not move playedRev', async () => {
-    const h = await setup();
-    await h.append(1, [wire(42, 4)], 42);
-    await h.append(1, [wire(42, 9)], 42);
-    expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(4);
+    await h.append(1, [msg(1, 42)], 42);
     await h.store.markReactionPlayed(1, 42, 6);
-    await h.append(1, [wire(42, 2)], 42);
+    await h.append(1, [msg(1, 42)], 42);
     expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(6);
   });
 
@@ -269,13 +282,13 @@ describe.each([
     expect((await h.store.messageReacts(1, 42))?.playedRev).toBe(0);
   });
 
-  it('messageReacts returns playedRev alongside the set, untouched by a newer set', async () => {
+  it('messageReacts returns playedRev alongside the counts, untouched by newer rows', async () => {
     const h = await setup();
-    await h.append(1, [wire(42, 3)], 42);
-    await h.applySets([{ convId: 1, serverId: 42, rev: 5, rows: heart(1) }]);
-    await h.applySets([{ convId: 1, serverId: 42, rev: 6, rows: heart(2) }]);
+    await h.append(1, [other(42)], 42);
+    await h.store.applyReactLog(1, [add(5, 'tom')], 5);
+    await h.store.applyReactLog(1, [add(6, 'tom')], 6);
     await h.store.markReactionPlayed(1, 42, 5);
-    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: heart(2), reactionRev: 6, playedRev: 5 });
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 2 }], reactionRev: 6, playedRev: 5 });
   });
 
   it('rejects an invalid played revision', async () => {
@@ -283,6 +296,189 @@ describe.each([
     await h.append(1, [msg(1, 42)], 42);
     await expect(h.store.markReactionPlayed(1, 42, -1)).rejects.toThrow();
     await expect(h.store.markReactionPlayed(1, 42, 1.5)).rejects.toThrow();
+  });
+
+  // ---- applyReactLog: one rule for every page of the log ----
+
+  it('applyReactLog of two pages is one fold: the same counts and rev as all the rows at once, and the cursor is where the last page left it', async () => {
+    const all = [add(1, 'tom'), add(2, 'bob'), add(3, 'tom', 'laugh'), clear(4, 'tom', 1), add(5, 'huy'), add(6, 'bob'), clear(7, 'bob', 1)];
+    const paged = await setup();
+    await paged.append(1, [other(42)], 42);
+    await paged.store.applyReactLog(1, all.slice(0, 3), 3);
+    await paged.store.applyReactLog(1, all.slice(3), 7);
+    const whole = await setup();
+    await whole.append(1, [other(42)], 42);
+    await whole.store.applyReactLog(1, all, 7);
+    expect(await paged.store.messageReacts(1, 42)).toEqual(await whole.store.messageReacts(1, 42));
+    expect((await paged.store.messageReacts(1, 42))?.rows).toEqual([
+      { userId: '', reactKey: 'heart', count: 2 }, { userId: '', reactKey: 'laugh', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 },
+    ].sort(byKey));
+    expect(await paged.store.reactLastSeq(1)).toBe(7);
+    await paged.reopen();
+    expect(await paged.store.reactLastSeq(1)).toBe(7);
+    expect((await paged.store.messageReacts(1, 42))?.reactionRev).toBe(7);
+  });
+
+  it('react_last_seq never goes down, and a page applied twice changes nothing (seq <= reaction_rev is skipped)', async () => {
+    const h = await setup();
+    await h.append(1, [other(42)], 42);
+    expect(await h.store.reactLastSeq(1)).toBe(0);
+    const page = [add(10, 'tom'), add(11, 'tom')];
+    await h.store.applyReactLog(1, page, 11);
+    const before = await h.store.messageReacts(1, 42);
+    expect(await h.store.applyReactLog(1, page, 11)).toEqual([]);
+    expect(await h.store.applyReactLog(1, [add(5, 'huy')], 5)).toEqual([]);
+    expect(await h.store.reactLastSeq(1)).toBe(11);
+    expect(await h.store.messageReacts(1, 42)).toEqual(before);
+  });
+
+  it('applyReactLog skips a message this device does not store and applies the rest of the page; the cursor still moves', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), other(44)], 44);
+    const applied = await h.store.applyReactLog(1, [add(2, 'tom', 'heart', 42), add(3, 'tom', 'heart', 43), add(4, 'tom', 'fire', 44)], 4);
+    expect(applied.map((a) => a.serverId)).toEqual([42, 44]);
+    expect(await h.store.messageReacts(1, 43)).toBeNull();
+    expect((await h.store.messageReacts(1, 44))?.reactionRev).toBe(4);
+    expect(await h.store.reactLastSeq(1)).toBe(4);
+  });
+
+  it('who rows only on my own messages, with reacted_at from the row, and a clear takes them down', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), mineMsg(43)], 43);
+    const rows = (m: number) => [add(1, 'alice', 'heart', m), add(2, 'alice', 'heart', m), add(3, 'bob', 'heart', m)];
+    await h.store.applyReactLog(1, [...rows(42), ...rows(43).map((r) => ({ ...r, seq: r.seq + 10 }))], 13);
+    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 3 }, { userId: 'bob', reactKey: 'heart', count: 1 }]);
+    expect((await h.store.messageReacts(1, 43))?.rows).toEqual([
+      { userId: '', reactKey: 'heart', count: 3 }, { userId: 'alice', reactKey: 'heart', count: 2 }, { userId: 'bob', reactKey: 'heart', count: 1 },
+    ]);
+    await h.store.applyReactLog(1, [clear(14, 'alice', 2, 'heart', 43)], 14);
+    expect((await h.store.messageReacts(1, 43))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 }]);
+  });
+
+  it('a clear below 0 clamps to 0 (a count never goes negative), and a row that cannot be stored writes nothing, not even the cursor', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), other(43)], 43);
+    const applied = await h.store.applyReactLog(1, [add(1, 'tom'), clear(2, 'tom', 3)], 2);
+    expect(applied).toMatchObject([{ serverId: 42, rev: 2, added: [], mismatch: 1 }]);
+    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([]);
+    await expect(h.store.applyReactLog(1, [add(3, 'tom', 'heart', 42), { ...add(4, 'tom', 'heart', 43), amount: -1 }], 4)).rejects.toThrow();
+    expect((await h.store.messageReacts(1, 42))?.reactionRev).toBe(2);
+    expect(await h.store.reactLastSeq(1)).toBe(2);
+  });
+
+  it('sets last_react_sync_at in the same transaction as the rows and the cursor', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), other(43)], 43);
+    await expect(h.store.applyReactLog(1, [add(2, 'tom', 'heart', 42), { ...add(3, 'tom', 'heart', 43), key: '' }], 3, { syncedAt: 1_700_000_000_000 })).rejects.toThrow();
+    expect((await h.store.messageReacts(1, 42))?.reactionRev).toBe(0);
+    expect(await h.store.reactLastSeq(1)).toBe(0);
+    expect(await h.store.dueReactChats(1_800_000_000_000, 10)).toEqual([{ conv: 1, lastReactSyncAt: null }]);
+    await h.store.applyReactLog(1, [add(2, 'tom')], 2, { syncedAt: 1_700_000_000_000 });
+    expect(await h.store.dueReactChats(1_800_000_000_000, 10)).toEqual([{ conv: 1, lastReactSyncAt: 1_700_000_000_000 }]);
+    await h.reopen();
+    expect(await h.store.dueReactChats(1_800_000_000_000, 10)).toEqual([{ conv: 1, lastReactSyncAt: 1_700_000_000_000 }]);
+  });
+
+  it('returns added emojis only when asked to play: a count others raised, nothing for a clear, my own tap or a seq already played', async () => {
+    const h = await setup();
+    await h.append(1, [other(42)], 42);
+    // Not asked to play (the first pull of a chat): nothing animates.
+    expect(await h.store.applyReactLog(1, [add(1, 'tom', '👍')], 1)).toEqual([{ conv: 1, serverId: 42, rev: 1, added: [] }]);
+    expect(await h.store.applyReactLog(1, [add(2, 'tom', '👍')], 2, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 2, added: ['👍'] }]);
+    expect(await h.store.applyReactLog(1, [add(3, 'tom', '😂')], 3, { play: true })).toMatchObject([{ added: ['😂'] }]);
+    expect(await h.store.applyReactLog(1, [clear(4, 'tom', 2, '👍')], 4, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 4, added: [] }]);
+    // My own tap draws itself: it never plays from the log.
+    expect(await h.store.applyReactLog(1, [add(5, 'bob', '👍')], 5, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 5, added: [] }]);
+    await h.store.markReactionPlayed(1, 42, 9);
+    expect(await h.store.applyReactLog(1, [add(8, 'tom', '👍')], 8, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 8, added: [] }]);
+  });
+
+  it('markReactStale marks only the messages the device holds; marking twice is one mark; applyReactLog clears react_stale of what it applies', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), mineMsg(43), mineMsg(44)], 44);
+    await h.store.applyReactLog(1, [add(1, 'tom', 'heart', 43), add(2, 'tom', 'heart', 44)], 2);
+    await h.store.markReactStale(1, [42, 43, 44, 99]);
+    expect(await h.store.staleReacts(1)).toEqual([{ serverId: 42, rev: 0 }, { serverId: 43, rev: 1 }, { serverId: 44, rev: 2 }]);
+    await h.store.markReactStale(1, [43]);
+    expect(await h.store.staleReacts(1)).toEqual([{ serverId: 42, rev: 0 }, { serverId: 43, rev: 1 }, { serverId: 44, rev: 2 }]);
+    await h.store.applyReactLog(1, [add(3, 'tom', 'heart', 43)], 3);
+    expect((await h.store.staleReacts(1)).map((r) => r.serverId)).toEqual([42, 44]);
+  });
+
+  it('markReactResync marks the chat\'s messages stale and moves the cursor to log_start_seq - 1; the next page folds on top of what is held', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), mineMsg(43)], 43);
+    await h.append(2, [msg(2, 7)], 7);
+    await h.store.applyReactLog(1, [add(1, 'tom', 'heart', 42), add(2, 'tom', 'heart', 43)], 2);
+    await h.store.markReactStale(1, [43]);
+    await h.store.markReactResync(1, 100);
+    expect(await h.store.reactLastSeq(1)).toBe(99);
+    expect(await h.store.staleReacts(1)).toEqual([{ serverId: 42, rev: 1 }, { serverId: 43, rev: 2 }]);
+    expect(await h.store.staleReacts(2)).toEqual([]);
+    expect(await h.store.reactLastSeq(2)).toBe(0);
+    await h.store.applyReactLog(1, [add(101, 'huy', 'heart', 42)], 101);
+    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 2 }]);
+    expect((await h.store.staleReacts(1)).map((r) => r.serverId)).toEqual([43]);
+    await h.reopen();
+    expect(await h.store.reactLastSeq(1)).toBe(101);
+  });
+
+  it('a log row for a message stored later: history shows its count at the cursor, nothing is pulled again, and a replayed page does not double it', async () => {
+    const h = await setup();
+    await h.append(1, [other(42)], 42);
+    const log = [add(1, 'tom', 'heart', 40), add(2, 'tom', 'heart', 42), add(3, 'huy', 'heart', 42)];
+    await h.store.applyReactLog(1, log, 3);
+    expect(await h.store.messageReacts(1, 40)).toBeNull();
+    // Message 40 is new to this device: its rows were folded while it was not stored. The cursor stays.
+    await h.history(1, [other(40), other(42)], 40);
+    expect(await h.store.reactLastSeq(1)).toBe(3);
+    expect(await h.store.messageReacts(1, 40)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 1 }], reactionRev: 3, playedRev: 0 });
+    await h.store.applyReactLog(1, log, 3);
+    expect((await h.store.messageReacts(1, 40))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 1 }]);
+    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 2 }]);
+  });
+
+  it('rows for an unknown message never animate and are not reported as applied', async () => {
+    const h = await setup();
+    await h.append(1, [other(42)], 42);
+    const applied = await h.store.applyReactLog(1, [add(5, 'tom', 'heart', 777), add(6, 'tom', 'heart', 42)], 6, { play: true });
+    expect(applied).toEqual([{ conv: 1, serverId: 42, rev: 6, added: ['heart'] }]);
+  });
+
+  it('knownRevs answers the stored rev (seq of the last applied row) of the messages this device holds', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), other(43)], 43);
+    await h.store.applyReactLog(1, [add(6, 'tom', 'heart', 43)], 6);
+    expect((await h.store.knownRevs(1, [42, 43, 99])).sort((a, b) => a.msg - b.msg)).toEqual([{ msg: 42, rev: 0 }, { msg: 43, rev: 6 }]);
+  });
+
+  it('reactStates hands out the stored rows and seq to fold in memory: the same result as the store\'s own fold', async () => {
+    const h = await setup();
+    await h.append(1, [other(42), mineMsg(43)], 43);
+    await h.store.applyReactLog(1, [add(1, 'tom', 'heart', 42), add(2, 'bob', 'heart', 42), add(3, 'tom', 'heart', 43)], 3);
+    const states = await h.store.reactStates(1, [42, 43, 99]);
+    expect(states.map((s) => [s.msg, s.rev, s.mine])).toEqual([[42, 2, false], [43, 3, true]]);
+    expect(states[0]!.rows.map((r) => [r.userId, r.reactKey, r.count])).toEqual([['', 'heart', 2], ['bob', 'heart', 1]]);
+    expect(states[1]!.rows.find((r) => r.userId === 'tom')?.reactedAt).toBe(Date.parse(at(3)));
+  });
+
+  it('dueReactChats: never-synced first, then the oldest, only those last synced more than 24 h ago', async () => {
+    const h = await setup();
+    const now = 1_800_000_000_000;
+    const DAY = 86_400_000;
+    await h.append(1, [msg(1, 1)], 1);
+    await h.append(2, [msg(2, 1)], 1);
+    await h.append(3, [msg(3, 1)], 1);
+    await h.append(4, [msg(4, 1)], 1);
+    await h.append(5, [msg(5, 1)], 1);
+    await h.store.applyReactLog(2, [], 0, { syncedAt: now - 3 * DAY });
+    await h.store.applyReactLog(3, [], 0, { syncedAt: now - DAY - 1 });
+    await h.store.applyReactLog(4, [], 0, { syncedAt: now - 2 * DAY });
+    await h.store.applyReactLog(5, [], 0, { syncedAt: now - DAY + 1_000 });
+    expect(await h.store.dueReactChats(now, 10)).toEqual([
+      { conv: 1, lastReactSyncAt: null }, { conv: 2, lastReactSyncAt: now - 3 * DAY }, { conv: 4, lastReactSyncAt: now - 2 * DAY }, { conv: 3, lastReactSyncAt: now - DAY - 1 },
+    ]);
+    expect((await h.store.dueReactChats(now, 2)).map((c) => c.conv)).toEqual([1, 2]);
   });
 
   it('members upsert per conversation and round-trip after reopen', async () => {

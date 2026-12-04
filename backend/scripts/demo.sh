@@ -13,6 +13,7 @@
 #   scripts/demo.sh status             which nodes run + who owns which partition
 #   scripts/demo.sh logs <node>        tail a node's log
 #   scripts/demo.sh down               stop everything (keeps Postgres/Redis data)
+#   scripts/demo.sh observe up|down    local Grafana + Prometheus + Loki + Alloy (deploy/observe); test/dev only
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN=.run
@@ -142,5 +143,19 @@ MSG
     for n in auth cs-1 cs-2 core-1 core-2 core-3; do signal_node TERM $n || true; done
     docker compose stop
     ;;
-  *) sed -n '2,14p' "$0" ;;
+  observe)
+    # Its own compose project (chat-observe), so `down` above and the chaos suites never touch it.
+    OBS=deploy/observe/compose.yaml
+    case "${2:-}" in
+      up)
+        # Alloy mounts these log folders; create them so Docker does not create them as root.
+        mkdir -p "$RUN" ../frontend/.run/live ../frontend/.run/observe/runs
+        docker compose -f "$OBS" up -d --wait
+        echo "Grafana http://127.0.0.1:3000 (dashboard Reactions) · Prometheus http://127.0.0.1:9090 · Loki http://127.0.0.1:3100"
+        ;;
+      down) docker compose -f "$OBS" down ;;
+      *) echo "usage: scripts/demo.sh observe up|down"; exit 1 ;;
+    esac
+    ;;
+  *) sed -n '2,16p' "$0" ;;
 esac

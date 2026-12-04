@@ -585,3 +585,23 @@ func TestClaimOutboxCarriesPts(t *testing.T) {
 		}
 	}
 }
+
+// TestOutboxBacklogAge: the outbox_backlog_age_ms gauge is the age of the oldest row still waiting,
+// 0 when the outbox is empty. Rows are counted the same way OutboxSize counts them.
+func TestOutboxBacklogAge(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	if n, ageMs, err := st.OutboxBacklog(ctx); err != nil || n != 0 || ageMs != 0 {
+		t.Fatalf("empty outbox: n=%d age=%d err=%v; want 0, 0", n, ageMs, err)
+	}
+	st.Append(ctx, msg(1, 1, "b-1"))
+	st.Append(ctx, msg(2, 1, "b-2"))
+	exec(t, `UPDATE outbox SET created_at = now() - interval '3 seconds' WHERE server_id = 1`)
+	n, ageMs, err := st.OutboxBacklog(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("backlog n=%d err=%v; want 2 rows", n, err)
+	}
+	if ageMs < 3000 || ageMs > 10_000 {
+		t.Fatalf("backlog age %d ms; want the oldest row's ~3000 ms", ageMs)
+	}
+}

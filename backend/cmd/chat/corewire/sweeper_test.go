@@ -302,12 +302,9 @@ func TestSweeperRedeliversMessageAfterCoreKill(t *testing.T) {
 	}
 }
 
-// TestSweeperRedeliversReactAfterCoreKill (G8): the same for a react row. A react batch was
-// committed with no fast path, so it left one `react` update per member at rev 1 and an outbox row
-// keyed by that rev. The sweeper reads each member's pts from user_updates (conv_id, server_id,
-// kind, rev), joins the message's full reaction set and the tap, and pushes the update to every
-// member device, the tapping member's other devices included.
-func TestSweeperRedeliversReactAfterCoreKill(t *testing.T) {
+// TestReactLeavesNothingForTheSweeper (v10): a react batch writes no outbox row, so a core that dies
+// right after it leaves the sweeper nothing to do. Other devices learn from the next pull.
+func TestReactLeavesNothingForTheSweeper(t *testing.T) {
 	st, sw, pg, ch := relayFixture(t, 1, 0)
 	ctx := context.Background()
 	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
@@ -316,36 +313,19 @@ func TestSweeperRedeliversReactAfterCoreKill(t *testing.T) {
 	<-ch
 	svc := appreaction.NewService(appreaction.Deps{Store: postgres.NewFrames(st)}) // no fast path
 	res, err := svc.ApplyBatch(ctx, reaction.Actor{User: "alice", Device: "phone"}, 2, []reaction.Item{
-		{ClientReactID: "k-1", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd, Effect: reaction.EffectBig}})
-	if err != nil || res[0].Status != reaction.StatusOK {
+		{ClientReactID: "k-1", ServerID: 1, ReactKey: "like", Op: reaction.OpAdd, Effect: reaction.EffectBig}}, 0)
+	if err != nil || res.Status != appreaction.StatusOK || len(res.Ops) != 1 || res.Ops[0].Seq <= 0 {
 		t.Fatalf("react batch = %+v, %v", res, err)
 	}
-	bobPts := res[0].Pts["bob"].Pts
-	if n, err := sw.SweepOnce(ctx); err != nil || n != 1 {
-		t.Fatalf("react sweep = %d, %v; want 1", n, err)
+	if outboxCount(t, pg) != 0 {
+		t.Fatal("a react left an outbox row")
+	}
+	if n, _ := sw.SweepOnce(ctx); n != 0 {
+		t.Fatalf("the sweeper delivered %d rows after a react, want 0", n)
 	}
 	select {
 	case m := <-ch:
-		var env proto.Envelope
-		if err := json.Unmarshal([]byte(m.Payload), &env); err != nil {
-			t.Fatal(err)
-		}
-		u := env.Update
-		if u == nil || u.Kind != proto.UpdateReact || u.ServerID != 1 || u.ConvID != 2 || env.Msg.ServerID != 0 ||
-			len(env.Targets) != 1 || env.Targets[0].User != "bob" || env.Targets[0].Pts != bobPts {
-			t.Fatalf("envelope = %+v (update %+v), want the react update for bob at pts %d", env, u, bobPts)
-		}
-		if u.React == nil || u.React.Rev != 1 || len(u.React.Rows) != 1 || u.React.Rows[0] != (proto.MessageReactMsg{User: "alice", ReactKey: "like", Count: 1}) ||
-			u.React.Op == nil || u.React.Op.ClientReactID != "k-1" || u.React.Op.Effect != "big" || u.React.Op.Device != "phone" {
-			t.Fatalf("react payload = %+v, want the full set at rev 1 and the tap k-1", u.React)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the sweeper published nothing for the react row")
-	}
-	if outboxCount(t, pg) != 0 {
-		t.Fatal("react row left in the outbox")
-	}
-	if n, _ := sw.SweepOnce(ctx); n != 0 {
-		t.Fatalf("a delivered react row was swept again (%d)", n)
+		t.Fatalf("the sweeper published %s for a react", m.Payload)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

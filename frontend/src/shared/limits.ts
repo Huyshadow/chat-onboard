@@ -45,17 +45,30 @@ export const ACK_TIMEOUT_MS = 10_000;
 export const RESEND_LADDER = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 export const MAX_FAILS = 5;
 
-/** Reactions (v1/4, spec 6.5): a chat's taps go out in one REACT batch on this step, at most this many per batch. */
-export const REACT_FLUSH_MS = 300;
-export const REACT_BATCH_MAX = 12;
-/**
- * REACT_READ (v1/5, spec 6.6): the Engine sends what the Page has read every 100 ms, at most 50 messages per frame (Zalo's
- * react_seen); SRC/backend proto.ReactReadMax / ReactReadMs. A notification for one message is at most once per hour.
- */
-export const REACT_READ_FLUSH_MS = 100;
-export const REACT_READ_MAX = 50;
-export const REACT_NOTIFY_MS = 3_600_000;
-/** A tap the server has not ACKed is dropped after a day, sent or not. */
+/** Reactions (protocol v11): a chat's pending ops go out in one REACT batch on this step; there is no item cap (the 1 MiB frame is the bound). */
+export const REACT_FLUSH_MS = 500;
+/** No REACT_ACK_BATCH in this long: the same batch goes out again after the backoff. */
+export const REACT_ACK_TIMEOUT_MS = 5_000;
+/** The backoff 1, 2, 4 ... s never waits longer than this (before ±20 % jitter). */
+export const REACT_BACKOFF_MAX_MS = 30_000;
+/** Rows one `GET /reacts/log` page asks for (the server caps it at 500 too); a crowd on one message is many pages of this size. */
+export const REACT_LOG_PAGE = 500;
+/** Most rows one log page may carry before this client refuses it (the page asked for REACT_LOG_PAGE; the server adds one to know `more`). */
+export const MAX_LOG_ROWS = 501;
+/** Minimum time between consecutive pull requests for one chat. */
+export const REACT_PULL_MIN_INTERVAL_MS = 100;
+/** A failed pull of a chat on screen is asked again after this long, then twice as long each time (up to REACT_BACKOFF_MAX_MS). */
+export const REACT_PULL_RETRY_MS = 1_000;
+/** The sender lane waits this long for the priority pull of a reconnect or app start; after it the resend goes out and the pull finishes on its own. */
+export const REACT_PULL_TIMEOUT_MS = 5_000;
+/** The newest messages of a chat the Page names as in view (<= 200). */
+export const REACT_PULL_MAX_MSGS = 200;
+/** The Page's view of reactions: the chats open and the messages of each in view. */
+export const MAX_REACT_VIEW_CHATS = 20;
+export const MAX_REACT_VIEW_MSGS = REACT_PULL_MAX_MSGS;
+/** `reactsApplied` events carry one entry per message a log pull applied (a page of 500 rows can touch that many). */
+export const MAX_REACT_APPLIED = 5_000;
+/** An op the server has not ACKed is dropped after a day, sent or not. */
 export const PENDING_REACT_TTL_MS = 86_400_000;
 /** Holding a react choice this long sends one tap with the big play (spec 5.5, 6.6 A1 → A2 + A3). */
 export const REACT_LONG_PRESS_MS = 400;

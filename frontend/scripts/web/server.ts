@@ -48,6 +48,8 @@ export async function startWebServer(options: {
   /** Test seam: the `fetch` the media routes use to reach the media service. */
   mediaFetch?: typeof fetch;
   log?: (event: string, fields: object) => void;
+  /** Test harness only: the observe collector's origin (CHAT_OBSERVE=1), added to connect-src so the page may post its events there. */
+  observeOrigin?: string;
 }) {
   if (options.chatServers.length === 0) throw new Error('At least one chat server is required.');
   const chatServers = options.chatServers.map(addressKey);
@@ -102,7 +104,7 @@ export async function startWebServer(options: {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws://${new URL(url).host}; worker-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
+    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws://${new URL(url).host}${options.observeOrigin ? ` ${options.observeOrigin}` : ''}; worker-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
     try {
       if (closed || req.headers.host !== new URL(url).host || req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'Local same-origin requests only.');
       const target = new URL(req.url ?? '/', url);

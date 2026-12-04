@@ -59,14 +59,14 @@ function online(t: ReturnType<typeof setup>) {
   t.sent.length = 0;
 }
 
-describe('chat engine: reaction baseline', () => {
-  it('a pushed message carries its reaction_revision as reactionRev; one without it has none', async () => {
+describe('chat engine: reactions are not on a message', () => {
+  it('a pushed message is stored without reaction fields, even when an older server still sends them (the react log brings the counts)', async () => {
     const t = setup();
     online(t);
-    t.engine.handle(FrameType.MsgBatch, pushOf({ ...msg(1, 1), reaction_revision: '4' }));
+    t.engine.handle(FrameType.MsgBatch, pushOf({ ...msg(1, 1), reaction_revision: '4', reactions: [{ user_id: 'alice', react_key: 'heart', count: '2' }] }));
     t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 2)));
     await flush();
-    expect(t.persisted.map((m) => [m.serverId, m.reactionRev])).toEqual([[1, 4], [2, undefined]]);
+    expect(t.persisted.map((m) => [m.serverId, Object.keys(m).filter((k) => k.startsWith('reaction'))])).toEqual([[1, []], [2, []]]);
   });
 
   it('my own sent message, stored at its ACK, has no reactionRev (its played revision starts at 0)', async () => {
@@ -77,6 +77,7 @@ describe('chat engine: reaction baseline', () => {
     await flush();
     expect(t.persisted).toHaveLength(1);
     expect(t.persisted[0]).not.toHaveProperty('reactionRev');
+    expect(t.persisted[0]).not.toHaveProperty('reactions');
   });
 });
 

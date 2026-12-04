@@ -2,6 +2,7 @@ import { MAX_SNAPSHOT_MESSAGES } from '@shared/limits';
 import { SESSION_ENDED } from '@shared/domain/auth-copy';
 import type { ReactEvent } from '@shared/domain/chat-domain';
 import { mergeReceipts, type ChatViewEngineEvent, type ChatViewMessage, type ChatViewReceipts } from '@shared/domain/chat-view';
+import { observeFromSearch } from '@shared/observe/event';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
 import type { TitleCache } from '@renderer/features/chat/application/offline-directory';
@@ -58,6 +59,11 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   let attached: string | null = null;
 
   const post = (message: ToWorker) => worker.postMessage(message);
+  // ?observe=1 on the page (the test harness) tells the Worker to log its reaction events; nothing is added otherwise.
+  const attachMessage = (user: string): ToWorker => {
+    const observe = observeFromSearch(globalThis.location?.search);
+    return { type: 'attach', user, ...(observe && { observe }) };
+  };
   // The receipts of the conversation the page last asked a snapshot of: the one it shows.
   const receipts = new Map<number, ChatViewReceipts | null>();
   let watched: number | undefined;
@@ -163,7 +169,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         receipts.set(message.convId, mergeReceipts(receipts.get(message.convId), message.receipts));
         return;
       case 'unread':
-        head = { ...head, unread: message.counts, reactUnread: message.reactCounts ?? {} };
+        head = { ...head, unread: message.counts, reactLast: message.reactLast ?? {} };
         return;
       case 'reactEvent':
         for (const cb of reactListeners) cb(message.event);
@@ -213,7 +219,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     action(action: WebAction, convId) {
       if (action.type === 'configure') {
         attached = action.user;
-        post({ type: 'attach', user: action.user });
+        post(attachMessage(action.user));
         return Promise.resolve(view(convId));
       }
       if (action.type === 'signOut') {
@@ -235,7 +241,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       });
     },
     useHere: () => post({ type: 'useHere' }),
-    reattach: () => { if (attached !== null) post({ type: 'attach', user: attached }); },
+    reattach: () => { if (attached !== null) post(attachMessage(attached)); },
     markRead: (convId) => post({ type: 'read', convId }),
     front: () => post({ type: 'front' }),
     titleCache: () => ({

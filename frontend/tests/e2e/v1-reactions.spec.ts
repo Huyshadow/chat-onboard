@@ -6,13 +6,13 @@ import { fakeServer } from '../helpers/fake-cs';
 import { signInWeb, webOptions } from '../helpers/web-accounts';
 import { launchApp, signInDesktop } from './helpers';
 
-// v1/4 reactions (spec §6.5, §6.6, F7, F8, D1): a tap shows at once, is kept in the Page's pending_reacts, and goes out in a
-// REACT batch every 300 ms (at most 12 per chat, 1 batch in flight per chat) with a client_react_id that every resend reuses.
-// The state comes back only as `react` updates carrying the message's FULL reaction set at its rev, so the +1 overlay goes
-// when its own event (or an ACK rev already saved) arrives. Every flow runs on the desktop (Electron chat process + SQLite,
+// Reactions under protocol v11, the react log (spec §6.5, F7, D1): a tap shows at once, is kept in the Page's pending_reacts, and goes out in a
+// REACT batch every 300 ms (no cap, 1 batch in flight per chat) with a client_react_id that every resend reuses.
+// The ACK carries the log seq of each op and no counts; the others get a REACT_SIGNAL and pull the chat's log (and so does the sender,
+// for its own rows). The +1 overlay goes once the page has read the message at that seq. Every flow runs on the desktop (Electron chat process + SQLite,
 // the Page's localStorage) and on the web (the page's Worker + IndexedDB, the page's localStorage).
 //
-// The chat server is the in-repo fake CS at protocol v8 with its HTTP API on. Its test-only hooks stand in for the network:
+// The chat server is the in-repo fake CS at protocol v11 with its HTTP API on. Its test-only hooks stand in for the network:
 // `offline`/`online`, `swallowAcks` (the ack of a batch is lost after the batch is applied), `dropNextBatch` (a push is
 // lost, so only getDifference can bring it) and `recall` (the message is gone: every tap on it is rejected).
 
@@ -107,7 +107,7 @@ async function tapHeart(page: Page, msg: Locator, times = 1) {
   }
 }
 
-/** Opens the picker and taps the heart `times` times in one task, faster than the 300 ms step that flushes a chat's taps. */
+/** Opens the picker and taps the heart `times` times in one task, faster than the 500 ms step that flushes a chat's taps. */
 async function tapHeartFast(page: Page, msg: Locator, times: number) {
   const heart = page.getByRole('menuitem', { name: 'Heart' });
   await msg.locator('.chat-bubble').hover();
@@ -189,7 +189,7 @@ for (const platform of ['desktop', 'web'] as const) {
         await expect.poll(() => s.fake.reactBatches.length, { timeout: 40_000 }).toBeGreaterThanOrEqual(2);
         const [first, second] = s.fake.reactBatches;
         expect(second).toEqual(first);
-        // The resend's ACK names the original rev; its react event was lost on the way and the ACK saves nothing (D1), so the
+        // The resend's ACK names the original seq; its react event was lost on the way and the ACK saves nothing (D1), so the
         // +1 stays, once (never +2), until the event is saved. The fake has no G8 sweeper: the next push leaves a pts hole,
         // and getDifference brings the missing react update with it.
         await expect(total(message(bob.page, TARGET))).toHaveText('1');
@@ -284,7 +284,7 @@ for (const platform of ['desktop', 'web'] as const) {
         await expect.poll(() => s.fake.reactBatches.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
         const seq = s.fake.stored(1).find((m) => m.body === 'mine, not sent yet')!.seq;
         const [frame] = s.fake.reactFrames;
-        expect(frame!.items.map((i) => i.server_id)).toEqual([seq]);
+        expect(frame!.ops.map((i) => i.msg)).toEqual([seq]);
         // The SEND_BATCH was written before the REACT that names its server_id.
         const kinds = s.fake.received.map((f) => f.type);
         expect(kinds.lastIndexOf(FrameType.SendBatch)).toBeLessThan(kinds.indexOf(FrameType.React));
@@ -319,7 +319,7 @@ for (const platform of ['desktop', 'web'] as const) {
       }
     });
 
-    test('16 taps in a chat → batches 12 + 4', async () => {
+    test('16 taps in a chat → one batch of 16 (no cap)', async () => {
       test.setTimeout(150_000);
       const s = await stack();
       try {
@@ -330,8 +330,8 @@ for (const platform of ['desktop', 'web'] as const) {
         // Every tap is in pending_reacts (the 300 ms send step ran after the last one); then the network is back.
         await wait(1_000);
         s.fake.online('bob');
-        await expect.poll(() => s.fake.reactBatches.length, { timeout: 30_000 }).toBe(2);
-        expect(s.fake.reactBatches.map((b) => b.length)).toEqual([12, 4]);
+        await expect.poll(() => s.fake.reactBatches.length, { timeout: 30_000 }).toBe(1);
+        expect(s.fake.reactBatches.map((b) => b.length)).toEqual([16]);
         expect(new Set(ids(s.fake.reactBatches)).size).toBe(16);
         await expect(message(bob.page, TARGET).getByTestId('message-reacts')).toHaveAttribute('data-status', 'confirmed', { timeout: 30_000 });
         await expect(total(message(bob.page, TARGET))).toHaveText('16');
@@ -359,6 +359,7 @@ for (const platform of ['desktop', 'web'] as const) {
         await expect(total(message(fresh.page, TARGET))).toHaveText('5', { timeout: 30_000 });
         expect(s.fake.httpAsked.filter((a) => a.tooFar).length).toBeGreaterThan(tooFarBefore);
         expect(s.fake.reactBatches.length).toBe(sentBefore);
+        // The chip only shows: a click on it opens who reacted.
         await message(fresh.page, TARGET).getByRole('button', { name: /^Reactions:/ }).click();
         const rows = fresh.page.getByTestId('reaction-row');
         await expect(rows).toHaveCount(2);

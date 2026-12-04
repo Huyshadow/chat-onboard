@@ -55,8 +55,8 @@ func events(ctx context.Context, st *postgres.Pool, args []string, out io.Writer
 			e.ActorUser, e.ActorDevice, e.ClientID)
 		if e.Kind == "react" {
 			line += fmt.Sprintf("  %s %s", e.Op, e.ReactKey)
-			if e.Rev > 0 {
-				line += fmt.Sprintf("  rev %d", e.Rev)
+			if e.ReactLogID > 0 {
+				line += fmt.Sprintf("  id %d", e.ReactLogID)
 			}
 			line += "  " + e.Status
 			if e.Code != "" {

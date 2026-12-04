@@ -1,4 +1,5 @@
 import { createClientIdClock, type ClientIdClock } from './client-id';
+import type { ReactObserver } from '@shared/observe/event';
 
 /** Ruling R5: per chat, the Page refuses a new message while this many of that chat's are unsent (pending or held). */
 export const MAX_PENDING_PER_CHAT = 50;
@@ -36,6 +37,10 @@ export interface PageSubmissionDeps<R> {
   dispatch(message: PageMessage<never>): Promise<R>;
   /** Emitted when the Page refuses a message before minting it (v1/6 shows the toast). */
   sendRefused?(event: { convId: number; reason: 'too_fast' }): void;
+  /** The test harness's observer (built only for ?observe=1): one `ui.send` row per text message. Absent: nothing is emitted. */
+  observe?: ReactObserver;
+  /** Runs `cb` after the next paint (the bubble is drawn by then); absent: the row has no `draw_ms`. */
+  afterPaint?(cb: () => void): void;
 }
 
 export interface PageSubmission<R> {
@@ -54,6 +59,8 @@ export interface PageSubmission<R> {
   /** A retry of the hand-over (the IPC call timed out or failed): the same id and ts, never a new one. */
   resend(message: PageMessage<never>): Promise<R>;
   pending(convId: number): number;
+  /** All chats at once, for the harness's queue panel: `pending` = unsent rows the engine reported + held, `inflight` = handed to the engine, not answered. */
+  counts(): { pending: number; inflight: number };
   readonly armed: boolean;
 }
 
@@ -79,6 +86,32 @@ export function createPageSubmission<R>(deps: PageSubmissionDeps<R>): PageSubmis
   const reported = new Map<number, number>();
   // Handed to the engine and not answered yet: the engine's count does not include them for sure.
   const inFlight = new Map<number, number>();
+
+  // The harness row of a text send: `draw_ms` is submit to the next paint, `ack_ms` is submit to the engine's answer to the hand-over
+  // (the engine has saved the row and queued the SEND; the server's ACK comes later). `len` is the body's length, never the body.
+  const nowMs = () => globalThis.performance.now();
+  function observeSend(convId: number, len: number, q: number, started: number, done: Promise<{ message: PageMessage<never> }>) {
+    const observe = deps.observe;
+    if (!observe) return;
+    const drawn = new Promise<number | undefined>((resolve) => {
+      if (!deps.afterPaint) { resolve(undefined); return; }
+      deps.afterPaint(() => resolve(nowMs() - started));
+    });
+    void Promise.all([drawn, done.then((r) => ({ ok: true as const, clientMsgId: r.message.clientMsgId, ack: nowMs() - started }), () => ({ ok: false as const, clientMsgId: undefined, ack: undefined }))]).then(([draw_ms, answer]) => {
+      observe.emit('ui.send', {
+        kind: 'text', conv_id: convId, len, q,
+        ...(draw_ms !== undefined && { draw_ms: Math.round(draw_ms * 10) / 10 }),
+        ...(answer.ok ? { ack_ms: Math.round(answer.ack * 10) / 10, client_msg_id: answer.clientMsgId } : { failed: true }),
+      });
+    });
+  }
+
+  // The page's own cap on unsent messages (R5), the send side's counterpart of a RATE_LIMITED reaction ACK: `react.refused`. No server
+  // wait is named (nothing was asked of the server), so retry_after_ms is 0; `q` is how many the chat already has queued.
+  function refuse(convId: number) {
+    deps.sendRefused?.({ convId, reason: 'too_fast' });
+    deps.observe?.emit('react.refused', { conv_id: convId, op_ids: [], reason: 'too_fast', retry_after_ms: 0, q: pending(convId) });
+  }
 
   const bump = (map: Map<number, number>, convId: number, by: number) => {
     const next = (map.get(convId) ?? 0) + by;
@@ -129,22 +162,27 @@ export function createPageSubmission<R>(deps: PageSubmissionDeps<R>): PageSubmis
     },
     submit({ convId, body }) {
       if (pending(convId) >= MAX_PENDING_PER_CHAT) {
-        deps.sendRefused?.({ convId, reason: 'too_fast' });
+        refuse(convId);
         return { ok: false, reason: 'too_fast' };
       }
       const key = `p${++keys}`;
+      const started = nowMs();
+      const q = pending(convId);
       if (!clock) {
         const done = new Promise<{ message: PageMessage<never>; result: R }>((resolve, reject) => {
           held.push({ key, convId, body, resolve, reject });
         });
+        observeSend(convId, body.length, q, started, done);
         return { ok: true, key, done };
       }
       const message = mint(key, convId, body, false);
-      return { ok: true, key, done: hand(message).then((result) => ({ message, result })) };
+      const done = hand(message).then((result) => ({ message, result }));
+      observeSend(convId, body.length, q, started, done);
+      return { ok: true, key, done };
     },
     reserve(convId) {
       if (pending(convId) >= MAX_PENDING_PER_CHAT) {
-        deps.sendRefused?.({ convId, reason: 'too_fast' });
+        refuse(convId);
         return { ok: false, reason: 'too_fast' };
       }
       if (!clock) return { ok: false, reason: 'not_ready' };
@@ -155,6 +193,13 @@ export function createPageSubmission<R>(deps: PageSubmissionDeps<R>): PageSubmis
       return hand(message);
     },
     pending,
+    counts() {
+      let pendingAll = held.length;
+      for (const n of reported.values()) pendingAll += n;
+      let inflightAll = 0;
+      for (const n of inFlight.values()) inflightAll += n;
+      return { pending: pendingAll, inflight: inflightAll };
+    },
     get armed() {
       return clock !== null;
     },

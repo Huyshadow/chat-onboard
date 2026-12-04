@@ -14,13 +14,13 @@ import {
   type WriteOp,
 } from '@shared/ipc/dal';
 import { IpcError } from '@shared/ipc/errors';
-import type { ReactSaved, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
+import type { ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import { MAX_DAL_CONVS, MAX_DAL_UNSENT } from '@shared/limits';
 import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
 import { listConversations, listMessages } from './queries';
-import { createReactionStore, createReactSetWriter, type SqliteReactionStore } from './reactions';
+import { createReactionStore, type SqliteReactionStore } from './reactions';
 import { applySchema } from './schema';
 
 export interface ChatDatabase {
@@ -37,14 +37,10 @@ export interface ChatDatabase {
   saveDraft(convId: number, text: string): { saved: true };
   clearDrafts(): void;
   /**
-   * v1 ERD: messages, `synced_id`, `pts` and the page's reaction sets in ONE transaction; none changes if any write throws.
-   * Returns the reaction sets that were stored (a newer rev for a stored message), for the engine's `reactsSaved`.
+   * v1 ERD: messages, `synced_id` and `pts` in ONE transaction; none changes if any write throws. Reactions are not in it:
+   * they come from the react log (`reactions.applyReactLog`).
    */
-  applyUpdates(page: SyncPage): ReactSaved[];
-  /** C4/C5 → C6 on this device: my READ of a message's reactions, written at once (`seen = max(old, rev)`) with the badge recounted. */
-  markReactRead(convId: number, serverId: number, rev: number): ReactSaved | null;
-  /** My messages of a chat with a reaction not read yet, with the rev to read (Mark all read). */
-  unreadReacts(convId: number): { serverId: number; rev: number }[];
+  applyUpdates(page: SyncPage): void;
   /** conv_state.history_from: null when no history was loaded, 0 when nothing older is left on the server. */
   loadHistoryFrom(convId: number): number | null;
   /** One history page (G7): rows, history_from, the view head and unread in one transaction; never synced_id or pts. */
@@ -160,15 +156,17 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   }
 
   const insertMessage = db.prepare(
-    // Only the first copy sets reaction_played_rev: a re-sent copy is ignored whole (same key, or same conv_id/server_id).
-    `INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, sender_device_id, client_msg_id, status, body_enc, ts, attachment_enc, media_id, reaction_played_rev)
-     VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)`,
+    // A re-sent copy is ignored whole (same key, or same conv_id/server_id). A new row starts at the chat's react cursor: every log row
+    // up to it has been folded into message_reacts already (whether or not this row existed), so `seq <= reaction_rev` stays exact.
+    `INSERT OR IGNORE INTO messages (conv_id, server_id, server_msg_id, sender, sender_device_id, client_msg_id, status, body_enc, ts, attachment_enc, media_id, reaction_rev)
+     VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, COALESCE((SELECT react_last_seq FROM conv_state WHERE conv_id = ?), 0))`,
   );
   // v8: my unsent row (same key) is turned sent in place, sealed again as a sent message; a sent row is never touched.
   const selectStatusByKey = db.prepare('SELECT status FROM messages WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ?');
   const selectByServer = db.prepare('SELECT 1 FROM messages WHERE conv_id = ? AND server_id = ?');
   const turnSent = db.prepare(
-    `UPDATE messages SET conv_id = ?, server_id = ?, server_msg_id = ?, status = 'sent', body_enc = ?, ts = ?, attachment_enc = ?, media_id = ?, reaction_played_rev = ?
+    `UPDATE messages SET conv_id = ?, server_id = ?, server_msg_id = ?, status = 'sent', body_enc = ?, ts = ?, attachment_enc = ?, media_id = ?,
+       reaction_rev = COALESCE((SELECT react_last_seq FROM conv_state WHERE conv_id = ?), 0)
      WHERE sender = ? AND sender_device_id = ? AND client_msg_id = ? AND status <> 'sent'`,
   );
   const upsertUnsent = db.prepare(
@@ -201,16 +199,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
          COALESCE((SELECT r.read_id FROM conv_receipts r WHERE r.conv_id = conv_state.conv_id AND r.user_id = ?), 0)
        AND m.sender <> ? AND m.recalled = 0) WHERE conv_id = ?`,
   );
-  // v11 (R8): the reaction badge is the count of my messages with a reaction not read yet (G13); recounted in every transaction
-  // that moves a set or a read.
-  const recountReactUnread = db.prepare(
-    `UPDATE conv_state SET react_unread = (SELECT COUNT(*) FROM messages m WHERE m.conv_id = conv_state.conv_id AND m.sender = ?
-       AND m.server_id IS NOT NULL AND m.recalled = 0 AND m.reaction_other_rev > m.reaction_seen_rev) WHERE conv_id = ?`,
-  );
-  const selectUnreadReacts = db.prepare(
-    `SELECT server_id, reaction_other_rev FROM messages WHERE conv_id = ? AND sender = ? AND server_id IS NOT NULL AND recalled = 0
-       AND reaction_other_rev > reaction_seen_rev ORDER BY server_id`,
-  );
   // My read id is my own conv_receipts row (v9): there is no read_seq column any more.
   const selectMyRead = db.prepare('SELECT read_id FROM conv_receipts WHERE conv_id = ? AND user_id = ?');
   // too_far (D2): a conversation whose head moved past my synced_id loses its sent rows and their reactions.
@@ -221,15 +209,17 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   const deleteReactsOf = db.prepare('DELETE FROM message_reacts WHERE conv_id = ?');
   const resetToHead = db.prepare(
     `INSERT INTO conv_state (conv_id, synced_id, history_from, cursor, last_seq) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
-       synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq`,
+       synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq,
+       react_last_seq = 0`,
   );
+  // The log wrote who rows (other members' taps) for a message before it was stored; only my own messages keep them.
+  const dropWho = db.prepare("DELETE FROM message_reacts WHERE conv_id = ? AND server_id = ? AND user_id NOT IN ('', ?)");
   // History (G7) only lowers history_from (0: nothing older is left); it never touches synced_id or pts.
   const lowerHistoryFrom = db.prepare(
     `INSERT INTO conv_state (conv_id, history_from) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET
        history_from = CASE WHEN history_from IS NULL THEN excluded.history_from ELSE MIN(history_from, excluded.history_from) END`,
   );
   const selectHistoryFrom = db.prepare('SELECT history_from FROM conv_state WHERE conv_id = ?');
-  const { replaceReactSet, replaceHistorySet, applyRead } = createReactSetWriter(db, account.userId);
   const selectConvs = db.prepare(
     `SELECT c.conv_id, c.cursor, c.last_seq, COALESCE(r.read_id, 0) AS read_seq FROM conv_state c
      LEFT JOIN conv_receipts r ON r.conv_id = c.conv_id AND r.user_id = ? ORDER BY c.conv_id LIMIT ?`,
@@ -312,11 +302,14 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         deleteUnsent.run(...k);
         return 0;
       }
-      turnSent.run(m.convId, m.serverId, m.serverMsgId, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.reactionRev ?? 0, ...k);
+      turnSent.run(m.convId, m.serverId, m.serverMsgId, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.convId, ...k);
       return 1;
     }
-    const params: SQLInputValue[] = [m.convId, m.serverId, m.serverMsgId, ...k, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.reactionRev ?? 0];
-    return Number(insertMessage.run(...params).changes);
+    const params: SQLInputValue[] = [m.convId, m.serverId, m.serverMsgId, ...k, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.convId];
+    const stored = Number(insertMessage.run(...params).changes);
+    // The log wrote who rows for this message while it was unknown; they are only kept on my own messages.
+    if (stored > 0 && m.sender !== account.userId) dropWho.run(m.convId, m.serverId, account.userId);
+    return stored;
   }
 
   /** My key for one of my unsent rows. */
@@ -377,7 +370,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
 
   function recount(convId: number): void {
     recountUnread.run(account.userId, account.userId, convId);
-    recountReactUnread.run(account.userId, convId);
   }
 
   /** One conv_receipts row: delivered, read and read_at only go up, and a read implies delivered. */
@@ -400,7 +392,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     }
   }
 
-  function applyUpdates(page: SyncPage): ReactSaved[] {
+  function applyUpdates(page: SyncPage): void {
     // pts and synced_id go first: a throw from any later write must roll all of it back, and the tests rely on that order.
     return transaction(() => {
       (page.snapshot ? setPts : upsertPts).run(account.userId, account.deviceId, page.pts);
@@ -419,20 +411,8 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       for (const { convId, serverId } of page.recalls ?? []) {
         if (blank(convId, serverId)) touched.add(convId);
       }
-      // §8.8: after the messages, so a set for a message of this very page finds its row.
-      const saved: ReactSaved[] = [];
-      for (const set of page.reactSets ?? []) {
-        const r = replaceReactSet(set);
-        if (r) { saved.push(r); touched.add(set.convId); }
-      }
-      // C2 → C6 from my other device (react_read): seen up to `rev`, the badge recounted below.
-      for (const rd of page.reactReads ?? []) {
-        const r = applyRead(rd.convId, rd.serverId, rd.rev);
-        if (r) { saved.push(r); touched.add(rd.convId); }
-      }
-      // G6: in the same transaction as every apply (and the reaction badge with it).
+      // G6: in the same transaction as every apply.
       for (const convId of touched) recount(convId);
-      return saved;
     });
   }
 
@@ -452,8 +432,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         storeMessage(m);
         // Recalled on the server already: a new row is stored blank and marked, a stored one loses its body now.
         if (m.recalled) blank(convId, m.serverId);
-        // F8: the row's full reaction set at its revision replaces the stored one when newer.
-        if (m.reactions && m.reactionRev) replaceHistorySet({ convId, serverId: m.serverId, rev: m.reactionRev, rows: m.reactions });
         top = Math.max(top, m.serverId);
       }
       lowerHistoryFrom.run(convId, historyFrom);
@@ -476,18 +454,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       finally { writerEpoch = previous; }
     },
     ...createDraftStore(db, key, transaction),
-    reactions: createReactionStore(db, key, log, transaction),
-    markReactRead(convId, serverId, rev) {
-      return transaction(() => {
-        const r = applyRead(convId, serverId, rev);
-        if (r) recount(convId);
-        return r;
-      });
-    },
-    unreadReacts(convId) {
-      return (selectUnreadReacts.all(convId, account.userId) as unknown as { server_id: number; reaction_other_rev: number }[])
-        .map((r) => ({ serverId: r.server_id, rev: r.reaction_other_rev }));
-    },
+    reactions: createReactionStore(db, key, log, transaction, account.userId),
     load() {
       const convs: ConvMeta[] = [];
       let badConvs = 0;

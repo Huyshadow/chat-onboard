@@ -1,6 +1,7 @@
 import type { PageReacts } from './page-reacts';
 import type { ChatViewAction, ChatViewEngineEvent, ChatViewMessage, ReactEvent, ChatViewReceipts, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { CachedRow, ViewMessage } from './history-model';
+import type { ReactObserver } from '@shared/observe/event';
 
 export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };
 
@@ -45,6 +46,13 @@ export interface DesktopChatAccess {
   cache: { open(): Promise<ChatCachePort> };
 }
 
+/** The harness's hooks on the Page (built only when observing is on): its observer, and where the queue panel reads depths. */
+export interface PageObserveHandle {
+  observe: ReactObserver | undefined;
+  queues: { react?: () => { pending: number; inflight: number }; send?: () => { pending: number; inflight: number } };
+  afterPaint(cb: () => void): void;
+}
+
 /** Browser only: a polled snapshot and a few actions; no history, cache or drafts. */
 export interface BrowserChatAccess {
   kind: 'browser';
@@ -66,6 +74,8 @@ export interface BrowserChatAccess {
   onReact?(cb: (e: ReactEvent) => void): () => void;
   /** v1/4: the page's reaction lane (R8: one per page); the coordinator tells it who is signed in and whether the chat is up. */
   reacts?: PageReacts;
+  /** Test harness only: the Page's observer. The coordinator hands it to the sender (`ui.send`) and registers the send queue's depth. */
+  observer?: PageObserveHandle;
 }
 
 export type ChatAccess = DesktopChatAccess | BrowserChatAccess;

@@ -6,6 +6,7 @@ import type { MessageRef } from '@renderer/features/chat/application/page-reacts
 import type { ThreadMessage } from '../../utils/thread-message';
 import { avatarInitial, clockTime, hueOf } from '../../utils/model';
 import { bubbleStatus } from '../../utils/send-status';
+import { pageEffectPlay, pageProbe } from '@renderer/observe/probe';
 import type { ReceiptLabel } from './MessageList';
 
 export interface RowActions {
@@ -21,12 +22,10 @@ export interface RowActions {
   onMediaLoad?(): void;
   /** One tap of a react (by its key) on a message; without it the row offers no picker. */
   react?(target: MessageRef, reactKey: string, effect?: 'big'): void;
-  /** Removes all of my reacts on a message. */
-  clearReacts?(target: MessageRef): void;
+  /** Removes my reacts on the message: that react only, or all of them without one. */
+  clearReacts?(target: MessageRef, reactKey?: string): void;
   /** My message's pill was seen and its unplayed tap played through `rev` (spec 5.6). */
   markReactionPlayed?(convId: number, seq: number, rev: number): void;
-  /** My message's unread reaction was seen (C4): the Page sends the READ once (spec 6.6). */
-  reactSeen?(convId: number, seq: number): void;
 }
 
 export interface MessageRowProps {
@@ -111,8 +110,9 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
           {m.reacts && (
             <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
-              onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined}
-              onUnreadSeen={m.frameTarget?.seq != null && actions.reactSeen ? () => actions.reactSeen!(m.frameTarget!.convId, m.frameTarget!.seq!) : undefined} />
+              onEffectPlay={m.frameTarget && pageProbe() ? (e) => pageEffectPlay({ convId: m.frameTarget!.convId, msgId: m.frameTarget!.seq, ...e }) : undefined}
+              onClear={m.frameTarget && actions.react && actions.clearReacts ? (reactKey) => actions.clearReacts!(m.frameTarget!, reactKey) : undefined}
+              onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined} />
           )}
           {m.frameTarget && actions.react && (
             <FramePicker disabled={busy} mine={m.reacts?.rows.some((r) => r.userId === m.viewer) ?? false}

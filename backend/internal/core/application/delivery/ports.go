@@ -20,7 +20,7 @@ type Session struct{ User, Device, Node string }
 
 // Target is one device a CS node should write a frame to. For a message, Update is the message as
 // an entry of THAT user's log (spec §6.1: each member has their own pts), which the CS pushes in a
-// MSG_BATCH. For a react update it is that update at the user's own pts. It is zero for a receipt.
+// MSG_BATCH. For an update with no message (my READ) it is that update at the user's own pts. It is zero for a receipt.
 type Target struct {
 	User, Device string
 	Update       chat.Update
@@ -52,12 +52,15 @@ type Recipients interface {
 type Publisher interface {
 	PublishMessage(ctx context.Context, m chat.Message, byNode map[string][]Target) error
 	PublishReceipt(ctx context.Context, rc chat.ReceiptState, byNode map[string][]Target) error
-	PublishUpdate(ctx context.Context, byNode map[string][]Target) error // each target's own log update (my READ, a react update)
+	PublishUpdate(ctx context.Context, byNode map[string][]Target) error // each target's own log update (my READ)
+	// PublishSignal sends one REACT_SIGNAL (v10) of conversation conv to every target: no pts, not in
+	// the log. members is the conversation's active member count, for the CS's throttle.
+	PublishSignal(ctx context.Context, conv int64, members int, items []chat.ReactSignalItem, byNode map[string][]Target) error
 }
 
 // OutboxCompletion deletes the outbox row of a write whose fast-path delivery succeeded. The row is
-// keyed by (conv_id, server_id, kind, rev) (v1/4): kind is "message", "recall" or "react", and rev
-// is 0 except for a react row.
+// keyed by (conv_id, server_id, kind, rev): kind is "message" or "recall", and rev is 0 (reactions
+// have no outbox row since v10).
 type OutboxCompletion interface {
 	DoneOutbox(ctx context.Context, convID, serverID int64, kind string, rev int64) error
 }
@@ -65,17 +68,15 @@ type OutboxCompletion interface {
 // StaleOutbox is the sweeper's unit of work: lock up to limit outbox rows older than olderThan,
 // call fn for each, delete the ones that succeeded and back off the ones that failed.
 //
-// An outbox row stands for one committed write (v1/4): a message, a recall or one react update
-// (at its rev). A react row is delivered as that update, never as the message it is about.
+// An outbox row stands for one committed write: a message or a recall.
 type StaleOutbox interface {
 	ClaimOutbox(ctx context.Context, olderThan time.Duration, limit int, fn func(Outboxed) error) (int, error)
 }
 
-// Outboxed is one claimed outbox row: React is set for a react row, otherwise Msg is the message
-// or recall the row stands for. Either carries each member's ORIGINAL pts.
+// Outboxed is one claimed outbox row: the message or recall the row stands for, carrying each
+// member's ORIGINAL pts.
 type Outboxed struct {
-	Msg   chat.Message
-	React *chat.ReactPush
+	Msg chat.Message
 }
 
 // Tracing carries a request's traceparent across the detach from the request's context.

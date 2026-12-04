@@ -9,7 +9,7 @@ import { usePresence } from './usePresence';
 export interface DirectoryConversationsInput {
   directory: DirectoryPort;
   user: string;
-  snapshot: Pick<ChatViewSnapshot, 'state' | 'conversations' | 'unread' | 'reactUnread'>;
+  snapshot: Pick<ChatViewSnapshot, 'state' | 'conversations' | 'unread' | 'reactLast'>;
   loaded: readonly ChatViewMessage[];
   setDirectoryIds(ids: ReadonlySet<number>): void;
 }
@@ -39,8 +39,8 @@ export function useDirectoryConversations({ directory, user, snapshot, loaded, s
   useEffect(() => () => publish.current(new Set()), []);
 
   const knownRows = useMemo(
-    () => (snapshot.state === 'online' || snapshot.conversations.length > 0 ? knownFromLoaded(snapshot.conversations, loaded, snapshot.unread, snapshot.reactUnread) : null),
-    [snapshot.state, snapshot.conversations, snapshot.unread, snapshot.reactUnread, loaded],
+    () => (snapshot.state === 'online' || snapshot.conversations.length > 0 ? knownFromLoaded(snapshot.conversations, loaded, snapshot.unread, snapshot.reactLast) : null),
+    [snapshot.state, snapshot.conversations, snapshot.unread, snapshot.reactLast, loaded],
   );
   const rows = useMemo(() => mergeRows(knownRows, titles), [knownRows, titles]);
   const directChats = useMemo(() => new Map(titles.flatMap((t) => (t.kind === 'direct' && t.peer ? [[t.peer, t.convId] as const] : []))), [titles]);

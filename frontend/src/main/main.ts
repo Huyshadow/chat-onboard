@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog } from 'electron';
 import { composeChat } from './compose/chat';
 import { composeIpc } from './compose/ipc';
 import { composeLogging } from './compose/logging';
+import { composeObserve } from './compose/observe';
 import { composeSecurity, registerSchemes } from './compose/security';
 import { composeSettings } from './compose/settings';
 import { composeWindows } from './compose/windows';
@@ -12,9 +13,20 @@ import { APP_ORIGIN } from './adapters/security/origins';
 import { createDialogs } from './adapters/shell/dialogs';
 import { parseServerList } from '@chat/adapters/server/server-list';
 import { runPreReady } from './startup';
+import { observeFromEnv } from '@shared/observe/event';
 import { createWindowTracker } from './adapters/windows/window-tracker';
 
 const devServerUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined;
+
+/** Test harness only (never in a packaged build): with CHAT_OBSERVE=1 the window's URL carries ?observe=1 (and the run id) so the Page's reaction lane emits its events too. */
+function withObserveQuery(url: string): string {
+  const observe = observeFromEnv(process.env, app.isPackaged);
+  if (!observe) return url;
+  const withQuery = new URL(url);
+  withQuery.searchParams.set('observe', '1');
+  if (observe.runId) withQuery.searchParams.set('run_id', observe.runId);
+  return withQuery.toString();
+}
 const windows = createWindowTracker<BrowserWindow>({
   allWindows: () => BrowserWindow.getAllWindows(),
   focusedWindow: () => BrowserWindow.getFocusedWindow(),
@@ -37,13 +49,15 @@ async function bootstrap(): Promise<void> {
   // Settings load before the first window so its background and first paint already use the saved theme.
   const settings = await composeSettings({ log, broadcast: ipc.broadcast });
   const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname, servers: parseServerList(process.env.CHAT_SERVER ?? '127.0.0.1:7001,127.0.0.1:7002'), authUrl: process.env.CHAT_AUTH_URL ?? 'http://127.0.0.1:8100' }));
+  // Test harness only (CHAT_OBSERVE=1): CPU, memory and GPU of the app to the collector; the device is the signed-in one.
+  services.use(composeObserve({ log, device: () => settings.service.view().settings.chat?.device }));
   const shown = composeWindows({
     log,
     readyAt,
     windows,
     dialogs,
     preloadPath: path.join(__dirname, 'preload.cjs'),
-    startUrl: devServerUrl ?? `${APP_ORIGIN}/index.html`,
+    startUrl: withObserveQuery(devServerUrl ?? `${APP_ORIGIN}/index.html`),
   });
 
   ipc.register({

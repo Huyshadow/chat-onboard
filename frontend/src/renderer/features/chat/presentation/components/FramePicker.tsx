@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
-import { avatarInitial, hueOf } from '../utils/model';
+import { avatarInitial, capCount, hueOf } from '../utils/model';
 import { usePillSeen } from '../hooks/use-pill-seen';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
@@ -48,6 +48,8 @@ function totalsOf(reacts: ChatViewReacts): { key: string; count: number }[] {
 }
 
 const CHIP_ICONS = 3;
+/** The user of the view's unnamed row: the taps of members the device cannot name (reactViewRows' remainder). */
+const OTHERS = '';
 /** CSS px of a react icon on the pill. */
 const CHIP_ICON_PX = 16;
 
@@ -64,11 +66,9 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * at most once per mount even before the view drops it. Its nonce is the negative revision, so it never meets one of
  * my own taps' nonces.
  */
-function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined, onUnread: ((rev: number) => void) | undefined) {
+function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined) {
   const unplayed = onSeen ? (reacts.unplayed ?? null) : null;
-  // v1/5 (spec 6.6): an unread reaction is seen when its pill is (C4); the READ goes out once per rev, after the play above started.
-  const unreadRev = onUnread ? (reacts.unread?.rev ?? null) : null;
-  const seen = usePillSeen(pill, drawn && (unplayed !== null || unreadRev !== null));
+  const seen = usePillSeen(pill, drawn && unplayed !== null);
   const [play, setPlay] = useState<ReactFlash | null>(null);
   const markedRev = useRef(0);
   const report = useRef(onSeen);
@@ -82,24 +82,17 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     setPlay({ reactKey, size: big ? 'big' : 'small', nonce: -rev });
     report.current?.(rev);
   }, [seen, reactKey, rev, big]);
-  const readMarked = useRef(0);
-  const reportUnread = useRef(onUnread);
-  reportUnread.current = onUnread;
-  useEffect(() => {
-    if (!seen || unreadRev === null || unreadRev <= readMarked.current) return;
-    readMarked.current = unreadRev;
-    reportUnread.current?.(unreadRev);
-  }, [seen, unreadRev]);
   const done = useCallback(() => setPlay(null), []);
   return { play, done };
 }
 
 /**
  * A message's reacts on its bubble: the most tapped icons and the sum of everyone's taps (every number on screen is
- * a sum of taps). Opens the reactions dialog. Pending while my taps are on their way. `flash` plays once per nonce;
- * if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
+ * a sum of taps). It only shows: a click opens the reactions dialog, hovering shows nothing, and pressing an icon sends
+ * nothing (a tap goes through the round react button or the bar). Pending while my taps are on their way. `flash` plays
+ * once per nonce; if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnreadSeen, onSpotlight }: {
+export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight, onEffectPlay, onClear }: {
   reacts: ChatViewReacts;
   viewer: string | null;
   /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
@@ -108,10 +101,12 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnr
   sender?: string;
   /** The unplayed tap started playing (or could not): mark it played through `rev`. Without it nothing plays. */
   onUnplayedSeen?(rev: number): void;
-  /** The unread reaction's pill is in view with the window active (C4): the READ of it goes out through `rev`. */
-  onUnreadSeen?(rev: number): void;
   /** Another member's long press started its big play here: the row puts the message in the spotlight. */
   onSpotlight?(): void;
+  /** A big play's effect layer started on its surface: `local` for my own long press, `signal` for another member's. Absent (not observing): nothing is reported. */
+  onEffectPlay?(e: { reactKey: string; source: 'local' | 'signal' }): void;
+  /** Removes one react of mine from the message; the dialog offers it on each of mine. Without it the dialog only shows. */
+  onClear?(reactKey: string): void;
 }) {
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
@@ -120,7 +115,7 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnr
   const authorsPill = viewer !== null && sender === viewer;
   // The pill's button exists only while something is counted: the seen-observer must wait for it, not attach to nothing.
   const hasTaps = reacts.rows.some((r) => r.count > 0);
-  const playing = useUnplayedPlay(chip, hasTaps, reacts, authorsPill ? onUnplayedSeen : undefined, authorsPill ? onUnreadSeen : undefined);
+  const playing = useUnplayedPlay(chip, hasTaps, reacts, authorsPill ? onUnplayedSeen : undefined);
   const spotlight = useRef(onSpotlight);
   spotlight.current = onSpotlight;
   const receivedBig = playing.play?.size === 'big' ? playing.play.nonce : null;
@@ -143,23 +138,25 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnr
   const end = (nonce: number) => () => (nonce < 0 ? playing.done() : setEnded(nonce));
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
   return (
-    <span className="chat-frame" data-testid="message-reacts" data-status={reacts.pending ? 'pending' : reacts.sending ? 'sending' : reacts.failed ? 'failed' : 'confirmed'}>
+    <span className="chat-frame" data-testid="message-reacts"
+      data-status={reacts.pending ? 'pending' : reacts.sending ? 'sending' : reacts.failed ? 'failed' : 'confirmed'}>
       {total > 0 && (
         <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
-          aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen((o) => !o)}>
+          aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen(true)}>
           {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
             ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
             : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
-          <span className="chat-react-total" data-testid="react-total">{total}</span>
+          <span className="chat-react-total" data-testid="react-total">{capCount(total)}</span>
         </button>
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
       {/* A8: a tap kept from before a restart is being resent; it is not in the database yet and is not counted. */}
       {reacts.sending && <small className="chat-meta chat-sending" data-testid="react-sending"> sending…</small>}
-      {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
+      {open && <ReactionsDialog reacts={reacts} viewer={viewer} onClear={onClear} onClose={() => { setOpen(false); chip.current?.focus(); }} />}
       {live?.size === 'big' && burstAt?.nonce === live.nonce && createPortal(
         <span className="chat-react-burst" data-testid="reaction-burst" aria-hidden="true" style={{ left: `${burstAt.x}px`, top: `${burstAt.y}px` }}>
-          <ReactionLottie key={live.nonce} reactKey={live.reactKey} size={CHIP_ICON_PX} clip="big" onDone={end(live.nonce)} />
+          <ReactionLottie key={live.nonce} reactKey={live.reactKey} size={CHIP_ICON_PX} clip="big" onDone={end(live.nonce)}
+            onEffect={onEffectPlay && (() => onEffectPlay({ reactKey: live.reactKey, source: live.nonce < 0 ? 'signal' : 'local' }))} />
         </span>,
         document.body,
       )}
@@ -170,25 +167,32 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onUnr
 /**
  * Who reacted, in Zalo PC's "Biểu cảm" modal: tabs along the top ("All" and one per react, each with its taps, the active
  * one underlined in blue) and the people below, each with an avatar, a name and, on the right, each react they used with
- * ×taps. Names only (I am "You"): the view keeps no time per tap and the dialog has no removal, so no time-ago line and no "Tap to remove".
- * Reads what the device keeps, so it works offline. Closes on ✕, Escape or a press outside it.
+ * ×taps, in the message's order (the tabs' order, so a tie never reshuffles a row). My row comes first, on a tinted card.
+ * Names only (I am "You"): the view keeps no time per tap, so no time-ago line. On someone else's message the device knows
+ * only the totals and mine, so the taps of everyone else are one "Others" row, drawn last. With `onClear`, each react of
+ * mine has its own ✕ that removes that react only. Reads what the device keeps, so it works offline. Closes on ✕, Escape or a press outside it.
  */
-export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewReacts; viewer: string | null; onClose(): void }) {
-  const [tab, setTab] = useState<string | null>(null);
+export function ReactionsDialog({ reacts, viewer, onClear, onClose }: { reacts: ChatViewReacts; viewer: string | null; onClear?(reactKey: string): void; onClose(): void }) {
+  const [picked, setTab] = useState<string | null>(null);
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), []);
   const totals = totalsOf(reacts);
+  // A tab whose react is gone (I cleared the last of it) falls back to All.
+  const tab = picked !== null && totals.some((t) => t.key === picked) ? picked : null;
+  const rank = new Map(totals.map((t, i) => [t.key, i]));
   const all = totals.reduce((n, t) => n + t.count, 0);
   const users = new Map<string, { key: string; count: number }[]>();
   for (const r of reacts.rows) {
-    if (tab !== null && r.reactKey !== tab) continue;
+    if (r.count < 1 || (tab !== null && r.reactKey !== tab)) continue;
     const list = users.get(r.userId) ?? [];
     list.push({ key: r.reactKey, count: r.count });
     users.set(r.userId, list);
   }
   const sum = (list: { count: number }[]) => list.reduce((n, x) => n + x.count, 0);
-  const rows = [...users].sort((a, b) => sum(b[1]) - sum(a[1]) || (a[0] < b[0] ? -1 : 1));
+  // Me first, then people by their taps, and the unnamed rest last.
+  const place = (userId: string) => (userId === viewer ? 0 : userId === OTHERS ? 2 : 1);
+  const rows = [...users].sort((a, b) => place(a[0]) - place(b[0]) || sum(b[1]) - sum(a[1]) || (a[0] < b[0] ? -1 : 1));
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key !== 'Escape') return;
     event.stopPropagation();
@@ -220,16 +224,34 @@ export function ReactionsDialog({ reacts, viewer, onClose }: { reacts: ChatViewR
           </div>
           <ul className="chat-reactions-rows" role="tabpanel">
             {rows.map(([userId, list]) => {
-              const name = userId === viewer ? 'You' : userId;
+              const me = userId === viewer;
+              const others = userId === OTHERS;
+              const name = me ? 'You' : others ? 'Others' : userId;
+              const taps = sum(list);
+              const clearable = me && onClear !== undefined;
               return (
-                <li key={userId} data-testid="reaction-row" data-hue={hueOf(userId)}>
-                  <span className="chat-avatar" aria-hidden="true">{avatarInitial(userId)}</span>
+                <li key={userId} data-testid="reaction-row" data-hue={hueOf(userId)} data-me={me || undefined} data-others={others || undefined}>
+                  <span className="chat-avatar" aria-hidden="true">
+                    {others
+                      ? <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor"><circle cx="7.5" cy="7" r="3" /><circle cx="13.5" cy="7.5" r="2.4" /><path d="M2 16c0-3 2.5-5 5.5-5S13 13 13 16z" /><path d="M12.4 11.3c.4-.1.8-.1 1.1-.1 2.6 0 4.5 1.8 4.5 4.8h-3.6c0-1.9-.7-3.5-2-4.7z" /></svg>
+                      : avatarInitial(userId)}
+                  </span>
                   <span className="chat-reactions-who">
-                    <span className="chat-reactions-name">{name}</span>
+                    <span className="chat-reactions-id">
+                      <span className="chat-reactions-name">{name}</span>
+                      <span className="chat-reactions-sub">{clearable ? 'Press ✕ to remove one' : `${taps} ${taps === 1 ? 'reaction' : 'reactions'}`}</span>
+                    </span>
                     <span className="chat-reactions-taps">
-                      {list.sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)).map((x) => (
-                        <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`}>
-                          <ReactIcon reactKey={x.key} size={18} />×{x.count}
+                      {list.sort((a, b) => (rank.get(a.key) ?? 0) - (rank.get(b.key) ?? 0)).map((x) => (
+                        <span key={x.key} aria-label={`${labelOf(x.key)} ${x.count}`} data-mine={clearable || undefined}>
+                          <ReactIcon reactKey={x.key} size={16} /><span className="chat-reactions-times">×{capCount(x.count)}</span>
+                          {clearable && (
+                            <button type="button" className="chat-reactions-clear" aria-label={`Remove my ${labelOf(x.key)}`} title={`Remove my ${labelOf(x.key)}`} onClick={() => onClear(x.key)}>
+                              <svg aria-hidden="true" viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                                <path d="M3 3l6 6M9 3 3 9" />
+                              </svg>
+                            </button>
+                          )}
                         </span>
                       ))}
                     </span>
@@ -479,7 +501,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                 {r.custom
                   ? <ReactIcon reactKey={r.key} size={32} />
                   : <ReactionLottie reactKey={r.key} size={32} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
-                    loop={playing === r.id} onDone={playing === r.id ? undefined : () => endIntro(r.id)} />}
+                    onDone={playing === r.id ? undefined : () => endIntro(r.id)} />}
               </button>
               {tab === 'mine' && custom?.onDelete && (
                 // Small round badges on the tile's top corners: Replace on the left, Delete on the right.
