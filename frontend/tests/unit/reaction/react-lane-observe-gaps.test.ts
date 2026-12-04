@@ -48,7 +48,7 @@ describe('react.acked carries the server stage', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck({ ...ok(['r1']), ack_enqueued_ms: START + 77 });
+    t.lane.onAck({ ...ok(['r1']), ack_enqueued_ms: START + 77 });
     expect(find(t.events, 'react.acked')[0]).toMatchObject({ ack_enqueued_ms: START + 77 });
   });
 
@@ -56,7 +56,7 @@ describe('react.acked carries the server stage', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck(ok(['r1']));
+    t.lane.onAck(ok(['r1']));
     const e = find(t.events, 'react.acked')[0]!;
     expect(e.ack_enqueued_ms).toBeUndefined();
   });
@@ -72,7 +72,7 @@ describe('react.latency: one row per acked op', () => {
     for (const p of paints.splice(0)) p(); // the next paint: t_paint_optimistic = MONO0 + 8
     t.clock.advance(REACT_FLUSH_MS - 8); // flush at 500: enqueue and sent
     t.clock.advance(40);
-    await t.lane.onAck(ok(['r1'])); // ack at 540
+    t.lane.onAck(ok(['r1'])); // ack at 540
     t.clock.advance(20);
     t.lane.observed(1, 100, 4); // the page read rev 4 at 560
     t.clock.advance(10);
@@ -87,7 +87,7 @@ describe('react.latency: one row per acked op', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck(ok(['r1']));
+    t.lane.onAck(ok(['r1']));
     t.lane.observed(1, 100, 4);
     const row = find(t.events, 'react.latency')[0]!;
     expect(row).toMatchObject({ op_id: 'r1', t_tap: MONO0, t_ack: MONO0 + REACT_FLUSH_MS });
@@ -98,7 +98,7 @@ describe('react.latency: one row per acked op', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck({ conv: 1, ids: ['r1'], status: 'OK', seqs: [] });
+    t.lane.onAck({ conv: 1, ids: ['r1'], status: 'OK', seqs: [] });
     const rows = find(t.events, 'react.latency');
     expect(rows).toHaveLength(1);
     expect('t_paint_ack' in rows[0]!).toBe(false);
@@ -108,7 +108,7 @@ describe('react.latency: one row per acked op', () => {
     const t = rig({ afterPaint: () => undefined });
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck(ok(['r1']));
+    t.lane.onAck(ok(['r1']));
     expect(find(t.events, 'react.latency')).toHaveLength(0);
     t.clock.advance(5_001);
     expect(find(t.events, 'react.latency')).toHaveLength(1);
@@ -119,7 +119,7 @@ describe('react.latency: one row per acked op', () => {
     const t = rig({ afterPaint: (cb) => cb() });
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck(ok(['r1']));
+    t.lane.onAck(ok(['r1']));
     t.lane.observed(1, 100, 4);
     t.lane.observed(1, 100, 4);
     t.clock.advance(10_000);
@@ -139,7 +139,7 @@ describe('react.latency: one row per acked op', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck({ ...ok(['r1']), rejected: [{ client_react_id: 'r1', code: 'unknown_message' }] });
+    t.lane.onAck({ ...ok(['r1']), rejected: [{ client_react_id: 'r1', code: 'unknown_message' }] });
     expect(find(t.events, 'react.latency')).toHaveLength(1);
   });
 });
@@ -200,7 +200,7 @@ describe('transport and offline', () => {
     t.clock.advance(5_000); // no ACK: backoff 1 s (random 0.5 = no jitter)
     expect(find(t.events, 'resend')).toEqual([{ event: 'resend', conv_id: 1, op_id: 'r1', attempt: 2, backoff_ms: 1_000 }]);
     t.clock.advance(1_000);
-    await t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 1_500 });
+    t.lane.onAck({ conv: 1, ids: ['r1'], status: 'RATE_LIMITED', retry_after_ms: 1_500 });
     expect(find(t.events, 'resend')[1]).toEqual({ event: 'resend', conv_id: 1, op_id: 'r1', attempt: 3, backoff_ms: 1_500 });
   });
 
@@ -220,7 +220,7 @@ describe('react.refused', () => {
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
     t.lane.tap(add(100)); // queued behind the in-flight batch
-    await t.lane.onAck({ conv: 1, ids: ['r1', 'r2'], status: 'RATE_LIMITED', retry_after_ms: 1_500 });
+    t.lane.onAck({ conv: 1, ids: ['r1', 'r2'], status: 'RATE_LIMITED', retry_after_ms: 1_500 });
     expect(find(t.events, 'react.refused')).toEqual([{ event: 'react.refused', conv_id: 1, op_ids: ['r1', 'r2'], reason: 'RATE_LIMITED', retry_after_ms: 1_500, q: 3 }]);
   });
 
@@ -228,7 +228,7 @@ describe('react.refused', () => {
     const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
-    await t.lane.onAck(ok(['r1']));
+    t.lane.onAck(ok(['r1']));
     expect(find(t.events, 'react.refused')).toEqual([]);
   });
 });
