@@ -5,7 +5,7 @@ import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import {
   KEY_OF, LIVE_SKIP, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, createGroup, everyMs, liveEnv, messageRows, nonZero,
-  openBar, openWebDevice, pause, pullTruth, readCounts, runId, startCsProxy, startLiveWeb,
+  openBar, openLiveDevice, pause, pullTruth, readCounts, runId, startCsProxy, startLiveWeb,
 } from './live';
 
 // KR2, rate limit: the viewer taps one message 60 times a second for 4 s, three times the device's react rate (20/s, burst 40;
@@ -46,7 +46,7 @@ test.describe('live KR2: reaction rate limit', () => {
       const msgId = sent?.server_id ?? 0;
       expect(msgId, 'the target message was not saved').toBeGreaterThan(0);
 
-      const { page } = await openWebDevice(web, env, viewer, title);
+      const { page } = await openLiveDevice(web, env, viewer, title);
       const msg = messageRows(page).filter({ hasText: body });
       await expect(msg).toBeVisible({ timeout: 30_000 });
 

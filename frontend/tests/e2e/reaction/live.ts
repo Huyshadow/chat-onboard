@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
-import { chromium, expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { chromium, expect, type Browser, type BrowserContext, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { startWebServer } from '../../../scripts/web/server';
 import { parseServerList } from '../../../scripts/web/relay';
 import { FrameDecoder, FrameType, encodeFrame, type Frame } from '../../../src/chat/adapters/server/frame';
@@ -13,6 +13,7 @@ import { recordSeries } from '../../helpers/reaction/series';
 import { fpsWindows, percentile } from '../../helpers/reaction/stats';
 import { BUILTIN_KEYS, type IconReading } from '../../helpers/reaction/svg-icons';
 import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
+import { launchApp, signInDesktop } from '../helpers';
 import { installProbes, readProbes, type Probes } from './probes';
 
 // Shared helpers of the live OKR specs (live-*.spec.ts): a real chat stack from `scripts/test-live.sh ui` (own database, own ports),
@@ -334,9 +335,21 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
 
 // ---- web devices ----
 
+/** Which client the live KRs drive: OKR_CLIENT=web (default: the web client in Chromium, through the bridge) or desktop (the built
+ * Electron app, `electron-forge package` of the ui runner). Both talk to the same real stack through the same CS proxy. */
+export type OkrClient = 'web' | 'desktop';
+export const okrClient = (): OkrClient => (process.env.OKR_CLIENT === 'desktop' ? 'desktop' : 'web');
+
+/** What a check's `measured` text starts with: the client and whether its window was on screen. */
+export const clientMode = (): string => `${okrClient() === 'desktop' ? 'desktop app' : 'web'}, ${process.env.HEADED === '1' ? 'headed' : 'headless'}`;
+
 export interface LiveWeb {
   browser: Browser;
   bridgeUrl: string;
+  /** host:port a desktop device dials as its chat server: the proxy when given, so its frames are counted like a web device's. */
+  chatServer: string;
+  /** The desktop apps opened on this stack; closed with it. */
+  apps: ElectronApplication[];
   close(): Promise<void>;
 }
 
@@ -345,7 +358,15 @@ export async function startLiveWeb(live: LiveEnv, proxy: CsProxy | null, headed 
   const options = webOptions(live.server, path.resolve(ASSETS_DIR));
   const bridge = await startWebServer(proxy ? { ...options, chatServers: parseServerList(proxy.address) } : options);
   const browser = await chromium.launch({ headless: !headed });
-  return { browser, bridgeUrl: bridge.url, close: async () => { await browser.close(); await bridge.close(); } };
+  const apps: ElectronApplication[] = [];
+  return {
+    browser, bridgeUrl: bridge.url, chatServer: proxy?.address ?? live.server, apps,
+    close: async () => {
+      for (const app of apps.splice(0)) await app.close().catch(() => undefined);
+      await browser.close();
+      await bridge.close();
+    },
+  };
 }
 
 export interface WebDevice {
@@ -391,6 +412,31 @@ export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, t
   const rail = typeof title === 'string' ? new RegExp(`^${title}\\b`) : title;
   await page.getByRole('button', { name: rail }).click({ timeout: 30_000 });
   return { user, context, page, errors, pulls };
+}
+
+/** A device of the client this run drives (OKR_CLIENT): a web device as above, or the desktop app signed in as `user` on the same stack
+ * with the conversation named `title` open. The desktop app is a real Electron window (its own fresh profile, so several run side by
+ * side); its chat socket goes through the run's CS proxy, and CHAT_OBSERVE reaches it from this process's environment, so the board
+ * gets the desktop's process CPU, GPU and memory. Its main process fetches the react log straight from the core (HELLO_OK.media),
+ * not from the page: `pulls` stays empty there, and the specs only use it for their diagnostic traces. */
+export async function openLiveDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp): Promise<WebDevice> {
+  if (okrClient() === 'web') return openWebDevice(web, live, user, title);
+  const { app, page } = await launchApp({ live: { chatServer: web.chatServer, authUrl: live.authUrl } });
+  web.apps.push(app);
+  // The probes and the play counter are init scripts: the first window has already loaded, so they run from the reload on.
+  const context = app.context();
+  await installProbes(context);
+  await installPlayCounter(context);
+  await page.reload();
+  await page.waitForLoadState('domcontentloaded');
+  const errors: string[] = [];
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(`uncaught: ${e.message}`));
+  await signInDesktop(page, user);
+  await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+  const rail = typeof title === 'string' ? new RegExp(`^${title}\\b`) : title;
+  await page.getByRole('button', { name: rail }).click({ timeout: 30_000 });
+  return { user, context, page, errors, pulls: [] };
 }
 
 /** The performance.now() of the page: the clock of the probes' frames and long tasks. */

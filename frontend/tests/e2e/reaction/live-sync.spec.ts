@@ -4,7 +4,7 @@ import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import { percentile } from '../../helpers/reaction/stats';
 import {
-  KEY_OF, LIVE_SKIP, readStoredReacts, barItem, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, liveEnv, messageWith, nonZero, openBar, openWebDevice, pause, pullTruth,
+  KEY_OF, LIVE_SKIP, readStoredReacts, barItem, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, liveEnv, messageWith, nonZero, openBar, openLiveDevice, clientMode, pause, pullTruth,
   readReacts, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals, type TruthMsg, type WebDevice,
 } from './live';
 
@@ -61,9 +61,9 @@ test.describe('live OKR 3: reactions across devices', () => {
       }
       const shared = ids.slice(0, SHARED);
       const devices: WebDevice[] = [];
-      for (const user of people) devices.push(await openWebDevice(web, env, user, title));
+      for (const user of people) devices.push(await openLiveDevice(web, env, user, title));
       for (const d of devices) for (const body of bodies) await expect(messageWith(d.page, body)).toBeVisible({ timeout: 30_000 });
-      const mode = process.env.HEADED === '1' ? 'headed' : 'headless';
+      const mode = clientMode();
 
       // ---- sim-convergence ----
       const ledger: Ledger = new Map(people.map((u) => [u, new Map(shared.map((m) => [m, {}]))]));

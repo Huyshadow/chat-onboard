@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
 import { KEY_OF, LIVE_SKIP, accountName, liveEnv, messageRows, nonZero, runId } from './live';
-import { O2oWire, chipCounts, o2oWorld, openO2oDevice, reopen, tapReact, until, wait, waitForCounts, type O2oDevice, type World } from './live-o2o';
+import { O2oWire, chipCounts, o2oWorld, o2oClient, openO2oDevice, reopen, tapReact, until, wait, waitForCounts, type O2oDevice, type World } from './live-o2o';
 
 // OKR criterion 4 (O2O), the person's own taps while the device is offline:
 //   offline-taps-committed-once   C taps while offline, the link comes back and the first REACT's answer is LOST on the way back (the server
@@ -97,7 +97,7 @@ test.describe('live OKR 4: offline taps', () => {
       const ackLost = dev.gate.lostAcks;
       record({
         row: 'o2o', name: 'offline-taps-committed-once', tier: 'playwright',
-        measured: `${world.kind === 'live' ? 'live' : 'fake'} stack, ${process.env.HEADED === '1' ? 'headed' : 'headless'} Chromium: ${taps.length} taps while offline (chips showed them pending: ${shownOffline !== null}); nothing reached the server offline; `
+        measured: `${world.kind === 'live' ? 'live' : 'fake'} stack, ${o2oClient()}: ${taps.length} taps while offline (chips showed them pending: ${shownOffline !== null}); nothing reached the server offline; `
           + `link back, ${ackLost} REACT answer(s) lost on the way back; the client sent ${sent.length} op id(s) in ${dev.gate.reacts().length} REACT frame(s), ${unique.size} distinct (${resent} sent again); `
           + `server after ${firstReactAt === null ? 'never' : `${settled.held ? 'settling' : 'not settling'} (first REACT ${firstReactAt - back} ms after the link came back)`}: ${JSON.stringify(final.map((f) => f.counts))} vs the taps ${JSON.stringify(wanted.map((w) => w.counts))}; `
           + `chips of C equal the server: ${uiOk}`,
@@ -136,7 +136,7 @@ test.describe('live OKR 4: offline taps', () => {
       await wait(1_500);
       // Reload with the network still off: what the person made must come back from the device's own storage.
       await page.reload();
-      await expect(page.getByTestId('web-status')).not.toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+      await expect(dev.status).not.toHaveAttribute('data-state', 'online', { timeout: 30_000 });
       await reopen(page, rail);
       for (const body of bodies) await expect(messageRows(page).filter({ hasText: body })).toHaveCount(1, { timeout: 30_000 });
       const afterReload = await waitForCounts(page, expectedLocal, 15_000);
@@ -157,7 +157,7 @@ test.describe('live OKR 4: offline taps', () => {
       const exact = same(final, wanted);
       record({
         row: 'o2o', name: 'offline-taps-survive-reload', tier: 'playwright',
-        measured: `${world.kind === 'live' ? 'live' : 'fake'} stack, ${process.env.HEADED === '1' ? 'headed' : 'headless'} Chromium: ${taps.length} taps while offline, page reloaded still offline `
+        measured: `${world.kind === 'live' ? 'live' : 'fake'} stack, ${o2oClient()}: ${taps.length} taps while offline, page reloaded still offline `
           + `(chips after the reload ${afterReload !== null ? 'showed the pending taps' : `did NOT show them: ${JSON.stringify(shownAfterReload)}`}; ${sentOffline} REACT frames left the device while offline); `
           + `link back: server holds ${JSON.stringify(final.map((f) => f.counts))} vs the taps ${JSON.stringify(wanted.map((w) => w.counts))} ${settled.held ? `(reached ${settledAt} ms after the link came back)` : '(never reached)'}; `
           + `${sent.length} op id(s) sent, ${unique.size} distinct; chips of C equal the server: ${uiOk} (${JSON.stringify(uiFinal)})`,

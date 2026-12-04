@@ -8,6 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 source "$here/common.sh"
 trap 'bash "$APP/scripts/test-live.sh" down; okr_observe_stop' EXIT
 export OKR_KEEP_STACK=1
+echo "okr: client $OKR_CLIENT, react format $OKR_REACT_FORMAT, run $OKR_RUN_ID"
 failed=()
 for kr in ${OKR_KRS:-kr1-animation kr2-spam kr3-sync kr4-o2o kr5-dal}; do
   okr_mark "$kr" running

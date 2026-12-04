@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
-import { chromium, expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { chromium, expect, type Browser, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test';
 import { startWebServer } from '../../../scripts/web/server';
 import { parseServerList } from '../../../scripts/web/relay';
 import { FrameDecoder, FrameType, encodeFrame, type Frame } from '../../../src/chat/adapters/server/frame';
 import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
+import { launchApp, signInDesktop } from '../helpers';
 import { installProbes } from './probes';
 import { webClientDir } from './okr-b';
 import { fakeServer } from '../../helpers/fake-cs';
-import { addUsers, createGroup, liveEnv, login, messageRows, openBar, pullTruth, type AckItem, type LiveEnv, type TruthMsg } from './live';
+import { addUsers, createGroup, liveEnv, login, messageRows, okrClient, openBar, pullTruth, type AckItem, type LiveEnv, type TruthMsg } from './live';
 
 // Helpers of the OKR criterion 4 specs (live-o2o-*.spec.ts). Part A owns live.ts; everything O2O needs on top of it is here:
 //  - a gate in front of the chat server that can cut the link, lose the ACKs of REACT, and log what a device sent;
@@ -152,8 +153,9 @@ export interface Gate {
 }
 
 /** A TCP gate between the web bridge and the chat server, for ONE device. Server to device frames are cut on frame boundaries
- * so a REACT_ACK_BATCH can be dropped without touching the others. */
-export async function startGate(server: string): Promise<Gate> {
+ * so a REACT_ACK_BATCH can be dropped without touching the others. `media`, when given, replaces HELLO_OK.media (the core's HTTP
+ * base the desktop app calls straight from its main process) so those calls can go through a gate of their own. */
+export async function startGate(server: string, media?: string): Promise<Gate> {
   const [host, port] = server.replace(/^localhost/, '127.0.0.1').split(':') as [string, string];
   const frames: SentFrame[] = [];
   const sockets = new Set<net.Socket>();
@@ -192,6 +194,10 @@ export async function startGate(server: string): Promise<Gate> {
         const frame = pending.subarray(0, 4 + len);
         pending = pending.subarray(4 + len);
         if (frame[4] === FrameType.ReactAckBatch && toLose > 0) { toLose -= 1; lost += 1; continue; }
+        if (frame[4] === FrameType.HelloOK && media !== undefined) {
+          const hello = JSON.parse(frame.subarray(5).toString('utf8')) as { media?: string };
+          if (hello.media !== undefined) { client.write(encodeFrame(FrameType.HelloOK, { ...hello, media })); continue; }
+        }
         client.write(frame);
       }
     });
@@ -212,6 +218,33 @@ export async function startGate(server: string): Promise<Gate> {
   };
 }
 
+/** A plain TCP pass-through to `target` (host:port) that can be cut: the desktop app's HTTP calls to the core go through it, since
+ * Playwright can route a page's requests but not those of Electron's main process. Cut, open connections are destroyed (an
+ * in-flight call fails) and new ones are closed on arrival, as on a dead link. */
+export async function startTcpGate(target: string): Promise<{ address: string; cut(): void; restore(): void; close(): Promise<void> }> {
+  const [host, port] = target.replace(/^localhost/, '127.0.0.1').split(':') as [string, string];
+  const sockets = new Set<net.Socket>();
+  let down = false;
+  const listener = net.createServer((client) => {
+    if (down) { client.destroy(); return; }
+    const upstream = net.connect({ host, port: Number(port) });
+    sockets.add(client);
+    sockets.add(upstream);
+    client.pipe(upstream);
+    upstream.pipe(client);
+    const end = () => { client.destroy(); upstream.destroy(); sockets.delete(client); sockets.delete(upstream); };
+    client.on('error', end).on('close', end);
+    upstream.on('error', end).on('close', end);
+  });
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  return {
+    address: `127.0.0.1:${(listener.address() as net.AddressInfo).port}`,
+    cut() { down = true; for (const s of sockets) s.destroy(); },
+    restore() { down = false; },
+    close: async () => { for (const s of sockets) s.destroy(); await new Promise<void>((resolve) => listener.close(() => resolve())); },
+  };
+}
+
 // ---- a device with a switchable network ----
 
 export interface O2oDevice {
@@ -219,6 +252,8 @@ export interface O2oDevice {
   context: BrowserContext;
   page: Page;
   gate: Gate;
+  /** The element whose data-state says online / offline: web-status on the web client, chat-status in the desktop app. */
+  status: Locator;
   /** The network is off: the chat socket is cut and the HTTP calls to the core fail. Returns when the page says it is not online. */
   goOffline(): Promise<void>;
   /** The network is back; returns the wall-clock ms of the switch. */
@@ -226,13 +261,14 @@ export interface O2oDevice {
   close(): Promise<void>;
 }
 
-export interface O2oWeb { browser: Browser; close(): Promise<void> }
+export interface O2oWeb { /** The web device's browser; none for the desktop app. */ browser?: Browser; close(): Promise<void> }
 
 const HTTP_TO_CORE = /\/api\/(difference|history|reacts|media)/;
 
 /** Signs `user` in on a new device whose chat socket goes through its own gate; the conversation named `rail` is opened.
  * Probes (rAF + long tasks) and the play log are installed from the first frame. */
 export async function openO2oDevice(world: World, user: string, rail: string | RegExp, headed = false): Promise<O2oDevice & { web: O2oWeb }> {
+  if (okrClient() === 'desktop') return openO2oDesktop(world, user, rail);
   const gate = await startGate(world.env.server);
   const options = webOptions(world.env.server, webClientDir(), world.mediaUrl);
   const bridge = await startWebServer({ ...options, chatServers: parseServerList(gate.address) });
@@ -252,7 +288,7 @@ export async function openO2oDevice(world: World, user: string, rail: string | R
   await open();
   const block = async (route: Route) => { await route.abort('internetdisconnected'); };
   const dev: O2oDevice & { web: O2oWeb } = {
-    user, context, page, gate,
+    user, context, page, gate, status,
     web: { browser, close: async () => { await browser.close(); await bridge.close(); await gate.close(); } },
     async goOffline() {
       gate.cut();
@@ -268,6 +304,43 @@ export async function openO2oDevice(world: World, user: string, rail: string | R
   };
   return dev;
 }
+
+/** The same device as the desktop app (OKR_CLIENT=desktop). Its chat socket goes through the gate, and HELLO_OK.media is rewritten to a
+ * TCP gate in front of the core, so "offline" cuts both the socket and the main process's HTTP calls, as the route does on the web.
+ * A `page.reload()` reloads the window only: the chat process and its connection state live on in the main process. */
+async function openO2oDesktop(world: World, user: string, rail: string | RegExp): Promise<O2oDevice & { web: O2oWeb }> {
+  const http = await startTcpGate(world.env.coreUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''));
+  const gate = await startGate(world.env.server, `http://${http.address}`);
+  const { app, page } = await launchApp({ live: { chatServer: gate.address, authUrl: world.env.authUrl } });
+  const context = app.context();
+  await installProbes(context);
+  await installPlayLog(context);
+  await page.reload();
+  await page.waitForLoadState('domcontentloaded');
+  await signInDesktop(page, user);
+  const status = page.getByTestId('chat-status');
+  await expect(status).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+  await reopen(page, rail);
+  const dev: O2oDevice & { web: O2oWeb } = {
+    user, context, page, gate, status,
+    web: { close: async () => { await app.close().catch(() => undefined); await gate.close(); await http.close(); } },
+    async goOffline() {
+      gate.cut();
+      http.cut();
+      await expect(status).not.toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+    },
+    async goOnline() {
+      http.restore();
+      gate.restore();
+      return Date.now();
+    },
+    close: async () => { await dev.web.close(); },
+  };
+  return dev;
+}
+
+/** Which client a KR4 check measured, for its `measured` text. */
+export const o2oClient = (): string => `${process.env.HEADED === '1' ? 'headed' : 'headless'} ${okrClient() === 'desktop' ? 'desktop app' : 'Chromium'}`;
 
 /** Re-opens the conversation after a reload (nothing is selected until the person picks a chat). */
 export async function reopen(page: Page, rail: string | RegExp): Promise<void> {
@@ -409,7 +482,7 @@ export async function fakeWorld(): Promise<World> {
 /** Waits inside the page until `web-status` reads online; resolves with the wall-clock ms (null on a timeout). */
 export async function waitOnline(page: Page, timeoutMs: number): Promise<number | null> {
   return page.evaluate((limit) => new Promise<number | null>((resolve) => {
-    const state = () => document.querySelector('[data-testid=web-status]')?.getAttribute('data-state');
+    const state = () => document.querySelector('[data-testid=web-status], [data-testid=chat-status]')?.getAttribute('data-state');
     const finish = (v: number | null) => { observer.disconnect(); clearTimeout(timer); resolve(v); };
     const observer = new MutationObserver(() => { if (state() === 'online') finish(Date.now()); });
     const timer = setTimeout(() => finish(null), limit);
