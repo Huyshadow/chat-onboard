@@ -88,7 +88,11 @@ Stacked PRs were rejected: the user asked for one PR.
 - Only pulled rows move `reaction_rev` / `react_last_seq`. The ACK only resolves my overlay ops.
 - Sender clear hint: `sentMine` (ACKed + in flight) — informational only.
 - Receiver: dirty set + throttled pull unchanged; endpoint and response shape change.
-- `RESYNC_REQUIRED`: set `react_stale` on the chat (older messages show no counts + stale badge),
+- Closed chat (4 Dec, #262): a SIGNAL marks its messages `react_stale` and queues ONE background catch-up of the
+  chat's log (deduped per chat, no animation). The chat list's line "X reacted to your message" comes from the stored
+  rows (newest reaction by someone else on my messages, shown while newer than the last message). There is no reaction
+  badge and no `react_stale = 2`; reactions pulled while the chat is closed do not play when it is opened.
+- `RESYNC_REQUIRED`: set `react_stale` on the chat (older messages show no counts until pulled),
   set `react_last_seq = log_start_seq - 1`, pull from there.
 - Client DB: new `conv_state.react_last_seq`; `reaction_rev` = last applied seq; `react_stale` = a
   hole older than the log; `message_reacts.count` computed locally. No key changes.
@@ -134,4 +138,4 @@ Report as a before/after table in the PR and on the Notion page.
 
 - Exact file split, test names, the prune job location.
 - Whether `react.pull_held_by_xmin` is a log or a counter.
-- How the stale badge looks (reuse the existing `react_stale` 2 badge).
+- How a stale message looks (there is no badge since #262).
