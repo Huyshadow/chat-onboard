@@ -47,12 +47,26 @@ Final list (user, 6 Dec: "benchmark the cores, not the wrappers"): each Lottie e
 |---|---|---|---|---|
 | ThorVG (dotLottie) | main thread | `thorvg-main` | `@lottiefiles/dotlottie-web` `DotLottie` (already a dependency), one canvas per play; same-origin wasm via `setWasmUrl` like the worker | main thread |
 | | worker, one canvas per play | `thorvg-worker` (exists, default) | ThorVG WASM in our worker on a transferred OffscreenCanvas | worker |
-| | worker + shared frame cache + one canvas per row | `cached-blit-shared` | each (src, pixel size, frame) rasterized once by ThorVG in the worker and sent back as `ImageBitmap` into a bounded LRU cache (64 MB) shared by all plays; ONE canvas per message row (reaction bar) instead of one per play; ONE shared main-thread rAF ticker `drawImage`s every live play of a row into that row's canvas; one shared IntersectionObserver pauses off-screen rows. Cached bitmaps are never transferred (they would detach) | raster in worker, present on main |
+| | worker + shared frame cache + one canvas per row | `cached-blit-shared` | each (src, pixel size, frame) rasterized once by ThorVG in the worker and sent back as `ImageBitmap` into a shared frame cache; ONE shared main-thread rAF ticker `drawImage`s every live play into its row canvas (see "Shared canvases" below); one shared IntersectionObserver pauses off-screen rows. Cached bitmaps are never transferred (they would detach) | raster in worker, present on main |
 | lottie-web | SVG on the page | `lottie-svg` | lottie-web light SVG renderer (`lottie_light`), one SVG tree per play | main thread |
 | | canvas | `lottie-canvas` | lottie-web light canvas renderer (`lottie_light_canvas`), one canvas per play | main thread |
 | tlottie (Rust/WASM) | its own worker pool | `tlottie` | npm `tlottie` (MIT wrapper around the dkaraush/tlottie engine, the one Telegram Web K moved to), its own pool of workers each with one WASM instance; pool size via `configureTLottie({workerCount})` | worker |
 | no engine | sprite sheet + one shared frame loop | `js-sprite` | "traditional JS" (user, 6 Dec): each clip baked once into a WebP sprite sheet + manifest (frames, duration, columns); ONE shared rAF ticker moves `background-position` of each play's `<div>` to the current frame. Zalo stickers use the same shape (`stickerSpriteUrl`, `totalFrames`, `duration`) | main thread (style/paint) |
 | no engine | CSS transform/opacity pop | `css` (exists) | hover only, **not benchmarked** | compositor |
+
+**Shared canvases for `cached-blit-shared`** (user, 6 Dec: picker = the row, and big plays too):
+- **Small plays: one canvas per picker bar.** Only `FramePicker` animates small loops today (bubble pills are stills),
+  so the "row" is the hover picker: its 6–8 looping clips draw into one canvas over the bar instead of one canvas each.
+- **Big plays: one canvas per group.** A long press plays `effect.json` under `activate.json` (112 CSS px) as one
+  group, and a new group replaces the old one; a pill tap plays `center` + `around` (104 px) the same way. Each group
+  draws into ONE canvas (effect frame first, then activate on top; around then center) instead of two stacked ones.
+  With one group on screen at a time, that is in practice one canvas for all big plays.
+- **Split cache, two LRUs: small 32 MB + big 32 MB.** A big frame is about 224 × 224 px at dpr 2 (~200 KB), so one
+  effect + activate pair is roughly 25–30 MB (assuming ~60 frames a clip; checked against the real assets when built).
+  Mixed-emoji long presses churn the big LRU; the split keeps them from evicting the picker's frames.
+- **First play vs repeat.** A first big play still rasterizes every frame and copies it to the main thread, so it can
+  be slower than `thorvg-worker`; a repeat of the same reaction reads the cache. The report gives first-play and
+  repeat-play numbers separately for this kind (and the cache hit rate), never one blended average.
 
 Dropped from the earlier list (same engines behind another wrapper, or not a real candidate): `lottie-worker`,
 `lottie-html`, `skottie-webgl` and the animated-SVG `css` (no `svg-anim` asset format).
@@ -67,9 +81,11 @@ Constraints found while reading the code:
 - Desktop Trusted Types: a second worker URL goes through the same `trustedWorkerUrl()` (`src/renderer/lib/trusted-worker.ts`);
   no policy change.
 - `cached-blit-shared` needs a new worker request/reply pair returning `ImageBitmap`s; `WorkerReply` is zod-parsed, so a
-  new `z.instanceof(ImageBitmap)` variant. The row canvas breaks "one surface per play": the renderer finds the row
-  from `host` (a row marker on the reaction bar), mounts one canvas over the row on the row's first play and removes it
-  after the row's last play ends; `play()`/`done`/stop keep their per-play contract.
+  new `z.instanceof(ImageBitmap)` variant. The shared canvases break "one surface per play": the renderer finds the
+  picker bar from `host` (a row marker on `FramePicker`) or uses the play's big `group`, mounts one canvas on the first
+  play and removes it after the last play ends; `play()`/`done`/stop keep their per-play contract.
+- The load bench (40 small loops + 1 big) groups its small plays into picker-sized rows (row marker on its layer) so
+  `cached-blit-shared` is measured the way the app uses it; other kinds ignore the marker.
 - `tlottie`: pin `tlottie@0.3.0` (0.4.0 is from 3 Dec, too new). Its wasm and worker files must load same-origin under
   `worker-src 'self'` and, on desktop, through `trustedWorkerUrl()`. If the wrapper only starts blob: workers or fetches
   wasm from a CDN and cannot be pointed at our files, the kind is reported as "blocked by CSP" with the reason, not
@@ -158,7 +174,8 @@ Repeats: 3 runs per renderer × scenario × target, the median reported plus the
 `report.md` (and a Notion page in v2 hub §5 next to the lottie-lab benchmark page, via the findings write-up): one
 table per target, rows = renderer, columns = page fps min/p5, play fps min, dropped frames %, main CPU ms/s, worker CPU
 ms/s, GPU ms/s (+ GPU %, desktop), heap/DOM/working set peak, interaction p95/INP, long tasks, sprite sheet bytes
-(sheet and decoded), wasm bytes per engine.
+(sheet and decoded), wasm bytes per engine; for `cached-blit-shared` also first-play vs repeat-play rows and
+cache hit rate / evictions per LRU.
 Each column names its probe; missing values say why.
 
 Then **the run list** (user, 6 Dec: "list our run"): one row per run, in the order run: run id, renderer, pool size,
@@ -191,5 +208,6 @@ window; worker frame counts vs presented frames; one machine).
 - Exact trace categories and the SQL/JS that turns a trace into busy ms/s per thread (see
   `research_notes/Chromium animation for React chat/benchmark_harness.md` Q3–Q4).
 - How the web target is launched with GPU (headless vs `--headless=new` with GPU flags); state which in the report.
-- LRU size details, ticker budget, row marker and off-screen threshold for `cached-blit-shared`, within the shape above.
+- Eviction details inside each 32 MB LRU, ticker budget, row marker name and off-screen threshold for
+  `cached-blit-shared`, within the shape above.
 - Interaction script details (number of taps, typing speed), as long as it is the same for every renderer.
