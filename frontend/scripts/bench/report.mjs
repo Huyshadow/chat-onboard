@@ -42,9 +42,10 @@ export function buildRunList({ repeats = 3, only, kinds = BENCH_KINDS } = {}) {
     for (const kind of kinds) for (let r = 1; r <= repeats; r++) add('kr1', kind, DEFAULT_WORKERS, 'web', 'kr1', r);
   }
   // The gate is never part of the full run: only --only gate runs it, always under its own conditions.
+  // The baseline and the gated kind take turns, so both see the same machine load.
   if (only === 'gate') {
-    for (const target of TARGETS) for (let r = 1; r <= repeats; r++) {
-      add('gate', GATE.kind, GATE.workers, target, GATE.scenario, r);
+    for (const target of TARGETS) for (let r = 1; r <= repeats; r++) for (const kind of [GATE.baseline, GATE.kind]) {
+      add('gate', kind, GATE.workers, target, GATE.scenario, r);
       Object.assign(out.at(-1).env, { BENCH_NOISE: GATE.noise, BENCH_CPU_THROTTLE: String(GATE.cpuThrottle) });
     }
   }
@@ -52,21 +53,30 @@ export function buildRunList({ repeats = 3, only, kinds = BENCH_KINDS } = {}) {
 }
 
 /** The regression gate for the shipped renderer (thorvg-worker, 2 workers): the interaction scenario under heavy noise and CPU ×4,
- *  checked on the median of the repeats. Limits sit between the 6 Dec heavy-x4 runs of thorvg-worker (passes) and thorvg-main
- *  (fails): desktop play fps 59 vs 49, page fps 46 vs 28, long tasks 1 vs 35, INP 88 vs 144. Web play fps is not gated: headless
- *  Chromium rasterises the worker canvases in software (worker 800 ms/s vs 190 on desktop), so it measures the test machine. */
+ *  with thorvg-main run in turn in the same session as the baseline, checked on the median of the repeats.
+ *  Page fps, INP and long tasks follow the machine's load (the first live gate on a busy Mac read desktop page fps 23 where an
+ *  idle one read 46), so they are checked against the baseline, not a fixed number: the worker must keep its lead over the main
+ *  thread. Animation fps and heap are absolute: the worker draws off the main thread, so they held on the busy Mac too.
+ *  Web play fps is not checked: headless Chromium rasterises worker canvases in software (800 ms/s vs 190 on desktop). */
 export const GATE = {
-  kind: 'thorvg-worker', workers: DEFAULT_WORKERS, scenario: 'interaction', noise: 'heavy', cpuThrottle: 4,
-  limits: {
-    desktop: [['playFpsMin', '>=', 55], ['pageFpsMin', '>=', 35], ['longTasks', '<=', 5], ['inp', '<=', 120], ['heapPeakMb', '<=', 60]],
-    web: [['pageFpsMin', '>=', 28], ['longTasks', '<=', 5], ['inp', '<=', 120], ['heapPeakMb', '<=', 60]],
+  kind: 'thorvg-worker', baseline: 'thorvg-main', workers: DEFAULT_WORKERS, scenario: 'interaction', noise: 'heavy', cpuThrottle: 4,
+  absolute: {
+    desktop: [['playFpsMin', '>=', 55], ['heapPeakMb', '<=', 60]],
+    web: [['heapPeakMb', '<=', 60]],
   },
+  // [key, op, limit from the baseline's median]: at most a fifth of its long tasks (never below 2), INP no worse, page fps no lower.
+  relative: [
+    ['longTasks', '<=', (b) => Math.max(2, Math.round(b / 5))],
+    ['inp', '<=', (b) => b],
+    ['pageFpsMin', '>=', (b) => b],
+  ],
 };
 
-/** Gate verdict over result.json files: one check per target × limit on the median of the ok runs; a failed run or a run under
- *  other conditions is a problem, and any problem or failed check fails the gate. `kind` lets the report check another renderer. */
-export function checkGate(results, kind = GATE.kind) {
-  const mine = results.filter((r) => r.kind === kind && r.workers === GATE.workers && r.scenario === GATE.scenario);
+/** Gate verdict over result.json files: absolute checks on the gated kind, relative checks against the baseline kind's median
+ *  from the same results; a failed run, a run under other conditions or a target with no ok run of either kind is a problem,
+ *  and any problem or failed check fails the gate. */
+export function checkGate(results, kind = GATE.kind, baseline = GATE.baseline) {
+  const mine = results.filter((r) => (r.kind === kind || r.kind === baseline) && r.workers === GATE.workers && r.scenario === GATE.scenario);
   const problems = [];
   for (const r of mine) {
     if (r.status !== 'ok') problems.push(`${r.runId} ${r.status}${r.reason ? `: ${r.reason}` : ''}`);
@@ -76,13 +86,30 @@ export function checkGate(results, kind = GATE.kind) {
     }
   }
   const checks = [];
+  const pass = (op, value, limit) => (op === '>=' ? value >= limit : value <= limit);
   for (const target of TARGETS) {
-    const ok = mine.filter((r) => r.target === target && r.status === 'ok');
-    if (!ok.length) { problems.push(`no ok ${target} run`); continue; }
-    for (const [key, op, limit] of GATE.limits[target]) {
-      const value = median(ok.map((r) => r.measures?.[key]));
-      if (value === null) { checks.push({ target, key, op, limit, value, pass: false, reason: ok.map((r) => r.missing?.[key]).find(Boolean) ?? 'no value' }); continue; }
-      checks.push({ target, key, op, limit, value, pass: op === '>=' ? value >= limit : value <= limit });
+    const okOf = (k) => mine.filter((r) => r.kind === k && r.target === target && r.status === 'ok');
+    const runs = okOf(kind);
+    const base = okOf(baseline);
+    if (!runs.length) problems.push(`no ok ${kind} ${target} run`);
+    if (!base.length) problems.push(`no ok ${baseline} ${target} run`);
+    if (!runs.length || !base.length) continue;
+    const valueOf = (rs, key) => median(rs.map((r) => r.measures?.[key]));
+    const whyMissing = (rs, key) => rs.map((r) => r.missing?.[key]).find(Boolean) ?? 'no value';
+    for (const [key, op, limit] of GATE.absolute[target]) {
+      const value = valueOf(runs, key);
+      if (value === null) checks.push({ target, key, op, limit, value, baseline: null, pass: false, reason: whyMissing(runs, key) });
+      else checks.push({ target, key, op, limit, value, baseline: null, pass: pass(op, value, limit) });
+    }
+    for (const [key, op, limitOf] of GATE.relative) {
+      const value = valueOf(runs, key);
+      const b = valueOf(base, key);
+      if (value === null || b === null) {
+        checks.push({ target, key, op, limit: null, value, baseline: b, pass: false, reason: value === null ? whyMissing(runs, key) : `${baseline}: ${whyMissing(base, key)}` });
+        continue;
+      }
+      const limit = limitOf(b);
+      checks.push({ target, key, op, limit, value, baseline: b, pass: pass(op, value, limit) });
     }
   }
   return { pass: !problems.length && checks.every((c) => c.pass), checks, problems };
@@ -220,9 +247,10 @@ export function renderReport(results, { run }) {
   }
   if (results.some((r) => r.runId?.startsWith('gate-'))) {
     const g = checkGate(results);
-    lines.push(`## Gate: ${g.pass ? 'PASS' : 'FAIL'}`, '', `${GATE.kind} (${GATE.workers} workers), ${GATE.scenario}, noise ${GATE.noise}, CPU ×${GATE.cpuThrottle}; median of the repeats.`, '');
-    lines.push('| target | measure | limit | median | result |', '| --- | --- | --- | --- | --- |');
-    for (const c of g.checks) lines.push(`| ${c.target} | ${c.key} | ${c.op} ${c.limit} | ${c.value === null ? `missing (${esc(c.reason)})` : fmt(c.value)} | ${c.pass ? 'pass' : 'FAIL'} |`);
+    lines.push(`## Gate: ${g.pass ? 'PASS' : 'FAIL'}`, '', `${GATE.kind} (${GATE.workers} workers) against ${GATE.baseline} from the same session, ${GATE.scenario}, noise ${GATE.noise}, CPU ×${GATE.cpuThrottle}; median of the repeats.`, '');
+    lines.push(`| target | measure | ${GATE.kind} | ${GATE.baseline} | limit | result |`, '| --- | --- | --- | --- | --- | --- |');
+    const show = (v, why) => (v === null ? `missing (${esc(why)})` : fmt(v));
+    for (const c of g.checks) lines.push(`| ${c.target} | ${c.key} | ${show(c.value, c.reason)} | ${c.baseline === null ? '–' : fmt(c.baseline)} | ${c.limit === null ? '–' : `${c.op} ${fmt(c.limit)}`} | ${c.pass ? 'pass' : 'FAIL'} |`);
     for (const p of g.problems) lines.push(`- ${esc(p)}`);
     lines.push('');
   }

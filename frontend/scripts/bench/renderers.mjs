@@ -84,7 +84,7 @@ const counts = results.reduce((a, r) => ({ ...a, [r.status]: (a[r.status] ?? 0) 
 console.log(`bench ${run}: ${JSON.stringify(counts)}; report: ${path.join(dir, 'report.md')}`);
 if (only === 'gate') {
   const g = checkGate(results);
-  for (const c of g.checks.filter((c) => !c.pass)) console.log(`gate FAIL ${c.target} ${c.key}: ${c.value ?? `missing (${c.reason})`} not ${c.op} ${c.limit}`);
+  for (const c of g.checks.filter((c) => !c.pass)) console.log(`gate FAIL ${c.target} ${c.key}: ${c.value ?? `missing (${c.reason})`} not ${c.op} ${c.limit ?? '?'}${c.baseline === null ? '' : ` (thorvg-main ${c.baseline})`}`);
   for (const p of g.problems) console.log(`gate FAIL ${p}`);
   console.log(`gate ${g.pass ? 'PASS' : 'FAIL'}`);
   process.exit(g.pass ? 0 : 1);

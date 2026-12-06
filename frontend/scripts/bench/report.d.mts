@@ -12,6 +12,6 @@ export const TARGETS: string[];
 export function buildRunList(opts?: { repeats?: number; only?: 'sweep' | 'kinds' | 'kr1' | 'gate'; kinds?: string[] }): PlannedRun[];
 export function pickWorkers(results: BenchResult[]): WorkerPick[];
 export function renderReport(results: BenchResult[], opts: { run: string }): string;
-export interface GateCheck { target: string; key: string; op: '>=' | '<='; limit: number; value: number | null; pass: boolean; reason?: string }
-export const GATE: { kind: string; workers: number; scenario: string; noise: string; cpuThrottle: number; limits: Record<string, [string, '>=' | '<=', number][]> };
-export function checkGate(results: BenchResult[], kind?: string): { pass: boolean; checks: GateCheck[]; problems: string[] };
+export interface GateCheck { target: string; key: string; op: '>=' | '<='; limit: number | null; value: number | null; baseline: number | null; pass: boolean; reason?: string }
+export const GATE: { kind: string; baseline: string; workers: number; scenario: string; noise: string; cpuThrottle: number; absolute: Record<string, [string, '>=' | '<=', number][]>; relative: [string, '>=' | '<=', (baseline: number) => number][] };
+export function checkGate(results: BenchResult[], kind?: string, baseline?: string): { pass: boolean; checks: GateCheck[]; problems: string[] };
