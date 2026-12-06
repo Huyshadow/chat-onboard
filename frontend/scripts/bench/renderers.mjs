@@ -4,7 +4,7 @@
 // Playwright invocation of renderer-bench.spec.ts (or the KR1 spec) with REACTION_* + BENCH_* in its env — never an edit of
 // frontend/.env — one at a time (shared containers, one Electron at a time). It keeps going after a failure, writes
 // .run/bench/<run>/results.json after every run and report.md at the end, and --resume skips run ids already ok.
-// BENCH_KINDS_ONLY=js-sprite,lottie-svg narrows the kinds (smoke runs).
+// BENCH_KINDS_ONLY=js-sprite,lottie-svg narrows the kinds, BENCH_SCENARIOS_ONLY=interaction,abort-off the scenarios (smoke runs).
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -35,7 +35,8 @@ if (spawnSync('curl', ['--silent', '--fail', '--max-time', '1', `${observeUrl}/m
   await new Promise((r) => setTimeout(r, 1000));
 }
 
-const plan = buildRunList({ repeats, only, kinds });
+const scenarios = process.env.BENCH_SCENARIOS_ONLY ? process.env.BENCH_SCENARIOS_ONLY.split(',').map((s) => s.trim()) : null;
+const plan = buildRunList({ repeats, only, kinds }).filter((p) => !scenarios || scenarios.includes(p.scenario));
 console.log(`bench ${run}: ${plan.length} runs (${plan.filter((p) => done.has(p.runId)).length} already ok)`);
 
 function kr1Result(p, runDir, status, startedAt) {
