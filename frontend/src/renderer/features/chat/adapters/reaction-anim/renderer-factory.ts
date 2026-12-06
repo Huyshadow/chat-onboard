@@ -1,4 +1,5 @@
 import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererOptions, RendererStats } from './renderer';
+import { createInPagePort } from './in-page-port';
 import { ThorvgWorkerRenderer } from './thorvg-worker-renderer';
 
 import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
@@ -61,5 +62,8 @@ export class ReactionRendererFactory {
   }
 }
 
-ReactionRendererFactory.register('thorvg-worker', (opts) => new ThorvgWorkerRenderer(opts));
+const thorvgMain = (opts: RendererOptions) => new ThorvgWorkerRenderer({ ...opts, kind: 'thorvg-main', poolSize: 1, makeWorker: createInPagePort });
+// REACTION_WORKERS=0 is the same engine on the main thread (the worker-count sweep's 0 point).
+ReactionRendererFactory.register('thorvg-worker', (opts) => (opts.workers === 0 ? thorvgMain(opts) : new ThorvgWorkerRenderer({ ...opts, poolSize: opts.workers ?? 2 })));
+ReactionRendererFactory.register('thorvg-main', thorvgMain);
 ReactionRendererFactory.register('static', () => new StaticRenderer());

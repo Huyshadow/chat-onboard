@@ -211,4 +211,33 @@ describe('reaction lottie worker', () => {
     player.handle({ type: 'stop', id: 1 });
     expect(replies).toEqual([{ type: 'ended', id: 1, frames: 0, ms: 0 }]);
   });
+
+  it('pause draws no frame until resume, then the clip continues from where it paused', async () => {
+    const { replies, player, play } = setup();
+    play(1, { loop: false });
+    await vi.advanceTimersByTimeAsync(500);
+    const anim = FakeLottie.made[0]!;
+    const drawn = anim.frames.length;
+    const at = anim.frames.at(-1)!;
+    player.handle({ type: 'pause', id: 1 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(anim.frames.length).toBe(drawn);
+    expect(replies).toEqual([]);
+    player.handle({ type: 'resume', id: 1 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(anim.frames.length).toBeGreaterThan(drawn);
+    expect(anim.frames[drawn]!).toBeGreaterThanOrEqual(at);
+    expect(anim.frames[drawn]!).toBeLessThan(at + 3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(replies.map((r) => r.type)).toEqual(['ended']);
+  });
+
+  it('records frame times in ended when asked (main-thread harness)', async () => {
+    const replies: WorkerReply[] = [];
+    const player = createLottiePlayer({ create: (c) => new FakeLottie(c), fetch: async () => ok('{}'), post: (r) => replies.push(r), now: () => Date.now(), recordFrames: true });
+    player.handle({ type: 'play', id: 1, canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, src: '/a.json', width: 10, height: 10, dpr: 1, loop: false });
+    await vi.advanceTimersByTimeAsync(1100);
+    const ended = replies[0] as Extract<WorkerReply, { type: 'ended' }>;
+    expect(ended.frame_times).toHaveLength(ended.frames);
+  });
 });

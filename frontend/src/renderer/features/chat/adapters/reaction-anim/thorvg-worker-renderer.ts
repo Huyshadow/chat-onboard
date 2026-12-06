@@ -1,5 +1,6 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
 import { MAX_REACT_STILL_BYTES } from '@shared/limits';
+import type { WorkerPort } from './in-page-port';
 import { WorkerReply, type WorkerRequest } from './protocol';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererOptions, RendererStats } from './renderer';
 // `?worker&url`, as in search-client.ts: the only syntax Vite bundles a worker for that still lets the URL go
@@ -49,7 +50,7 @@ const STOP_REPLY_MS = 1000;
 
 interface Play {
   id: number;
-  worker: Worker;
+  worker: WorkerPort;
   size: PlayRequest['size'];
   group: string | undefined;
   /** Frees the cap slot and removes the canvas. */
@@ -59,27 +60,31 @@ interface Play {
 
 /** A play that was stopped: its slot is free, `done` waits for the worker's last frame count. */
 interface Stopping {
-  worker: Worker;
-  finish(frames: number, ms: number, measures?: Pick<PlayResult, 'drawMs' | 'maxFrameMs'>): void;
+  worker: WorkerPort;
+  finish(frames: number, ms: number, measures?: Measures): void;
 }
 
 /** What the worker measured of a play (harness only), as the result names it; nothing when it sent none. */
-const measuresOf = (reply: { draw_ms?: number | undefined; max_frame_ms?: number | undefined }): Pick<PlayResult, 'drawMs' | 'maxFrameMs'> => ({
+type Measures = Pick<PlayResult, 'drawMs' | 'maxFrameMs' | 'frameTimes'>;
+const measuresOf = (reply: { draw_ms?: number | undefined; max_frame_ms?: number | undefined; frame_times?: number[] | undefined }): Measures => ({
   ...(reply.draw_ms !== undefined && { drawMs: reply.draw_ms }),
   ...(reply.max_frame_ms !== undefined && { maxFrameMs: reply.max_frame_ms }),
+  ...(reply.frame_times !== undefined && { frameTimes: reply.frame_times }),
 });
 
 /**
  * Default renderer: dotlottie-web (ThorVG) in a small pool of module workers, started lazily and used round-robin
  * per play. Each play mounts a fresh <canvas> in the host and transfers it to the worker, which draws there.
+ * As `thorvg-main` (renderer benchmark) the same class drives the same player on the main thread through an in-page
+ * port, and the canvas is not transferred.
  */
 export class ThorvgWorkerRenderer implements ReactionRenderer {
-  readonly kind = 'thorvg-worker';
-  private readonly makeWorker: () => Worker;
+  readonly kind: 'thorvg-worker' | 'thorvg-main';
+  private readonly makeWorker: () => WorkerPort;
   private readonly reducedMotion: () => boolean;
   private readonly dpr: () => number;
   private readonly log: (event: string, f?: object) => void;
-  private readonly pool: (Worker | null)[];
+  private readonly pool: (WorkerPort | null)[];
   private readonly plays = new Map<number, Play>();
   private readonly stopping = new Map<number, Stopping>();
   private readonly logged = new Set<string>();
@@ -89,12 +94,13 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   private failed = 0;
   private disposed = false;
 
-  constructor(opts: RendererOptions & { makeWorker?: () => Worker; poolSize?: number } = {}) {
+  constructor(opts: RendererOptions & { makeWorker?: () => WorkerPort; poolSize?: number; kind?: 'thorvg-worker' | 'thorvg-main' } = {}) {
+    this.kind = opts.kind ?? 'thorvg-worker';
     this.makeWorker = opts.makeWorker ?? startAnimationWorker;
     this.reducedMotion = opts.reducedMotion ?? (() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
     this.dpr = opts.dpr ?? (() => globalThis.devicePixelRatio || 1);
     this.log = opts.log ?? ((event, f) => console.warn(event, f));
-    this.pool = new Array<Worker | null>(Math.max(1, opts.poolSize ?? 2)).fill(null);
+    this.pool = new Array<WorkerPort | null>(Math.max(1, opts.poolSize ?? 2)).fill(null);
   }
 
   play(r: PlayRequest): PlayHandle | null {
@@ -124,11 +130,14 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     r.host.append(canvas);
     const id = ++this.lastId;
     try {
-      const offscreen = canvas.transferControlToOffscreen();
       // The worker resolves URLs against its own script URL (under /assets/), so it gets the page-resolved one.
       const src = new URL(r.src, location.href).href;
-      const msg: WorkerRequest = { type: 'play', id, canvas: offscreen, src, width, height, dpr, loop: r.loop };
-      worker.postMessage(msg, [offscreen]);
+      if (this.kind === 'thorvg-main') {
+        worker.postMessage({ type: 'play', id, canvas, src, width, height, dpr, loop: r.loop } satisfies WorkerRequest);
+      } else {
+        const offscreen = canvas.transferControlToOffscreen();
+        worker.postMessage({ type: 'play', id, canvas: offscreen, src, width, height, dpr, loop: r.loop } satisfies WorkerRequest, [offscreen]);
+      }
     } catch {
       // A canvas that was already transferred, or a worker that cannot take it: no animation, the static image stays.
       canvas.remove();
@@ -146,7 +155,10 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
       resolve: (result) => resolve(result),
     };
     this.plays.set(id, play);
-    return { stop: () => this.stopPlay(play), done };
+    const send = (type: 'pause' | 'resume') => {
+      if (this.plays.get(id) === play) worker.postMessage({ type, id } satisfies WorkerRequest);
+    };
+    return { stop: () => this.stopPlay(play), done, pause: () => send('pause'), resume: () => send('resume') };
   }
 
   stats(): RendererStats {
@@ -179,7 +191,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     if (this.plays.get(p.id) !== p) return;
     p.release();
     p.worker.postMessage({ type: 'stop', id: p.id } satisfies WorkerRequest);
-    const finish = (frames: number, ms: number, measures: Pick<PlayResult, 'drawMs' | 'maxFrameMs'> = {}) => {
+    const finish = (frames: number, ms: number, measures: Measures = {}) => {
       clearTimeout(timer);
       this.stopping.delete(p.id);
       p.resolve({ outcome: 'stopped', frames, ms, ...measures });
@@ -188,7 +200,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     this.stopping.set(p.id, { worker: p.worker, finish });
   }
 
-  private pickWorker(): Worker | null {
+  private pickWorker(): WorkerPort | null {
     const slot = this.next % this.pool.length;
     let worker = this.pool[slot];
     if (!worker) {

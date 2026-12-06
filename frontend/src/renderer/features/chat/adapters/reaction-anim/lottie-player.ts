@@ -17,7 +17,7 @@ export interface LottieAnimation {
 }
 
 export interface LottieConfig {
-  canvas: OffscreenCanvas;
+  canvas: OffscreenCanvas | HTMLCanvasElement;
   data: string;
   autoplay: false;
   loop: false;
@@ -29,6 +29,8 @@ export interface LottiePlayerDeps {
   fetch(src: string): Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
   post(reply: WorkerReply): void;
   now(): number;
+  /** Harness only (thorvg-main): send when each frame was drawn in `ended.frame_times`. */
+  recordFrames?: boolean;
 }
 
 /** The files are 60 fps; draw every frame (the product floor is 50 fps, so halving is not an option). */
@@ -49,6 +51,9 @@ interface Play {
   drawMs: number;
   lastTickAt: number | null;
   maxGapMs: number;
+  /** When pause() came in; null while running. */
+  pausedAt: number | null;
+  frameTimes: number[] | null;
 }
 
 export function createLottiePlayer(deps: LottiePlayerDeps) {
@@ -86,6 +91,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     deps.post({
       type: 'ended', id: p.id, frames: p.frames, ms: p.firstAt === null ? 0 : deps.now() - p.firstAt,
       ...(p.frames > 0 && { draw_ms: Math.round(p.drawMs * 10) / 10, max_frame_ms: Math.round(p.maxGapMs * 10) / 10 }),
+      ...(p.frameTimes && { frame_times: p.frameTimes }),
     });
   };
 
@@ -97,7 +103,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
 
   // Self-driven loop: the frame shown follows elapsed time at the file's own rate, drawn at most 60 times a second.
   const tick = (p: Play) => {
-    if (plays.get(p.id) !== p || !p.anim) return;
+    if (plays.get(p.id) !== p || !p.anim || p.pausedAt !== null) return;
     try {
       const t = deps.now();
       p.firstAt ??= t;
@@ -110,6 +116,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
       p.anim.setFrame(atEnd ? last : frame);
       p.drawMs += deps.now() - t;
       p.frames++;
+      p.frameTimes?.push(t);
       const next = p.firstAt + p.frames * FRAME_MS;
       if (atEnd) {
         if (!p.loop) return end(p);
@@ -125,7 +132,8 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
   const play = async (msg: Extract<WorkerRequest, { type: 'play' }>) => {
     const old = plays.get(msg.id);
     if (old) drop(old);
-    const p: Play = { id: msg.id, loop: msg.loop, anim: null, timer: undefined, frames: 0, firstAt: null, cycleAt: 0, drawMs: 0, lastTickAt: null, maxGapMs: 0 };
+    const p: Play = { id: msg.id, loop: msg.loop, anim: null, timer: undefined, frames: 0, firstAt: null, cycleAt: 0, drawMs: 0, lastTickAt: null, maxGapMs: 0,
+      pausedAt: null, frameTimes: deps.recordFrames ? [] : null };
     plays.set(msg.id, p);
     try {
       msg.canvas.width = msg.width;
@@ -154,6 +162,32 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     }
   };
 
+  // A paused play keeps its slot and its last frame on screen; resume shifts its clock by the paused time, so the clip
+  // continues where it stopped and the gap is not counted as a slow frame.
+  const pause = (p: Play) => {
+    if (p.pausedAt !== null) return;
+    p.pausedAt = deps.now();
+    clearTimeout(p.timer);
+    p.timer = undefined;
+  };
+  const resume = (p: Play) => {
+    if (p.pausedAt === null) return;
+    const paused = deps.now() - p.pausedAt;
+    p.pausedAt = null;
+    if (p.firstAt === null) {
+      // Paused before the first frame: start now if the file is loaded, else `load` starts it as usual.
+      if (p.anim?.isLoaded) {
+        p.cycleAt = deps.now();
+        tick(p);
+      }
+      return;
+    }
+    p.firstAt += paused;
+    p.cycleAt += paused;
+    if (p.lastTickAt !== null) p.lastTickAt += paused;
+    tick(p);
+  };
+
   return {
     handle(data: unknown): void {
       const msg = data as WorkerRequest | null;
@@ -163,6 +197,9 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
         // Always answer a stop: the page waits for this `ended` to read the play's frames/ms.
         if (p) end(p);
         else deps.post({ type: 'ended', id: msg.id, frames: 0, ms: 0 });
+      } else if ((msg?.type === 'pause' || msg?.type === 'resume') && typeof msg.id === 'number') {
+        const p = plays.get(msg.id);
+        if (p) (msg.type === 'pause' ? pause : resume)(p);
       }
     },
   };
