@@ -211,9 +211,9 @@ window; worker frame counts vs presented frames; one machine).
 - **Desktop tracing.** CDP tracing against Electron through Playwright's `_electron` page (CDP session) is allowed;
   if a trace cannot be taken, those cells say "missing" and `perf.sample` still fills CPU %, GPU %, memory and fps.
 - **Matrix size.** The 0–16 sweep only in scenario 1 (load); every other scenario uses pool size 2. That is
-  (17 + 17 + 16) sizes × 2 targets × 3 repeats = 300 sweep runs, plus 7 kinds × (load + idle + interaction +
-  abort) × 2 targets × 3 = 168, plus 7 KR1 live runs × 3 = 21: about 489 runs. At ~30–40 s each (launch included)
-  that is roughly 4–5 h sequential, so `bench:renderers` takes `--only sweep|kinds|kr1` and `--resume <run>` (skips
+  (17 + 17 + 16) sizes × 2 targets × 3 repeats = 300 sweep runs, plus 7 kinds × (idle + load + interaction +
+  abort-off + abort-on) × 2 targets × 3 = 210, plus 7 KR1 live runs × 3 = 21: about 531 runs, each 12 s of scenario plus
+  ~20–30 s of real-chat setup; that is roughly 5–6 h sequential, so `bench:renderers` takes `--only sweep|kinds|kr1` and `--resume <run>` (skips
   run ids already `ok` in `results.json`) to split it over several sittings.
 
 ## Left to the builder
