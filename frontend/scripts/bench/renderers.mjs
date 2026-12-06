@@ -60,7 +60,8 @@ for (const [i, p] of plan.entries()) {
   console.log(`[${i + 1}/${plan.length}] ${p.runId}`);
   const spec = p.part === 'kr1' ? 'tests/e2e/reaction/live-animation-noise.spec.ts' : 'tests/e2e/reaction/renderer-bench.spec.ts';
   const env = { ...process.env, ...observeEnv, ...p.env, BENCH_RUN: run, KR1_DIR: runDir };
-  const res = spawnSync('pnpm', ['exec', 'playwright', 'test', spec], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  // A failed run keeps its Playwright trace (the last action before a hang or a timeout) in its own folder.
+  const res = spawnSync('pnpm', ['exec', 'playwright', 'test', spec, '--trace', 'retain-on-failure', '--output', path.join(runDir, 'pw')], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   writeFileSync(path.join(runDir, 'playwright.log'), `${res.stdout ?? ''}${res.stderr ?? ''}`);
   const resultFile = path.join(runDir, 'result.json');
   let result;

@@ -38,11 +38,11 @@ function manualTicker() {
   return { ticker, step, size: () => fns.size };
 }
 
-interface Draw { canvas: HTMLCanvasElement; bitmap: ImageBitmap }
+interface Draw { canvas: HTMLCanvasElement; bitmap: ImageBitmap; x: number; y: number }
 let draws: Draw[];
 const fakeContext = (canvas: HTMLCanvasElement) => ({
   clearRect: () => {},
-  drawImage: (b: ImageBitmap) => { draws.push({ canvas, bitmap: b }); },
+  drawImage: (b: ImageBitmap, x: number, y: number) => { draws.push({ canvas, bitmap: b, x, y }); },
   setTransform: () => {},
 });
 
@@ -169,5 +169,27 @@ describe('CachedBlitRenderer', () => {
     step(17);
     step(17);
     expect(draws.at(-1)!.bitmap).not.toBe(shown);
+  });
+
+  it('a row opening with a scale animation: the canvas takes the row\'s layout size and plays are placed unscaled', () => {
+    const { renderer, port, step } = setup();
+    const row = document.createElement('span');
+    row.dataset.reactionRow = '';
+    document.body.append(row);
+    const h = host(row);
+    // Mid pop-in at scale 0.5: the rects are half the layout size.
+    Object.defineProperty(row, 'offsetWidth', { value: 300 });
+    Object.defineProperty(row, 'offsetHeight', { value: 60 });
+    row.getBoundingClientRect = () => ({ left: 0, top: 0, width: 150, height: 30, right: 150, bottom: 30, x: 0, y: 0, toJSON: () => ({}) });
+    h.getBoundingClientRect = () => ({ left: 50, top: 5, width: 16, height: 16, right: 66, bottom: 21, x: 50, y: 5, toJSON: () => ({}) });
+    renderer.play(req({ host: h }));
+    const canvas = row.querySelector('canvas')!;
+    expect(canvas.style.width).toBe('300px');
+    expect(canvas.style.height).toBe('60px');
+    step(0);
+    port.answer(10);
+    step(1000 / 60);
+    // host at 100 px in layout (50 / 0.5), 32 px wide (16 / 0.5), so a 32 px play sits at x 100, y 10
+    expect(draws.at(-1)).toMatchObject({ x: 100, y: 10 });
   });
 });

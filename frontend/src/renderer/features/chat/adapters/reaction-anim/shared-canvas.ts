@@ -49,7 +49,8 @@ export class SharedCanvases {
       this.surfaces.set(owner, s);
     }
     s.users++;
-    const box = row ? owner.getBoundingClientRect() : { width: w, height: h };
+    // The row's LAYOUT size, not its rect: the picker pops in with a scale animation, and a rect taken mid-animation is smaller.
+    const box = row ? { width: owner.offsetWidth || owner.getBoundingClientRect().width, height: owner.offsetHeight || owner.getBoundingClientRect().height } : { width: w, height: h };
     this.resize(s, Math.max(s.width, box.width), Math.max(s.height, box.height));
     return s;
   }

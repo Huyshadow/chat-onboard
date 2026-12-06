@@ -96,10 +96,13 @@ export class CachedBlitRenderer extends PlayBook {
     let x = (surface.width - r.width) / 2;
     let y = (surface.height - r.height) / 2;
     if (row) {
+      // Rects include the row's pop-in scale; dividing by it gives layout pixels, which is what the canvas is sized in.
       const o = owner.getBoundingClientRect();
       const h = r.host.getBoundingClientRect();
-      x = h.left - o.left + (h.width - r.width) / 2;
-      y = h.top - o.top + (h.height - r.height) / 2;
+      const sx = owner.offsetWidth > 0 && o.width > 0 ? o.width / owner.offsetWidth : 1;
+      const sy = owner.offsetHeight > 0 && o.height > 0 ? o.height / owner.offsetHeight : 1;
+      x = (h.left - o.left) / sx + (h.width / sx - r.width) / 2;
+      y = (h.top - o.top) / sy + (h.height / sy - r.height) / 2;
     }
     const group = small ? undefined : (r.group ?? `big-${++this.bigSeq}`);
     if (group !== undefined) this.cache.setBigGroup(group);
