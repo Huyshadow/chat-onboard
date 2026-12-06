@@ -84,9 +84,12 @@ export function freezeDuringInput(frameTimes: number[], inputs: { at: number; du
 export interface PerfSample {
   event: 'perf.sample';
   ts_client: { wall: number };
+  /** The main process's sample (main-perf.ts) has cpu per process kind; the page's own perf.sample (fps) has none. */
   cpu?: Record<string, number>;
-  mem_mb?: Record<string, number>;
+  /** Working set of all the app's processes, MB. */
+  mem_mb?: number;
   gpu_util?: number;
+  fps?: number;
 }
 
 /** The desktop main process's perf.sample events (observe ndjson) whose wall clock falls in [from, to]. */
@@ -124,6 +127,8 @@ export interface RawRun {
   perf: PerfSample[];
   interact: Record<string, unknown>[];
   cache: unknown;
+  /** One instant on both clocks (a performance.mark seen in the trace): maps page ms to trace µs. */
+  markUs?: { trace: number; page: number };
 }
 
 export type Measures = Record<string, number | null> & { cache?: unknown };
@@ -159,10 +164,11 @@ export function summarizeRun(raw: RawRun): { measures: Measures; missing: Record
   set('workerMsPerS', busy.workerMsPerS, raw.trace ? 'no dedicated worker in the trace (this kind starts none)' : 'no trace');
   set('gpuMsPerS', busy.gpuMsPerS, raw.trace ? 'no GPU/compositor thread in the trace' : 'no trace');
 
-  const gpu = raw.perf.map((p) => p.gpu_util).filter((x): x is number => x !== undefined);
+  const main = raw.perf.filter((p) => p.cpu !== undefined);
+  const gpu = main.map((p) => p.gpu_util).filter((x): x is number => x !== undefined);
   set('gpuPct', raw.target === 'desktop' && gpu.length ? r1(gpu.reduce((a, b) => a + b, 0) / gpu.length) : null,
     raw.target === 'desktop' ? 'no gpu_util sample (CHAT_OBSERVE collector)' : 'desktop only (macOS ioreg)');
-  const ws = raw.perf.map((p) => (p.mem_mb ? Object.values(p.mem_mb).reduce((a, b) => a + b, 0) : null));
+  const ws = main.map((p) => p.mem_mb ?? null);
   set('workingSetMb', raw.target === 'desktop' ? maxOf(ws) : null, raw.target === 'desktop' ? 'no perf.sample (CHAT_OBSERVE collector)' : 'desktop only (getAppMetrics)');
 
   set('heapPeakMb', maxOf(raw.memory.map((x) => x.heapUsedMb)), 'CDP Performance.getMetrics failed');
@@ -187,6 +193,16 @@ export function summarizeRun(raw: RawRun): { measures: Measures; missing: Record
   const mid = latencies.length / 2;
   set('abortLatencyMs', latencies.length ? r1(latencies.length % 2 ? latencies[Math.floor(mid)]! : (latencies[mid - 1]! + latencies[mid]!) / 2) : null,
     'no tap stopped a play (policy off, or no tap on a playing reaction)');
+
+  // Abort by interaction: how much main + worker CPU falls in the second after the first tap stop vs the second before.
+  const firstStop = raw.interact.find((e) => e.event === 'interact.stop' && e.reason === 'tap');
+  if (firstStop && raw.trace && raw.markUs) {
+    const t = raw.markUs.trace + (Number(firstStop.at) - raw.markUs.page) * 1000;
+    const cpu = (w: Window) => { const b = busyByThread(raw.trace!.events, w); return (b.mainMsPerS ?? 0) + (b.workerMsPerS ?? 0); };
+    set('cpuDropMsPerS', r1(cpu({ from: t - 1e6, to: t }) - cpu({ from: t, to: t + 1e6 })), '');
+  } else {
+    set('cpuDropMsPerS', null, !firstStop ? 'no tap stopped a play' : 'no trace or no clock mark in it');
+  }
 
   if (raw.plays.some((p) => p.result.firstPlay !== undefined)) {
     set('firstPlay', playRate(raw.plays.filter((p) => p.result.firstPlay === true)), 'no first play in the run');

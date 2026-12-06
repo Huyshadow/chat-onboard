@@ -1,0 +1,105 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import {
+  KEY_OF, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, messageRows, openBar, openLiveDevice, pause,
+  startCsProxy, startLiveWeb, type LiveEnv, type WebDevice,
+} from '../live';
+import { installEventTiming } from './probes';
+
+// Renderer benchmark, in the real chat app (user, 6 Dec): the KR1 setup (a viewer with a group conversation open, a reacted
+// message at the top, 12 noise devices) and the fixed schedules each scenario drives through the real UI. Every renderer
+// gets exactly the same actions, so the only difference between runs is the renderer.
+
+export const NOISE_DEVICES = 12;
+export const NOISE_HZ = 4.5;
+const FILLERS = 40;
+const HOLD_MS = 480;
+
+export interface BenchChat { device: WebDevice; page: Page; msg: Locator; conv: number; wires: WireDevice[]; close(): Promise<void> }
+
+export async function setupConversation(env: LiveEnv, run: string): Promise<BenchChat> {
+  const viewer = accountName(run, 'viewer');
+  const reactor = accountName(run, 'reactor');
+  const noisy = Array.from({ length: NOISE_DEVICES }, (_, i) => accountName(run, `noise${String(i + 1).padStart(2, '0')}`));
+  const title = `bench-${run}`;
+  addUsers(env, [viewer, reactor, ...noisy]);
+  const conv = await createGroup(env, viewer, [reactor, ...noisy], title);
+  const wires = await Promise.all(noisy.map((u) => WireDevice.connect(env, u, 'noise')));
+  const reactorWire = await WireDevice.connect(env, reactor, 'reactor');
+  const proxy = await startCsProxy(env);
+  const web = await startLiveWeb(env, proxy, process.env.HEADED === '1');
+  const target = await wires[0]!.send(conv, `bench target ${run}`);
+  await reactorWire.react(conv, target!.server_id!, 'heart');
+  for (let i = 0; i < FILLERS; i += 1) await wires[i % wires.length]!.send(conv, `filler ${i}`);
+  // The harness flag makes the page log every play (bench-hooks.ts) and main-thread kinds record their frame times.
+  const device = await openLiveDevice(web, env, viewer, title, async (context) => {
+    await context.addInitScript(() => { window.__REACTION_LOAD_E2E__ = true; });
+    await installEventTiming(context);
+  });
+  const page = device.page;
+  await expect(messageRows(page).first()).toContainText(`bench target ${run}`, { timeout: 30_000 });
+  await expect(chipOf(messageRows(page).first())).toBeVisible({ timeout: 30_000 });
+  await page.getByRole('log', { name: 'Messages' }).evaluate((el) => { el.scrollTop = 0; });
+  return {
+    device, page, msg: messageRows(page).first(), conv, wires,
+    close: async () => {
+      for (const w of [...wires, reactorWire]) w.close();
+      await web.close();
+      await proxy.close();
+    },
+  };
+}
+
+/** One load cycle: the picker open 1.5 s (its hover loops play), a long press (effect + activate), a tap on the bar. */
+async function loadCycle(page: Page, msg: Locator, i: number): Promise<void> {
+  const label = REACT_LABELS[i % REACT_LABELS.length]!;
+  await openBar(page, msg);
+  await pause(1_500);
+  const at = (await barCentres(page))[KEY_OF[label]!]!;
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await pause(HOLD_MS);
+  await page.mouse.up();
+  await pause(600);
+  await openBar(page, msg);
+  await page.getByRole('menuitem', { name: REACT_LABELS[(i + 1) % REACT_LABELS.length]!, exact: true }).click({ timeout: 4_000 });
+  await pause(300);
+}
+
+/** Typing and scrolling while the plays run: 20 characters at 50 ms each, then 3 wheel scrolls of 600 px over the thread. */
+async function interactCycle(page: Page): Promise<void> {
+  const composer = page.getByLabel('Message', { exact: true });
+  await composer.click();
+  await composer.pressSequentially('bench typing 12345678', { delay: 50 });
+  await composer.fill('');
+  const box = await page.getByRole('log', { name: 'Messages' }).boundingBox();
+  if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let k = 0; k < 3; k += 1) {
+    await page.mouse.wheel(0, k % 2 === 0 ? 600 : -600);
+    await pause(150);
+  }
+}
+
+export type Scenario = 'idle' | 'load' | 'interaction' | 'abort-off' | 'abort-on';
+
+/** Drives `scenario` for `seconds`; returns how many cycles ran and how many actions failed (a closed picker, a moved row). */
+export async function drive(page: Page, msg: Locator, scenario: Scenario, seconds: number): Promise<{ cycles: number; failed: number }> {
+  const until = Date.now() + seconds * 1000;
+  let cycles = 0;
+  let failed = 0;
+  if (scenario === 'idle') {
+    await pause(seconds * 1000);
+    return { cycles, failed };
+  }
+  while (Date.now() < until - 500) {
+    try {
+      await loadCycle(page, msg, cycles);
+      if (scenario !== 'load') await interactCycle(page);
+    } catch {
+      failed += 1;
+      await page.keyboard.press('Escape').catch(() => undefined);
+    }
+    cycles += 1;
+  }
+  await page.keyboard.press('Escape').catch(() => undefined);
+  return { cycles, failed };
+}

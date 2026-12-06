@@ -2,7 +2,8 @@
 // wrapper around whichever renderer the page uses, so every kind gets it with no per-renderer code:
 //   - a play whose host leaves the screen is stopped (one shared IntersectionObserver);
 //   - a scroll pauses every running play and resumes them after `idleMs` with no scroll (a handle with no pause is stopped);
-//   - a pointerdown on a playing host stops that play.
+//   - a pointerdown on a playing host, or on an element around it (the host has pointer-events: none, so a tap lands on the
+//     button that holds it), stops that play.
 // In the harness each action emits interact.stop {reason, at} / interact.pause {at} so the bench can measure abort latency.
 import type { ReactObserver } from '@shared/observe/event';
 import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererStats } from './renderer';
@@ -14,7 +15,7 @@ export interface InteractStopDeps {
   observe?: ReactObserver;
 }
 
-interface Entry { host: HTMLElement; handle: PlayHandle; paused: boolean; onTap: () => void }
+interface Entry { host: HTMLElement; handle: PlayHandle; paused: boolean }
 
 export function withInteractStop(inner: ReactionRenderer, on: boolean, deps: InteractStopDeps = {}): ReactionRenderer {
   return on ? new InteractStopRenderer(inner, deps) : inner;
@@ -28,6 +29,11 @@ class InteractStopRenderer implements ReactionRenderer {
   private readonly observe: ReactObserver | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly onScroll = () => this.scrolled();
+  private readonly onPointerDown = (e: Event) => {
+    const target = e.target;
+    if (!(target instanceof Node)) return;
+    for (const entry of [...this.entries]) if (target.contains(entry.host)) this.stop(entry, 'tap');
+  };
 
   constructor(private readonly inner: ReactionRenderer, deps: InteractStopDeps) {
     const IO = deps.io ?? globalThis.IntersectionObserver;
@@ -41,6 +47,7 @@ class InteractStopRenderer implements ReactionRenderer {
     this.idleMs = deps.idleMs ?? 150;
     this.observe = deps.observe;
     this.root.addEventListener('scroll', this.onScroll, { capture: true, passive: true });
+    this.root.addEventListener('pointerdown', this.onPointerDown, { capture: true });
   }
 
   get kind(): RendererKind {
@@ -50,10 +57,9 @@ class InteractStopRenderer implements ReactionRenderer {
   play(r: PlayRequest): PlayHandle | null {
     const handle = this.inner.play(r);
     if (!handle) return null;
-    const entry: Entry = { host: r.host, handle, paused: false, onTap: () => this.stop(entry, 'tap') };
+    const entry: Entry = { host: r.host, handle, paused: false };
     this.entries.add(entry);
     this.io?.observe(r.host);
-    r.host.addEventListener('pointerdown', entry.onTap);
     void handle.done.then(() => this.forget(entry));
     return handle;
   }
@@ -65,6 +71,7 @@ class InteractStopRenderer implements ReactionRenderer {
   dispose(): void {
     clearTimeout(this.idleTimer);
     this.root.removeEventListener('scroll', this.onScroll, { capture: true });
+    this.root.removeEventListener('pointerdown', this.onPointerDown, { capture: true });
     this.io?.disconnect();
     this.entries.clear();
     this.inner.dispose();
@@ -79,7 +86,6 @@ class InteractStopRenderer implements ReactionRenderer {
 
   private forget(e: Entry) {
     if (!this.entries.delete(e)) return;
-    e.host.removeEventListener('pointerdown', e.onTap);
     // Another play may still use the same host (a big group's two clips).
     if (![...this.entries].some((x) => x.host === e.host)) this.io?.unobserve(e.host);
   }

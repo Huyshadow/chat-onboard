@@ -88,10 +88,11 @@ describe('summarizeRun', () => {
     expect(measures.maxFreezeMs).toBeNull();
   });
 
-  it('desktop: GPU % is the mean of gpu_util, working set the peak sum of mem_mb', () => {
+  it('desktop: GPU % is the mean of gpu_util, working set the peak mem_mb; the page\'s own perf.sample (no cpu) is ignored', () => {
     const perf = [
-      { event: 'perf.sample' as const, ts_client: { wall: 1 }, gpu_util: 20, mem_mb: { browser: 100, renderer: 200, gpu: 50 } },
-      { event: 'perf.sample' as const, ts_client: { wall: 2 }, gpu_util: 40, mem_mb: { browser: 100, renderer: 260, gpu: 50 } },
+      { event: 'perf.sample' as const, ts_client: { wall: 1 }, cpu: { main: 1, renderer: 9, gpu: 3, workers: 2 }, gpu_util: 20, mem_mb: 350 },
+      { event: 'perf.sample' as const, ts_client: { wall: 2 }, cpu: { main: 1, renderer: 9, gpu: 3, workers: 2 }, gpu_util: 40, mem_mb: 410 },
+      { event: 'perf.sample' as const, ts_client: { wall: 2 }, fps: 60, mem_mb: 9999 },
     ];
     expect(summarizeRun({ ...base, target: 'desktop', perf }).measures).toMatchObject({ gpuPct: 30, workingSetMb: 410 });
   });
@@ -110,3 +111,27 @@ describe('summarizeRun', () => {
     expect(summarizeRun({ ...base, plays }).measures).toMatchObject({ firstPlay: 50, repeatPlay: 60 });
   });
 });
+
+describe('cpuDrop', () => {
+  it('main + worker busy in the 1 s before the first tap stop minus the 1 s after (page clock mapped by the mark)', () => {
+    // fixture: main 50 ms at 0.10 s + 150 ms at 1.0 s; worker 400 ms at 0 s + 200 ms at 1.5 s. Mark at trace 0 = page 5000 ms.
+    const interact = [{ event: 'interact.stop', reason: 'tap', at: 6000 }];
+    const raw = { ...baseRun(), interact, markUs: { trace: 0, page: 5000 } };
+    // before [0, 1 s): main 50 + worker 400 = 450; after [1 s, 2 s): main 150 + 100 (clipped) + worker 200 = 450 → 0 ms/s
+    expect(summarizeRun(raw).measures.cpuDropMsPerS).toBe(0);
+    const later = { ...raw, interact: [{ event: 'interact.stop', reason: 'tap', at: 5500 }] };
+    // before [-0.5, 0.5): 50 + 400 = 450; after [0.5, 1.5): 150 + 0 = 150 → 300 ms/s fall
+    expect(summarizeRun(later).measures.cpuDropMsPerS).toBe(300);
+  });
+
+  it('missing without a stop or without the mark', () => {
+    expect(summarizeRun(baseRun()).missing.cpuDropMsPerS).toBeDefined();
+  });
+});
+
+function baseRun(): RawRun {
+  return {
+    target: 'web', fps: [60], longTasks: 0, plays: [], inputs: [], memory: [], perf: [], interact: [], cache: null,
+    trace: { events: trace.traceEvents, from: 0, to: 2_000_000 },
+  };
+}

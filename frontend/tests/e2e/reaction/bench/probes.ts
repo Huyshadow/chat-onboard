@@ -8,7 +8,7 @@ export { inputSummary } from '../../../helpers/reaction/bench-measures';
 
 const CATEGORIES = [
   'toplevel', 'devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'viz', 'gpu', 'cc', 'benchmark',
-  '__metadata',
+  'blink.user_timing', '__metadata',
 ].join(',');
 
 export interface Trace { stop(): Promise<{ events: TraceEvent[]; startUs: number; endUs: number } | null> }

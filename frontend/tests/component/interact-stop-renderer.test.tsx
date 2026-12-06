@@ -103,4 +103,18 @@ describe('withInteractStop', () => {
     expect(emit).toHaveBeenCalledWith('interact.pause', expect.objectContaining({ at: expect.any(Number) }));
     expect(emit).toHaveBeenCalledWith('interact.stop', expect.objectContaining({ reason: 'tap', at: expect.any(Number) }));
   });
+
+  it('a tap on the element around a playing host stops it (the host itself has pointer-events: none)', () => {
+    const { inner, plays } = fakeInner();
+    const policy = withInteractStop(inner, true, deps());
+    const button = document.createElement('button');
+    document.body.append(button);
+    const host = document.createElement('span');
+    host.style.pointerEvents = 'none';
+    button.append(host);
+    policy.play(req({ host }));
+    policy.play(req());
+    button.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(plays.map((p) => p.stopped)).toEqual([true, false]);
+  });
 });

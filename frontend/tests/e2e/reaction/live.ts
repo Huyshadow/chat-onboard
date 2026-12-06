@@ -12,6 +12,7 @@ import { devicePulls, readRunEvents } from '../../helpers/reaction/pull-trace';
 import { recordSeries } from '../../helpers/reaction/series';
 import { fpsWindows, percentile } from '../../helpers/reaction/stats';
 import { BUILTIN_KEYS, type IconReading } from '../../helpers/reaction/svg-icons';
+import { parseReactionConfig } from '../../../src/shared/reaction-config';
 import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
 import { launchApp, signInDesktop } from '../helpers';
 import { installProbes, readProbes, type Probes } from './probes';
@@ -359,7 +360,9 @@ export interface LiveWeb {
 /** The web client served by the real bridge, its chat socket going through `proxy` (when given). `headed` opens a visible window. */
 export async function startLiveWeb(live: LiveEnv, proxy: CsProxy | null, headed = false): Promise<LiveWeb> {
   const options = webOptions(live.server, path.resolve(ASSETS_DIR));
-  const bridge = await startWebServer(proxy ? { ...options, chatServers: parseServerList(proxy.address) } : options);
+  // REACTION_* from this process (the renderer bench sets them per run), as `pnpm web` reads them from .env.
+  const withReaction = { ...options, reaction: parseReactionConfig(process.env) };
+  const bridge = await startWebServer(proxy ? { ...withReaction, chatServers: parseServerList(proxy.address) } : withReaction);
   const browser = await chromium.launch({ headless: !headed });
   const apps: ElectronApplication[] = [];
   return {
@@ -385,9 +388,11 @@ export interface PullTrace { at: number; status: number; conv: number; since: nu
 
 /** Signs `user` in on a new device (a fresh profile), waits for it to be online, and opens the conversation named `title`.
  * The rAF and long-task probes are installed from the first frame. */
-export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp): Promise<WebDevice> {
+/** `init`: more init scripts for the device's page (the renderer bench's), installed with the probes, before the first load. */
+export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp, init?: (context: BrowserContext) => Promise<void>): Promise<WebDevice> {
   const context = await web.browser.newContext({ viewport: { width: 1280, height: 900 } });
   await installProbes(context);
+  await init?.(context);
   await installPlayCounter(context);
   const page = await context.newPage();
   const errors: string[] = [];
@@ -422,14 +427,15 @@ export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, t
  * side); its chat socket goes through the run's CS proxy, and CHAT_OBSERVE reaches it from this process's environment, so the board
  * gets the desktop's process CPU, GPU and memory. Its main process fetches the react log straight from the core (HELLO_OK.media),
  * not from the page: `pulls` stays empty there, and the specs only use it for their diagnostic traces. */
-export async function openLiveDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp): Promise<WebDevice> {
-  if (okrClient() === 'web') return openWebDevice(web, live, user, title);
+export async function openLiveDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp, init?: (context: BrowserContext) => Promise<void>): Promise<WebDevice> {
+  if (okrClient() === 'web') return openWebDevice(web, live, user, title, init);
   const { app, page } = await launchApp({ live: { chatServer: web.chatServer, authUrl: live.authUrl } });
   web.apps.push(app);
   // The probes and the play counter are init scripts: the first window has already loaded, so they run from the reload on.
   const context = app.context();
   await installProbes(context);
   await installPlayCounter(context);
+  await init?.(context);
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   const errors: string[] = [];
