@@ -31,7 +31,7 @@ const full = {
 describe('measureBytes', () => {
   it('sizes each renderer as its own code plus the clip set it plays', () => {
     const m = measureBytes(fakeBuild(full));
-    const of = (k: string) => m.kinds.find((r) => r.kind === k)!;
+    const of = (k: string) => { const r = m.kinds.find((x) => x.kind === k)!; return { code: r.code!, clips: r.clips! }; };
     expect(of('thorvg-worker').code.raw).toBe(1110);
     expect(of('cached-blit-shared').code.raw).toBe(1110);
     expect(of('thorvg-main').code.raw).toBe(1000 + 10 + 'class DotLottie{} '.length + 200);
