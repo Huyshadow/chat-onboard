@@ -1,4 +1,3 @@
-import { reactionSprite } from '../../presentation/reactions/reaction-assets';
 import { pageTicker, type FrameTicker } from './frame-ticker';
 import { PlayBook, type PlayContext, type Running } from './play-book';
 import type { PlayRequest, ReactionClipFile, RendererOptions } from './renderer';
@@ -8,7 +7,8 @@ import type { PlayRequest, ReactionClipFile, RendererOptions } from './renderer'
 // frame elapsed time asks for. No Lottie engine at run time: the cost is decoding the sheet and the style/paint per frame.
 
 export interface SpriteManifest { frames: number; fps: number; columns: number; cell: number }
-type SpriteLookup = (key: string, file: ReactionClipFile) => { sheet: string; manifest: string } | null;
+/** Where a clip's baked sheet is; the presentation layer passes `reactionSprite` (reaction-assets.ts). */
+export type SpriteLookup = (key: string, file: ReactionClipFile) => { sheet: string; manifest: string } | null;
 
 export class JsSpriteRenderer extends PlayBook {
   readonly kind = 'js-sprite';
@@ -17,10 +17,10 @@ export class JsSpriteRenderer extends PlayBook {
   private readonly manifests = new Map<string, Promise<SpriteManifest>>();
   private readonly missing = new Set<string>();
 
-  constructor(opts: RendererOptions & { ticker?: FrameTicker; sprite?: SpriteLookup }) {
+  constructor(opts: RendererOptions & { ticker?: FrameTicker; sprite: SpriteLookup }) {
     super(opts);
     this.ticker = opts.ticker ?? pageTicker();
-    this.sprite = opts.sprite ?? reactionSprite;
+    this.sprite = opts.sprite;
   }
 
   override play(r: PlayRequest) {

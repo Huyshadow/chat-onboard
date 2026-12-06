@@ -3,6 +3,7 @@ import type { ReactionRenderer } from '../../adapters/reaction-anim/renderer';
 import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
 import { withObservation } from '../../adapters/reaction-anim/observed-renderer';
 import { pageProbe } from '@renderer/observe/probe';
+import './register-renderers';
 
 let pageRenderer: ReactionRenderer | null = null;
 

@@ -5,6 +5,7 @@
 import type { PlayHandle, PlayRequest, PlayResult, RendererKind, RendererStats } from '../../adapters/reaction-anim/renderer';
 import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
 import { reactionAsset } from './reaction-assets';
+import './register-renderers';
 
 export interface LoadPlay {
   label: string;
