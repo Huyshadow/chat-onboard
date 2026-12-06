@@ -115,3 +115,30 @@ edit source while packaging. The browser/desktop integration test uses a real
 TCP fixture by default; it is not proof of the external Go backend. To test an
 already-running real backend, use
 `DESKFLOW_WEB_E2E_SERVER=localhost:7001 pnpm e2e` (this sends test messages).
+
+## Reaction renderer benchmark
+
+Seven ways of drawing a reaction (`thorvg-main`, `thorvg-worker` (default), `cached-blit-shared`, `lottie-svg`,
+`lottie-canvas`, `tlottie`, `js-sprite`) are measured on FPS, CPU, GPU, memory and interaction **in the real chat app**,
+web and desktop. Design: `docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md`.
+
+The renderer is picked at startup from `frontend/.env` (or the process env, which wins); a restart picks up a change:
+
+```sh
+REACTION_RENDERER=thorvg-worker   # any of the seven, or static
+REACTION_WORKERS=2                # 0..16; 0 = the same engine on the main thread
+REACTION_INTERACT_STOP=0          # 1 = scroll pauses plays, off-screen and tapped plays stop
+```
+
+```sh
+pnpm assets:reactions --format sprite     # once: Lottie files + baked sprite sheets, so every kind runs on one build
+bash scripts/test-live.sh up              # Postgres + Redis
+pnpm bench:renderers                      # all ~531 runs, several hours; results in .run/bench/<run>/
+pnpm bench:renderers --only kinds --repeats 1             # one sitting's worth
+pnpm bench:renderers --resume <run>       # skips the runs already ok
+BENCH_KINDS_ONLY=js-sprite,lottie-svg pnpm bench:renderers --only kinds   # a subset
+```
+
+One run by hand: `BENCH_KIND=lottie-svg REACTION_RENDERER=lottie-svg BENCH_SCENARIO=load bash scripts/test-live.sh ui
+tests/e2e/reaction/renderer-bench.spec.ts` (add `OKR_CLIENT=desktop` for the app). Do not run it next to demos, chaos
+suites or other live e2e: they share containers.

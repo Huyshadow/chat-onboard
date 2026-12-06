@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import {
   KEY_OF, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, messageRows, openBar, openLiveDevice, pause,
@@ -77,6 +78,43 @@ async function interactCycle(page: Page): Promise<void> {
     await page.mouse.wheel(0, k % 2 === 0 ? 600 : -600);
     await pause(150);
   }
+}
+
+/** Screenshots of the renderer at work, taken AFTER the measured window (a capture costs CPU/GPU, so never inside it): the chat at
+ *  rest, the picker with its hover loops, a long press mid-animation, and a tap's play. Best effort: a shot that fails is skipped. */
+export async function captureShots(page: Page, msg: Locator, dir: string): Promise<string[]> {
+  const saved: string[] = [];
+  const shot = async (name: string) => {
+    try {
+      await page.screenshot({ path: path.join(dir, `${name}.png`) });
+      saved.push(`${name}.png`);
+    } catch {
+      // the page went away or the capture timed out: the run's numbers stand without it
+    }
+  };
+  try {
+    await page.keyboard.press('Escape').catch(() => undefined);
+    await pause(400);
+    await shot('1-chat');
+    await openBar(page, msg);
+    await pause(700);
+    await shot('2-picker-hover');
+    const at = (await barCentres(page))[KEY_OF.Heart!]!;
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await pause(HOLD_MS);
+    await page.mouse.up();
+    await pause(250);
+    await shot('3-long-press-big');
+    await pause(1_200);
+    await openBar(page, msg);
+    await page.getByRole('menuitem', { name: 'Like', exact: true }).click({ timeout: 4_000 });
+    await pause(150);
+    await shot('4-tap');
+  } catch {
+    // a step of the UI did not answer: keep the shots taken so far
+  }
+  return saved;
 }
 
 export type Scenario = 'idle' | 'load' | 'interaction' | 'abort-off' | 'abort-on';

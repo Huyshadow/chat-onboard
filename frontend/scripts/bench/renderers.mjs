@@ -48,6 +48,7 @@ function kr1Result(p, runDir, status, startedAt) {
     status: fps ? 'ok' : status, ...(fps ? {} : { reason: 'KR1 wrote no fps check' }), startedAt, durationMs: Date.now() - startedAt,
     measures: { pageFpsMin: fps?.value ?? null, longTasks: lt?.value ?? null }, missing: fps ? {} : { pageFpsMin: 'KR1 wrote no fps check' },
     kr1: checks.map((c) => ({ name: c.name, status: c.status, measured: c.measured })),
+    shots: existsSync(runDir) ? readdirSync(runDir).filter((f) => f.endsWith('.png')).sort() : [],
   };
 }
 

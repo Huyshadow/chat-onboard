@@ -3,7 +3,7 @@ import path from 'node:path';
 import { test } from '@playwright/test';
 import { perfSamplesIn, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
 import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId, runNoise } from './live';
-import { NOISE_HZ, drive, setupConversation, type Scenario } from './bench/drive';
+import { NOISE_HZ, captureShots, drive, setupConversation, type Scenario } from './bench/drive';
 import { readInputs, sampleMemory, startTrace } from './bench/probes';
 
 // Renderer benchmark (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md): ONE run of one scenario with
@@ -88,9 +88,12 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     };
     const { measures, missing } = summarizeRun(raw);
     mkdirSync(dir, { recursive: true });
+    // After the window and after every reading: the screenshots cannot touch the numbers.
+    const shots = await captureShots(page, msg, dir);
     writeFileSync(path.join(dir, 'raw-plays.json'), JSON.stringify(raw.plays.map((p) => ({ ...p, result: { ...p.result, frameTimes: undefined } }))));
     write({
       status: 'ok', startedAt, durationMs: Date.now() - startedAt, measures, missing,
+      shots,
       scenarioRun: { seconds: SECONDS, cycles: driven.cycles, failedActions: driven.failed, noisePerSec: noise.perSec, plays: raw.plays.length, inputs: raw.inputs.length },
     });
   } catch (error) {
