@@ -228,25 +228,28 @@ Expected: FAIL (module not found / old shape).
 
 ---
 
-### Task 9: Bench scenarios spec (idle, load, interaction, abort; web + desktop)
+### Task 9: Bench scenarios in the real chat app (idle, load, interaction, abort; web + desktop)
+
+> Changed 6 Dec (user: "it should be benchmark on real chat app"): every scenario runs in the real chat on the live stack,
+> built on the KR1 live harness; the load seam is not used.
 
 **Files:**
-- Create: `tests/e2e/reaction/renderer-bench.spec.ts`
-- Modify: `src/renderer/features/chat/presentation/reactions/load-bench.ts` (rows), `tests/e2e/reaction/animation-load.spec.ts` (KINDS from `BENCH_KINDS`, kind via env not URL), `tests/e2e/reaction/target.ts` (pass `REACTION_*` env to the web server), `tests/e2e/helpers.ts` `launchApp` (pass env)
+- Create: `tests/e2e/reaction/renderer-bench.spec.ts`, `tests/e2e/reaction/bench/drive.ts`
+- Modify: `tests/e2e/reaction/live.ts` (pass `REACTION_*` env to the web server / desktop app it starts), `tests/e2e/reaction/animation-load.spec.ts` (KINDS from `BENCH_KINDS`, kind via env not URL; its gate unchanged)
 
 **Interfaces:**
-- Consumes: probes (Task 8), `BENCH_KINDS` (Task 1).
-- Produces: one JSON per run at `.run/bench/<run>/<runId>/result.json`:
-  `{ runId, kind, workers, target: 'web'|'desktop', scenario: 'idle'|'load'|'interaction'|'abort-off'|'abort-on', repeat, status: 'ok'|'failed'|'skipped', reason?, startedAt, durationMs, measures: { pageFpsMin, pageFpsP5, pageFpsAvg, playFpsMin, droppedPct, mainMsPerS, workerMsPerS, gpuMsPerS, gpuPct?, heapPeakMb, domPeak, canvasPeak, workingSetMb?, inputP95, inp, longTasks, maxFreezeMs, framesLost, abortLatencyMs?, cpuDropMsPerS?, firstPlay?, repeatPlay?, cache? } }` — every measure `number | null`, null = missing with `missing: Record<string, string>` giving why.
-  - The spec reads `BENCH_KIND`, `BENCH_WORKERS`, `BENCH_SCENARIO`, `BENCH_TARGET`, `BENCH_REPEAT`, `BENCH_RUN`, `BENCH_RUN_ID` from the env (the runner sets them) and runs exactly one scenario.
-  - Load seam: `run()` puts small plays in rows of 8 inside `<div data-reaction-row>` and keeps the 1 big group; for `cached-blit-shared` the load runs twice in one page (first, then repeat) and both are reported.
-  - Scenarios 3–5 run in the real chat on the live stack (`scripts/test-live.sh` setup, as KR1), with `REACTION_INTERACT_STOP` 0 then 1 for abort.
+- Consumes: probes (Task 8), `BENCH_KINDS` (Task 1), live helpers (`liveEnv`, `addUsers`, `createGroup`, `WireDevice`, `startCsProxy`, `startLiveWeb`, `openLiveDevice`, `openBar`, `messageRows`, `chipOf`, `runNoise`, `clientMode`).
+- Produces:
+  - `drive.ts`: `setupConversation(env, run): Promise<{ page, target, wires, close() }>` (viewer + reactor + 12 noise devices, a reacted target message plus fillers, as KR1), `driveLoad(page, target, seconds): Promise<void>` (fixed schedule: open the picker and hold 1.5 s, long press 480 ms, 3 pill taps 300 ms apart, repeat), `driveIdle(page, seconds)`.
+  - One JSON per run at `.run/bench/<run>/<runId>/result.json` (shape below). The spec reads `BENCH_KIND`, `BENCH_WORKERS`, `BENCH_SCENARIO`, `BENCH_TARGET` (`web`|`desktop` → `clientMode`), `BENCH_REPEAT`, `BENCH_RUN`, `BENCH_RUN_ID` and runs exactly one scenario; the page sets `window.__REACTION_LOAD_E2E__` (init script) so main-thread kinds record frame times.
+  - `result.json`: `{ runId, kind, workers, target, scenario: 'idle'|'load'|'interaction'|'abort-off'|'abort-on', repeat, status: 'ok'|'failed'|'skipped', reason?, startedAt, durationMs, measures: { pageFpsMin, pageFpsP5, pageFpsAvg, playFpsMin, droppedPct, mainMsPerS, workerMsPerS, gpuMsPerS, gpuPct?, heapPeakMb, domPeak, canvasPeak, workingSetMb?, inputP95, inp, longTasks, maxFreezeMs, framesLost, abortLatencyMs?, cpuDropMsPerS?, firstPlay?, repeatPlay?, cache? }, missing: Record<string, string> }` — every measure `number | null`; null has its reason in `missing`.
+  - Play results come from the observer events (`anim.end` per play, `interact.*`), read from the page's probe.
 
-- [ ] **Step 1: Failing check**: run `BENCH_KIND=thorvg-worker BENCH_SCENARIO=idle BENCH_TARGET=web pnpm playwright test tests/e2e/reaction/renderer-bench.spec.ts` → fails (spec missing). Add the **Review Focus 1** case: with `.format` = `svg`, the spec writes `status: 'skipped', reason: 'no lottie assets'` and passes.
-- [ ] **Step 2: Implement** the spec; `animation-load.spec.ts` keeps its thresholds and assertions unchanged, only the kind source changes.
+- [ ] **Step 1: Failing check**: `BENCH_KIND=thorvg-worker BENCH_SCENARIO=idle BENCH_TARGET=web bash scripts/test-live.sh ui tests/e2e/reaction/renderer-bench.spec.ts` → fails (spec missing). **Review Focus 1**: with `.format` = `svg`, the spec writes `status: 'skipped', reason: 'no lottie assets'` and passes.
+- [ ] **Step 2: Implement** `drive.ts` and the spec; `animation-load.spec.ts` keeps its thresholds and assertions unchanged, only the kind source changes.
 - [ ] **Step 3: Run** idle + load for `thorvg-worker` on web and desktop (clean build first) and check `result.json` has non-null fps, main/worker CPU and memory; desktop also `gpuPct` and `workingSetMb`.
 - [ ] **Step 4: Run** `pnpm playwright test tests/e2e/reaction/animation-load.spec.ts` → same pass/fail as on main for `thorvg-worker`.
-- [ ] **Step 5: Commit** `test(reacts): renderer bench scenarios (idle, load, interaction, abort) per run`
+- [ ] **Step 5: Commit** `test(reacts): renderer bench scenarios in the real chat (idle, load, interaction, abort)`
 
 ---
 
@@ -259,7 +262,7 @@ Expected: FAIL (module not found / old shape).
 **Interfaces:**
 - Consumes: `result.json` shape (Task 9), `BENCH_KINDS`.
 - Produces:
-  - `renderers.mjs [--only sweep|kinds|kr1] [--resume <run>] [--repeats 3]`: builds the run list in a fixed order (sweep: `thorvg-worker` 0–16, `cached-blit-shared` 0–16, `tlottie` 1–16, load only, web then desktop; kinds: 7 kinds × idle, load, interaction, abort-off, abort-on × web, desktop at workers 2; kr1: 7 × `scripts/okr/kr1-animation.sh` with `OKR_RENDERER`), runs each sequentially with `REACTION_*` + `BENCH_*` in the child env (never edits `.env`), continues on failure, skips run ids already `ok` with `--resume`, writes `.run/bench/<run>/results.json` (all runs, in order) and calls `report.mjs`.
+  - `renderers.mjs [--only sweep|kinds|kr1] [--resume <run>] [--repeats 3]`: builds the run list in a fixed order (sweep: `thorvg-worker` 0–16, `cached-blit-shared` 0–16, `tlottie` 1–16, load only, web then desktop; kinds: 7 kinds × idle, load, interaction, abort-off, abort-on × web, desktop at workers 2; kr1: 7 × `scripts/okr/kr1-animation.sh` with `OKR_RENDERER`), runs each sequentially (each through `scripts/test-live.sh ui`, the live stack up once) with `REACTION_*` + `BENCH_*` in the child env (never edits `.env`), continues on failure, skips run ids already `ok` with `--resume`, writes `.run/bench/<run>/results.json` (all runs, in order) and calls `report.mjs`.
   - `report.mjs`: `pickWorkers(rows: SweepRow[]): { kind, target, picked: number, pickedScore, topSize, topScore }[]` — rank by play fps min (higher), then main+worker CPU ms/s (lower), then memory peak (lower), on the median of repeats; pick the smallest size within 5% of the top score; overlapping min–max spreads → smaller wins; sizes > 8 marked "over core count". `renderReport(results): string` writes, in order: one table per target (columns per spec "Report", each column naming its probe, missing cells say why), `cached-blit-shared` first vs repeat rows + cache hits/evictions, the run list (every run, failed/skipped with reason, link to its folder), the worker pick with the 0–16 curve per kind × target, KR2–KR5 note (renderer-independent), and "how far to trust it" (headless GPU vs real window, worker frames vs presented frames, one machine).
 
 - [ ] **Step 1: Failing tests** in `bench-report.test.ts`: `pickWorkers` on rows `{1: 50 fps, 2: 59, 3: 60, 4: 60}` (same CPU/mem) picks 2 (59 within 5% of 60); spread overlap between 2 and 3 → 2; a `null` fps row ranks last; `renderReport` keeps a failed run in the run list and prints `failed: <reason>` in its cells; a null measure prints `missing (<why>)`, never `0`.

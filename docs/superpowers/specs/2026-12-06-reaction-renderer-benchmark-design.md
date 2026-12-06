@@ -91,8 +91,6 @@ Constraints found while reading the code:
   new `z.instanceof(ImageBitmap)` variant. The shared canvases break "one surface per play": the renderer finds the
   picker bar from `host` (a row marker on `FramePicker`) or uses the play's big `group`, mounts one canvas on the first
   play and removes it after the last play ends; `play()`/`done`/stop keep their per-play contract.
-- The load bench (40 small loops + 1 big) groups its small plays into picker-sized rows (row marker on its layer) so
-  `cached-blit-shared` is measured the way the app uses it; other kinds ignore the marker.
 - `tlottie`: pin `tlottie@0.3.0` (0.4.0 is from 3 Dec, too new). Its wasm and worker files must load same-origin under
   `worker-src 'self'` and, on desktop, through `trustedWorkerUrl()`. If the wrapper only starts blob: workers or fetches
   wasm from a CDN and cannot be pointed at our files, the kind is reported as "blocked by CSP" with the reason, not
@@ -127,11 +125,17 @@ Approaches considered:
 | Memory | JS heap used (CDP), DOM node count, canvas count; peak and end-of-run | + `perf.sample.mem_mb` per process type (working set) |
 | Interaction | during the load the test taps the reaction bar, types in the composer and scrolls the list; Event Timing entries (input delay, processing, presentation) give p50/p95/max and INP | same |
 
-Scenarios (each renderer × each target):
-1. **Load**: the existing `animation-load.spec.ts` load (40 small loops + 1 big long press, 5 s) through
-   `window.__reactionLoad`, now with the probes above and the interaction script.
-2. **Idle**: the same page with 0 plays for 5 s: the baseline that each renderer's cost is measured against.
-3. **KR1 live noise**: `live-animation-noise.spec.ts` on the live stack with `OKR_RENDERER=<kind>`.
+Scenarios (each renderer × each target). **Every scenario runs in the real chat app** (user, 6 Dec: "it should be
+benchmark on real chat app"): the live stack, a signed-in viewer with a real group conversation open, built on the live
+KR1 harness (`tests/e2e/reaction/live.ts`: real devices, `openBar`, long press and pill taps through the real UI), on the
+web client and on the desktop app. The `__reactionLoad` seam (a blank layer outside the app) is not used by the bench;
+`animation-load.spec.ts` keeps its own gate unchanged.
+1. **Load**: in the open conversation, for 5 s: the picker open on a reacted message (its hover loops play), a long press
+   (effect + activate, one big group) and pill taps (tap `center` + `around`), repeated on a fixed schedule, while the
+   KR1 noise devices send messages into the conversation.
+2. **Idle**: the same conversation open, the same noise, no reaction plays, for 5 s: the baseline each renderer's cost is
+   measured against.
+3. **KR1 live noise**: `live-animation-noise.spec.ts` with `OKR_RENDERER=<kind>`.
 
 4. **Interaction vs animation** (user, 6 Dec: "lottie can be stopped when we interact, with rAF"): a main-thread,
    rAF-driven renderer stalls while the main thread handles input; a worker keeps drawing. During the interaction
@@ -199,9 +203,8 @@ window; worker frame counts vs presented frames; one machine).
 
 ## Calls made after the builder check (author's calls, not the user's)
 
-- **Where interaction runs.** The `__reactionLoad` seam draws on its own layer with no chat UI, so scenarios 4 and 5
-  run in the real chat (live stack, KR1-style page: real reaction bar, composer, message list, real plays). Scenarios
-  1–2 stay on the seam.
+- **Where it runs.** All scenarios, the worker sweep included, run in the real chat (live stack, KR1-style page: real
+  reaction bar, composer, message list, real plays), per the user. The load seam is not used by the bench.
 - **`css` kind.** Stays the hover-only transform/opacity pop it is today; it is in `KINDS` but not in the benchmark.
 - **Renderer, pool size and policy on packaged desktop.** No rebuild per config: the main process reads the
   `REACTION_*` keys from the process env / `.env` at startup (see Wiring) and passes them to the page.
