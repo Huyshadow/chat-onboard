@@ -36,7 +36,6 @@ export interface ReactionLoadBench {
 
 declare global {
   interface Window {
-    __REACTION_LOAD_E2E__?: boolean;
     __reactionLoad?: ReactionLoadBench;
   }
 }

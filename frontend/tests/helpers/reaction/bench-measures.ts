@@ -110,3 +110,88 @@ export function inputSummary(inputs: { duration: number }[]): { inputP95: number
   const d = inputs.map((x) => x.duration).sort((a, b) => a - b);
   return { inputP95: d[Math.min(d.length - 1, Math.floor(d.length * 0.95))]!, inp: d[d.length - 1]! };
 }
+
+/** What one bench run read from the page, the trace and the observe log; summarizeRun turns it into the report's measures. */
+export interface RawRun {
+  target: 'web' | 'desktop';
+  /** rAF fps of each 1 s window of the run. */
+  fps: number[];
+  longTasks: number;
+  plays: { at: number; result: { outcome: string; frames: number; ms: number; framesUnmeasured?: true; frameTimes?: number[]; firstPlay?: boolean } }[];
+  inputs: { at: number; duration: number }[];
+  trace: { events: TraceEvent[]; from: number; to: number } | null;
+  memory: { heapUsedMb: number | null; domNodes: number | null; canvases: number }[];
+  perf: PerfSample[];
+  interact: Record<string, unknown>[];
+  cache: unknown;
+}
+
+export type Measures = Record<string, number | null> & { cache?: unknown };
+const MIN_PLAY_MS = 300;
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const maxOf = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x !== null); return v.length ? Math.max(...v) : null; };
+
+const playRate = (plays: RawRun['plays']): number | null => {
+  const rates = plays.filter((p) => p.result.ms >= MIN_PLAY_MS && !p.result.framesUnmeasured).map((p) => p.result.frames / (p.result.ms / 1000));
+  return rates.length ? r1(Math.min(...rates)) : null;
+};
+
+export function summarizeRun(raw: RawRun): { measures: Measures; missing: Record<string, string> } {
+  const m: Measures = {};
+  const missing: Record<string, string> = {};
+  const set = (key: string, value: number | null, why: string) => {
+    m[key] = value;
+    if (value === null) missing[key] = why;
+  };
+
+  const fps = [...raw.fps].sort((a, b) => a - b);
+  set('pageFpsMin', fps.length ? fps[0]! : null, 'no rAF window');
+  set('pageFpsP5', fps.length ? fps[Math.floor(fps.length * 0.05)]! : null, 'no rAF window');
+  set('pageFpsAvg', fps.length ? r1(fps.reduce((a, b) => a + b, 0) / fps.length) : null, 'no rAF window');
+  set('playFpsMin', playRate(raw.plays), raw.plays.some((p) => p.result.framesUnmeasured)
+    ? 'renderer reports no frame count (tlottie): see dropped frames and the trace' : `no play of ${MIN_PLAY_MS} ms or more`);
+
+  const frames = raw.trace ? presentedFrames(raw.trace.events, raw.trace) : null;
+  set('droppedPct', frames && frames.presented + frames.dropped > 0 ? r1((frames.dropped / (frames.presented + frames.dropped)) * 100) : null,
+    raw.trace ? 'trace has no frame reporter' : 'no trace');
+  const busy = raw.trace ? busyByThread(raw.trace.events, raw.trace) : { mainMsPerS: null, workerMsPerS: null, gpuMsPerS: null };
+  set('mainMsPerS', busy.mainMsPerS, raw.trace ? 'no renderer main thread in the trace' : 'no trace');
+  set('workerMsPerS', busy.workerMsPerS, raw.trace ? 'no dedicated worker in the trace (this kind starts none)' : 'no trace');
+  set('gpuMsPerS', busy.gpuMsPerS, raw.trace ? 'no GPU/compositor thread in the trace' : 'no trace');
+
+  const gpu = raw.perf.map((p) => p.gpu_util).filter((x): x is number => x !== undefined);
+  set('gpuPct', raw.target === 'desktop' && gpu.length ? r1(gpu.reduce((a, b) => a + b, 0) / gpu.length) : null,
+    raw.target === 'desktop' ? 'no gpu_util sample (CHAT_OBSERVE collector)' : 'desktop only (macOS ioreg)');
+  const ws = raw.perf.map((p) => (p.mem_mb ? Object.values(p.mem_mb).reduce((a, b) => a + b, 0) : null));
+  set('workingSetMb', raw.target === 'desktop' ? maxOf(ws) : null, raw.target === 'desktop' ? 'no perf.sample (CHAT_OBSERVE collector)' : 'desktop only (getAppMetrics)');
+
+  set('heapPeakMb', maxOf(raw.memory.map((x) => x.heapUsedMb)), 'CDP Performance.getMetrics failed');
+  set('domPeak', maxOf(raw.memory.map((x) => x.domNodes)), 'CDP Performance.getMetrics failed');
+  set('canvasPeak', maxOf(raw.memory.map((x) => x.canvases)), 'no memory sample');
+
+  const input = inputSummary(raw.inputs);
+  set('inputP95', input.inputP95, 'no input in this scenario');
+  set('inp', input.inp, 'no input in this scenario');
+  m.longTasks = raw.longTasks;
+
+  const freezes = raw.plays.map((p) => (p.result.frameTimes ? freezeDuringInput(p.result.frameTimes, raw.inputs) : null)).filter((x) => x !== null);
+  const why = raw.inputs.length === 0 ? 'no input in this scenario' : 'no main-thread frame times (worker kinds draw on their own clock)';
+  set('maxFreezeMs', freezes.length ? Math.max(...freezes.map((f) => f.maxGapMs)) : null, why);
+  set('framesLost', freezes.length ? freezes.reduce((a, f) => a + f.framesLost, 0) : null, why);
+
+  const latencies = raw.interact.filter((e) => e.event === 'interact.stop' && e.reason === 'tap').map((e) => {
+    const at = Number(e.at);
+    const before = raw.inputs.filter((x) => x.at <= at).map((x) => at - x.at);
+    return before.length ? Math.min(...before) : null;
+  }).filter((x): x is number => x !== null).sort((a, b) => a - b);
+  const mid = latencies.length / 2;
+  set('abortLatencyMs', latencies.length ? r1(latencies.length % 2 ? latencies[Math.floor(mid)]! : (latencies[mid - 1]! + latencies[mid]!) / 2) : null,
+    'no tap stopped a play (policy off, or no tap on a playing reaction)');
+
+  if (raw.plays.some((p) => p.result.firstPlay !== undefined)) {
+    set('firstPlay', playRate(raw.plays.filter((p) => p.result.firstPlay === true)), 'no first play in the run');
+    set('repeatPlay', playRate(raw.plays.filter((p) => p.result.firstPlay === false)), 'no repeat play in the run');
+  }
+  if (raw.cache !== null && raw.cache !== undefined) m.cache = raw.cache;
+  return { measures: m, missing };
+}

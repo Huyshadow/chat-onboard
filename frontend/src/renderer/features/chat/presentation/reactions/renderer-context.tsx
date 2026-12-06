@@ -5,6 +5,7 @@ import { withInteractStop } from '../../adapters/reaction-anim/interact-stop-ren
 import { withObservation } from '../../adapters/reaction-anim/observed-renderer';
 import { pageProbe } from '@renderer/observe/probe';
 import './register-renderers';
+import { benchObserver, withBenchLog } from './bench-hooks';
 
 let pageRenderer: ReactionRenderer | null = null;
 
@@ -14,8 +15,10 @@ let pageRenderer: ReactionRenderer | null = null;
 const pageDefault = () => {
   if (pageRenderer) return pageRenderer;
   const probe = pageProbe();
-  const made = ReactionRendererFactory.create(ReactionRendererFactory.fromEnvironment());
-  const policy = withInteractStop(made, ReactionRendererFactory.config().interactStop, probe ? { observe: probe } : {});
+  // The renderer benchmark's harness logs every play and the policy's stops (bench-hooks.ts); off the harness these are no-ops.
+  const made = withBenchLog(ReactionRendererFactory.create(ReactionRendererFactory.fromEnvironment()));
+  const observe = benchObserver(probe);
+  const policy = withInteractStop(made, ReactionRendererFactory.config().interactStop, observe ? { observe } : {});
   pageRenderer = withObservation(policy, probe);
   return pageRenderer;
 };
