@@ -31,6 +31,8 @@ interface Live {
   pxH: number;
   x: number;
   y: number;
+  /** Whether x/y are known: a row play's host may still be hidden (display: none, an all-zero rect) when its play starts. */
+  placed: boolean;
   group: string | undefined;
   startedAt: number | null;
   paused: boolean;
@@ -93,22 +95,14 @@ export class CachedBlitRenderer extends PlayBook {
     const dpr = this.dpr();
     const pxW = Math.round(r.width * dpr);
     const pxH = Math.round(r.height * dpr);
-    let x = (surface.width - r.width) / 2;
-    let y = (surface.height - r.height) / 2;
-    if (row) {
-      // Rects include the row's pop-in scale; dividing by it gives layout pixels, which is what the canvas is sized in.
-      const o = owner.getBoundingClientRect();
-      const h = r.host.getBoundingClientRect();
-      const sx = owner.offsetWidth > 0 && o.width > 0 ? o.width / owner.offsetWidth : 1;
-      const sy = owner.offsetHeight > 0 && o.height > 0 ? o.height / owner.offsetHeight : 1;
-      x = (h.left - o.left) / sx + (h.width / sx - r.width) / 2;
-      y = (h.top - o.top) / sy + (h.height / sy - r.height) / 2;
-    }
+    const x = (surface.width - r.width) / 2;
+    const y = (surface.height - r.height) / 2;
     const group = small ? undefined : (r.group ?? `big-${++this.bigSeq}`);
     if (group !== undefined) this.cache.setBigGroup(group);
     const clip = `${r.src}|${pxW}x${pxH}`;
     const live: Live = {
-      r, ctx, surface, clip, src: new URL(r.src, location.href).href, pxW, pxH, x, y, group,
+      // A row play is placed on its first draw with a laid-out host (place()); a host play is centred on its own canvas now.
+      r, ctx, surface, clip, src: new URL(r.src, location.href).href, pxW, pxH, x, y, placed: !row, group,
       startedAt: null, paused: false, pausedAt: null, lastNow: null, shown: -1,
       firstPlay: !this.meta.has(clip) || !this.cache.has(frameKey(r.src, pxW, pxH, 0)),
     };
@@ -184,8 +178,24 @@ export class CachedBlitRenderer extends PlayBook {
     }
   }
 
+  /** A row play's place on the row canvas, from the host's rect once it has one. Rects include the picker's pop-in scale;
+   *  dividing by it gives layout pixels, which is what the canvas is sized in. */
+  private place(l: Live): boolean {
+    const h = l.r.host.getBoundingClientRect();
+    if (h.width === 0 && h.height === 0) return false;
+    const owner = l.surface.owner;
+    const o = owner.getBoundingClientRect();
+    const sx = owner.offsetWidth > 0 && o.width > 0 ? o.width / owner.offsetWidth : 1;
+    const sy = owner.offsetHeight > 0 && o.height > 0 ? o.height / owner.offsetHeight : 1;
+    l.x = (h.left - o.left) / sx + (h.width / sx - l.r.width) / 2;
+    l.y = (h.top - o.top) / sy + (h.height / sy - l.r.height) / 2;
+    l.placed = true;
+    return true;
+  }
+
   private blit(l: Live, frame: number): boolean {
     if (frame < 0) return false;
+    if (!l.placed && !this.place(l)) return false;
     const bmp = this.cache.get(frameKey(l.r.src, l.pxW, l.pxH, frame));
     if (!bmp) return false;
     const dpr = this.dpr();

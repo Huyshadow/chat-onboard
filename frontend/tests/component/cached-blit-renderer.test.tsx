@@ -192,4 +192,27 @@ describe('CachedBlitRenderer', () => {
     // host at 100 px in layout (50 / 0.5), 32 px wide (16 / 0.5), so a 32 px play sits at x 100, y 10
     expect(draws.at(-1)).toMatchObject({ x: 100, y: 10 });
   });
+
+  it('a host still hidden when its play starts is placed once it has a layout (not at 0,0 off the canvas)', () => {
+    const { renderer, port, step } = setup();
+    const row = document.createElement('span');
+    row.dataset.reactionRow = '';
+    document.body.append(row);
+    const h = host(row);
+    Object.defineProperty(row, 'offsetWidth', { value: 300 });
+    Object.defineProperty(row, 'offsetHeight', { value: 60 });
+    row.getBoundingClientRect = () => ({ left: 400, top: 80, width: 300, height: 60, right: 700, bottom: 140, x: 400, y: 80, toJSON: () => ({}) });
+    let shown = false; // hidden (display: none) until the component shows it: an all-zero rect
+    h.getBoundingClientRect = () => (shown
+      ? { left: 440, top: 94, width: 32, height: 32, right: 472, bottom: 126, x: 440, y: 94, toJSON: () => ({}) }
+      : { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
+    renderer.play(req({ host: h }));
+    step(0);
+    port.answer(10);
+    step(1000 / 60);
+    expect(draws).toHaveLength(0); // nothing drawn at a made-up place
+    shown = true;
+    step(1000 / 60);
+    expect(draws.at(-1)).toMatchObject({ x: 40, y: 14 });
+  });
 });
