@@ -55,6 +55,8 @@ async function openBrowser() {
   await page.setContent('<!doctype html><body style="margin:0"></body>');
   await page.addScriptTag({ path: require.resolve('lottie-web/build/player/lottie_canvas.min.js') });
   const draw = async (text, meta) => {
+    // Runs in the headless page, where document and window exist.
+    /* global document, window */
     const dataUrl = await page.evaluate(async ({ text, meta }) => {
       const rows = Math.ceil(meta.frames / meta.columns);
       const sheet = document.createElement('canvas');
