@@ -23,6 +23,25 @@ case $OKR_CLIENT in
 esac
 export OKR_CLIENT
 
+# Which reaction renderer the app draws with (renderer benchmark): OKR_RENDERER / OKR_WORKERS / OKR_INTERACT_STOP become the
+# REACTION_* keys the web server and the desktop app read at startup (the process env wins over frontend/.env, which is never
+# edited). Unset = the app's own defaults. They go into the run id so a report says which renderer ran.
+if [[ -n ${OKR_RENDERER:-} ]]; then
+  case $OKR_RENDERER in
+    thorvg-main|thorvg-worker|cached-blit-shared|lottie-svg|lottie-canvas|tlottie|js-sprite) ;;
+    *) echo "okr: OKR_RENDERER must be one of thorvg-main thorvg-worker cached-blit-shared lottie-svg lottie-canvas tlottie js-sprite, not '$OKR_RENDERER'" >&2; exit 2 ;;
+  esac
+  export REACTION_RENDERER=$OKR_RENDERER
+fi
+if [[ -n ${OKR_WORKERS:-} ]]; then
+  [[ $OKR_WORKERS =~ ^([0-9]|1[0-6])$ ]] || { echo "okr: OKR_WORKERS must be 0..16, not '$OKR_WORKERS'" >&2; exit 2; }
+  export REACTION_WORKERS=$OKR_WORKERS
+fi
+if [[ -n ${OKR_INTERACT_STOP:-} ]]; then
+  [[ $OKR_INTERACT_STOP == 0 || $OKR_INTERACT_STOP == 1 ]] || { echo "okr: OKR_INTERACT_STOP must be 0 or 1, not '$OKR_INTERACT_STOP'" >&2; exit 2; }
+  export REACTION_INTERACT_STOP=$OKR_INTERACT_STOP
+fi
+
 # The reaction files are gitignored (src/renderer/assets/reactions, filled by `pnpm assets:reactions`), so a fresh worktree has
 # none: the icons fall back to glyphs and KR1 is deferred with "no animation played". Fill the folder before any build of the
 # run; if the source is missing too, say so here instead of only in KR1's row. The import script leaves `.format` at the folder's
@@ -33,6 +52,8 @@ export OKR_CLIENT
 reactions=src/renderer/assets/reactions
 have=$(cat "$reactions/.format" 2>/dev/null || true)
 [[ -z $have && -n $(ls -A "$reactions" 2>/dev/null) ]] && have=lottie
+# The sprite set is the lottie set plus sprite sheets: a lottie run keeps it (re-importing would drop the sheets js-sprite needs).
+[[ $have == sprite && $OKR_REACT_FORMAT == lottie ]] && have=lottie
 if [[ $have != "$OKR_REACT_FORMAT" ]]; then
   if node scripts/import-reaction-assets.mjs --format "$OKR_REACT_FORMAT"; then
     rm -rf .vite out .run/web-chat .run/okr-b/web-client
@@ -45,6 +66,7 @@ fi
 # never share a folder (ISO time + 4 random hex). all.sh sources this first, so the kr*.sh it calls inherit the same id.
 if [[ -z ${OKR_RUN_ID:-} ]]; then
   OKR_RUN_ID="$(date +%Y-%m-%dT%H-%M-%S)-$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+  [[ -n ${OKR_RENDERER:-} ]] && OKR_RUN_ID="$OKR_RUN_ID-$OKR_RENDERER${OKR_WORKERS:+-w$OKR_WORKERS}${OKR_INTERACT_STOP:+-stop$OKR_INTERACT_STOP}"
   new_run=1
 fi
 export OKR_RUN_ID

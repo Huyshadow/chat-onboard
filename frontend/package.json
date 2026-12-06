@@ -45,7 +45,8 @@
     "test:okr:desktop:svg": "OKR_CLIENT=desktop OKR_REACT_FORMAT=svg bash scripts/okr/all.sh",
     "test:okr:demo": "bash scripts/okr/demo.sh",
     "observe": "node scripts/observe/collector.mjs",
-    "assets:reactions": "node scripts/import-reaction-assets.mjs"
+    "assets:reactions": "node scripts/import-reaction-assets.mjs",
+    "bench:renderers": "bash scripts/test-live.sh bench"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
