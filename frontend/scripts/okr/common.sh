@@ -5,11 +5,12 @@ mkdir -p .run/okr-b
 
 # Which built-in react set the run uses: OKR_REACT_FORMAT=lottie (default: the Telegram Lottie animations) or svg (idle.svg only,
 # drawn from generated vector files, nothing animates: `pnpm test:okr:svg`). The specs read the same variable, so KR1 asserts
-# "an animation played" for lottie and "no Lottie play, every icon an svg image" for svg; KR2..KR5 do not care.
+# "an animation played" for lottie and "no Lottie play, every icon an svg image" for svg; KR2..KR5 do not care. sprite
+# (renderer benchmark, js-sprite) is the lottie set plus baked sprite sheets, so KR1 treats it as lottie.
 OKR_REACT_FORMAT=${OKR_REACT_FORMAT:-lottie}
 case $OKR_REACT_FORMAT in
-  lottie|svg) ;;
-  *) echo "okr: OKR_REACT_FORMAT must be lottie or svg, not '$OKR_REACT_FORMAT'" >&2; exit 2 ;;
+  lottie|svg|sprite) ;;
+  *) echo "okr: OKR_REACT_FORMAT must be lottie, svg or sprite, not '$OKR_REACT_FORMAT'" >&2; exit 2 ;;
 esac
 export OKR_REACT_FORMAT
 

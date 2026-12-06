@@ -4,7 +4,8 @@
  * be empty or missing (CI, a fresh clone): then every lookup is null and the icons fall back to glyphs.
  *
  * A build holds one of two sets (`import-reaction-assets.mjs --format`): the Lottie set (idle.webp + the JSON clips) or the
- * SVG set (idle.svg only, so nothing animates). The glob below is baked in at build time, so changing the set needs a clean build.
+ * SVG set (idle.svg only, so nothing animates). The sprite set (renderer benchmark) is the Lottie set plus a baked
+ * `<clip>.sprite.webp` + `<clip>.sprite.json` per clip. The glob below is baked in at build time, so changing the set needs a clean build.
  */
 export type ReactionFile = 'idle.svg' | 'idle.webp' | 'hover.json' | 'center.json' | 'around.json' | 'effect.json' | 'activate.json';
 
@@ -22,6 +23,14 @@ const urls = new Map<string, string>(
 );
 
 /** The Vite URL of a react's file, or null when this build has none. */
+/** js-sprite (renderer benchmark): the baked sheet and manifest of a clip, or null when this build has none (format lottie/svg). */
+export function reactionSprite(key: string, file: 'hover.json' | 'center.json' | 'around.json' | 'effect.json' | 'activate.json'): { sheet: string; manifest: string } | null {
+  const clip = file.slice(0, -'.json'.length);
+  const sheet = urls.get(`${key}/${clip}.sprite.webp`);
+  const manifest = urls.get(`${key}/${clip}.sprite.json`);
+  return sheet && manifest ? { sheet, manifest } : null;
+}
+
 export function reactionAsset(key: string, file: ReactionFile): string | null {
   return urls.get(`${key}/${file}`) ?? null;
 }

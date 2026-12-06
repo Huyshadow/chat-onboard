@@ -1,5 +1,6 @@
 import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererOptions, RendererStats } from './renderer';
 import { createInPagePort } from './in-page-port';
+import { JsSpriteRenderer } from './js-sprite-renderer';
 import { LottieWebRenderer } from './lottie-web-renderer';
 import { ThorvgWorkerRenderer } from './thorvg-worker-renderer';
 
@@ -69,4 +70,5 @@ ReactionRendererFactory.register('thorvg-worker', (opts) => (opts.workers === 0 
 ReactionRendererFactory.register('thorvg-main', thorvgMain);
 ReactionRendererFactory.register('lottie-svg', (opts) => new LottieWebRenderer({ ...opts, mode: 'svg' }));
 ReactionRendererFactory.register('lottie-canvas', (opts) => new LottieWebRenderer({ ...opts, mode: 'canvas' }));
+ReactionRendererFactory.register('js-sprite', (opts) => new JsSpriteRenderer(opts));
 ReactionRendererFactory.register('static', () => new StaticRenderer());
