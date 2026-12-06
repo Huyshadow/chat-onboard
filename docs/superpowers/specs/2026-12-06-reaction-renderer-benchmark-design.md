@@ -19,8 +19,7 @@ Lottie vs animated SVG) are numbers from the real chat, not estimates.
    When on: a scroll stops the plays whose host leaves the screen; scrolling pauses the other running plays until the
    scroll ends; a tap on a playing reaction stops it. It lives in one shared place (a wrapper around the renderer,
    like `observed-renderer.ts`, plus one shared IntersectionObserver and scroll listener), so every renderer gets it
-   with no per-renderer code. Flag: `?reactionInteractStop=1`, `VITE_REACTION_INTERACT_STOP`, and on desktop
-   `CHAT_REACTION_INTERACT_STOP` (same harness override path as the renderer kind). The reaction diagram and spec get
+   with no per-renderer code. Flag: `REACTION_INTERACT_STOP=1` in `frontend/.env` (see Wiring). The reaction diagram and spec get
    the policy added once the benchmark has shown whether it helps (it stays off until then).
 2. Each renderer measured on web and desktop on the same five measures, in the same scenarios.
 3. One comparison report: renderer × measure × scenario, web and desktop, with how far to trust each number.
@@ -110,7 +109,7 @@ Scenarios (each renderer × each target):
 
 **Worker count** (user, 6 Dec: "increase worker and no worker"): the worker kinds (`thorvg-worker`, `cached-blit`
 raster, `lottie-worker`) run at pool sizes 1, 2 (today's default), 4 and 8 (`poolSize`, already a
-`ThorvgWorkerRenderer` option; passed through `?reactionWorkers=<n>` / `OKR_WORKERS`). The main-thread kinds are the
+`ThorvgWorkerRenderer` option; set by `REACTION_WORKERS` in `frontend/.env`). The main-thread kinds are the
 "no worker" rows (0). Pool sizes above the core count are reported as such.
 
 KR2–KR5 (spam, sync, 1:1, DAL) do not depend on the renderer: run once with the default, listed in the report as
@@ -122,9 +121,17 @@ Repeats: 3 runs per renderer × scenario × target, the median reported plus the
 ## Wiring
 
 - `RendererKind`/`KINDS` gain the new kinds; the hard-coded `KINDS` in `animation-load.spec.ts` gets them too.
-- `OKR_RENDERER=<kind>` in `scripts/okr/common.sh` (validated like `OKR_REACT_FORMAT`; default `thorvg-worker`)
-  selects the renderer of the app under test on web and desktop (`VITE_REACTION_RENDERER` if the live app is built per
-  run, else `?reactionRenderer=` for web; the builder checks which). The renderer goes into the run id and the KR report.
+- **Controls live in `frontend/.env`** (user, 6 Dec: "why URL? check it on env file"). Three keys, documented in
+  `.env.example`, all optional:
+  `REACTION_RENDERER=<kind>` (default `thorvg-worker`), `REACTION_WORKERS=<n>` (default 2),
+  `REACTION_INTERACT_STOP=0|1` (default 0). They are read **at startup, not baked into the build**: the web server
+  (`pnpm web` already loads `.env` via `--env-file-if-exists`) and the Electron main process read them and hand them to
+  the page in its startup config; `ReactionRendererFactory.fromEnvironment` reads that config. So changing a value needs
+  a restart, not a rebuild or repackage. Invalid values log once and fall back to the default. `?reactionRenderer=` and
+  `VITE_REACTION_RENDERER` are removed (the load bench moves to the `.env` keys) so there is one way to set it.
+- The benchmark scripts set the same keys in the environment of each run (the process env wins over the file), so a
+  run never edits the developer's `.env`. `OKR_RENDERER` / `OKR_WORKERS` / `OKR_INTERACT_STOP` in
+  `scripts/okr/common.sh` map to them (validated like `OKR_REACT_FORMAT`) and go into the run id and the KR report.
 - `pnpm bench:renderers` runs, per kind, the idle + load scenarios (web then desktop) and KR1, sequentially, continuing
   on failure, and writes `.run/bench/<run>/results.json` + `report.md`.
 
@@ -142,9 +149,8 @@ window; worker frame counts vs presented frames; one machine).
   run in the real chat (live stack, KR1-style page: real reaction bar, composer, message list, real plays). Scenarios
   1–2 stay on the seam.
 - **`css` kind.** The new animated-SVG renderer registers the existing `css` kind (no new kind name).
-- **Renderer and pool size on packaged desktop.** Harness-only runtime override, no rebuild per kind: the main process
-  reads `CHAT_REACTION_RENDERER` / `CHAT_REACTION_WORKERS` (only when `CHAT_OBSERVE=1` or the e2e flag is set) and
-  passes them to the page, which `fromEnvironment` reads after the URL param. Normal builds ignore them.
+- **Renderer, pool size and policy on packaged desktop.** No rebuild per config: the main process reads the
+  `REACTION_*` keys from the process env / `.env` at startup (see Wiring) and passes them to the page.
 - **Desktop tracing.** CDP tracing against Electron through Playwright's `_electron` page (CDP session) is allowed;
   if a trace cannot be taken, those cells say "missing" and `perf.sample` still fills CPU %, GPU %, memory and fps.
 - **Matrix size.** Pool sizes 1/2/4/8 only in scenario 1 (load); every other scenario uses pool size 2. That is
