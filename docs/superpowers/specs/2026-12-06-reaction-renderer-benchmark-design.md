@@ -61,13 +61,14 @@ Final list (user, 6 Dec: "benchmark the cores, not the wrappers"): each Lottie e
   group, and a new group replaces the old one; a pill tap plays `center` + `around` (104 px) the same way. Each group
   draws into ONE canvas (effect frame first, then activate on top; around then center) instead of two stacked ones.
   With one group on screen at a time, that is in practice one canvas for all big plays.
-- **Split cache, sized from the real plays** (user, 6 Dec: "32 MB so heavy?"). At dpr 2 and ~60 frames a clip
-  (checked against the real assets when built): a 32 px picker hover frame is ~16 KB (~1 MB a clip, ~8 emoji
-  ≈ 8 MB); a 104 px tap frame ~170 KB (one tap ≈ 12 MB); a 112 px long-press frame ~200 KB (effect + activate
-  ≈ 24 MB).
-  - **Small LRU: 8 MB**, enough for the whole picker; big frames never go in it, so they cannot evict the picker.
-  - **Big cache: only the group playing now** (long press or tap). Its frames are dropped ~3 s after the play ends,
-    so the peak is ~24 MB during a long press and ~0 at rest; a quick repeat of the same reaction still hits.
+- **Split cache, sized from the real plays** (user, 6 Dec: "32 MB so heavy?", then "this is to measure the cache"):
+  the clips are 512 px, 60 fps; Thumbs Up has hover 120 frames, around 90, effect 180, activate 116. At dpr 2: a 32 px
+  hover frame is ~16 KB (~2 MB a clip, the picker ≈ 16 MB); a 104 px tap `around` frame ~170 KB (~15 MB); a 112 px
+  long-press frame ~200 KB (effect ~36 MB + activate ~23 MB ≈ 59 MB).
+  - **Small LRU: 16 MB**, enough for the whole picker; big frames never go in it, so they cannot evict the picker.
+  - **Big cache: only the group playing now** (long press or tap), at full size, because measuring the cost of
+    caching is the point of this kind. Its frames are dropped ~3 s after the play ends: peak ~59 MB during a long
+    press, ~0 at rest; a quick repeat of the same reaction still hits.
   - The memory column shows this cost next to `thorvg-worker` (which keeps no frames); the numbers decide whether
     caching is worth it.
 - **First play vs repeat.** A first big play still rasterizes every frame and copies it to the main thread, so it can
@@ -95,7 +96,10 @@ Constraints found while reading the code:
 - `tlottie`: pin `tlottie@0.3.0` (0.4.0 is from 3 Dec, too new). Its wasm and worker files must load same-origin under
   `worker-src 'self'` and, on desktop, through `trustedWorkerUrl()`. If the wrapper only starts blob: workers or fetches
   wasm from a CDN and cannot be pointed at our files, the kind is reported as "blocked by CSP" with the reason, not
-  patched around. Feature coverage for our clips (mattes, effects) is checked once by eye against `thorvg-worker`.
+  patched around. tlottie 0.3.0 starts workers with `new Worker(new URL(...))`, which packaged desktop's Trusted Types
+  refuses, so the renderer passes its own `pool` (a `TLottieWorkerPool` subclass whose `getWorker` starts the worker
+  through `trustedWorkerUrl()`); no policy change. tlottie reports no drawn-frame count, so its play fps comes from the
+  trace or is "missing". Feature coverage for our clips (mattes, effects) is checked once by eye against `thorvg-worker`.
 - `js-sprite` needs a second asset format: `import-reaction-assets.mjs --format sprite` renders each clip's frames
   (headless Chromium, lottie-web canvas) at 2× the big size into one WebP sheet + manifest; sheet bytes and decoded
   bytes (w × h × 4) are results. `OKR_REACT_FORMAT` accepts `sprite`.
@@ -214,6 +218,6 @@ window; worker frame counts vs presented frames; one machine).
 - Exact trace categories and the SQL/JS that turns a trace into busy ms/s per thread (see
   `research_notes/Chromium animation for React chat/benchmark_harness.md` Q3–Q4).
 - How the web target is launched with GPU (headless vs `--headless=new` with GPU flags); state which in the report.
-- Eviction details inside the 8 MB small LRU, the exact big-cache drop delay, ticker budget, row marker name and off-screen threshold for
+- Eviction details inside the 16 MB small LRU, the exact big-cache drop delay, ticker budget, row marker name and off-screen threshold for
   `cached-blit-shared`, within the shape above.
 - Interaction script details (number of taps, typing speed), as long as it is the same for every renderer.
