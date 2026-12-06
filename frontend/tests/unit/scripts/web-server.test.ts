@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { request } from 'node:http';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseServerList } from '../../../scripts/web/relay';
 import { startWebServer } from '../../../scripts/web/server';
@@ -226,4 +227,53 @@ describe('loopback web server', () => {
     expect(rebound).toBe(403);
     expect((await fetch(server.url, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(403);
   });
+
+  describe('asset delivery', () => {
+    // node:http, not fetch: fetch decompresses on its own, so the bytes on the wire are only visible here.
+    const raw = (pathname: string, encoding?: string) => new Promise<{ headers: Record<string, string | string[] | undefined>; body: Buffer }>((resolve, reject) => {
+      const u = new URL(pathname, server.url);
+      const req = request({ host: u.hostname, port: u.port, path: u.pathname, headers: encoding ? { 'Accept-Encoding': encoding } : {} }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    const clip = JSON.stringify({ v: '5.7', layers: Array.from({ length: 200 }, (_, i) => ({ ind: i, nm: `layer ${i}`, ks: { o: { a: 0, k: 100 } } })) });
+
+    beforeEach(async () => {
+      await writeFile(path.join(root, 'assets', 'hover-AbC123xY.json'), clip);
+      await writeFile(path.join(root, 'assets', 'idle-Zz9_8yX7.webp'), new Uint8Array(64).fill(7));
+    });
+
+    it('hashed build files are cached for a year; the page and the API are never cached', async () => {
+      expect((await raw('/assets/hover-AbC123xY.json')).headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      expect((await raw('/')).headers['cache-control']).toBe('no-store');
+      expect((await raw('/api/config')).headers['cache-control']).toBe('no-store');
+    });
+
+    it('sends brotli when the browser takes it, gzip when it takes only gzip, and the raw file otherwise', async () => {
+      const br = await raw('/assets/hover-AbC123xY.json', 'gzip, deflate, br');
+      expect(br.headers['content-encoding']).toBe('br');
+      expect(br.headers.vary).toBe('Accept-Encoding');
+      expect(brotliDecompressSync(br.body).toString()).toBe(clip);
+      expect(br.body.length).toBeLessThan(clip.length / 5);
+      const gz = await raw('/assets/hover-AbC123xY.json', 'gzip');
+      expect(gz.headers['content-encoding']).toBe('gzip');
+      expect(gunzipSync(gz.body).toString()).toBe(clip);
+      const plain = await raw('/assets/hover-AbC123xY.json');
+      expect(plain.headers['content-encoding']).toBeUndefined();
+      expect(plain.body.toString()).toBe(clip);
+      expect(plain.headers['content-type']).toBe('application/json; charset=utf-8');
+    });
+
+    it('leaves already-compressed images as they are', async () => {
+      const webp = await raw('/assets/idle-Zz9_8yX7.webp', 'br');
+      expect(webp.headers['content-encoding']).toBeUndefined();
+      expect(webp.headers['content-type']).toBe('image/webp');
+      expect(webp.body.length).toBe(64);
+    });
+  });
 });
+
