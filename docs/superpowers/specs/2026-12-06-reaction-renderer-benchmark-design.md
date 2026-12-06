@@ -61,9 +61,15 @@ Final list (user, 6 Dec: "benchmark the cores, not the wrappers"): each Lottie e
   group, and a new group replaces the old one; a pill tap plays `center` + `around` (104 px) the same way. Each group
   draws into ONE canvas (effect frame first, then activate on top; around then center) instead of two stacked ones.
   With one group on screen at a time, that is in practice one canvas for all big plays.
-- **Split cache, two LRUs: small 32 MB + big 32 MB.** A big frame is about 224 × 224 px at dpr 2 (~200 KB), so one
-  effect + activate pair is roughly 25–30 MB (assuming ~60 frames a clip; checked against the real assets when built).
-  Mixed-emoji long presses churn the big LRU; the split keeps them from evicting the picker's frames.
+- **Split cache, sized from the real plays** (user, 6 Dec: "32 MB so heavy?"). At dpr 2 and ~60 frames a clip
+  (checked against the real assets when built): a 32 px picker hover frame is ~16 KB (~1 MB a clip, ~8 emoji
+  ≈ 8 MB); a 104 px tap frame ~170 KB (one tap ≈ 12 MB); a 112 px long-press frame ~200 KB (effect + activate
+  ≈ 24 MB).
+  - **Small LRU: 8 MB**, enough for the whole picker; big frames never go in it, so they cannot evict the picker.
+  - **Big cache: only the group playing now** (long press or tap). Its frames are dropped ~3 s after the play ends,
+    so the peak is ~24 MB during a long press and ~0 at rest; a quick repeat of the same reaction still hits.
+  - The memory column shows this cost next to `thorvg-worker` (which keeps no frames); the numbers decide whether
+    caching is worth it.
 - **First play vs repeat.** A first big play still rasterizes every frame and copies it to the main thread, so it can
   be slower than `thorvg-worker`; a repeat of the same reaction reads the cache. The report gives first-play and
   repeat-play numbers separately for this kind (and the cache hit rate), never one blended average.
@@ -175,7 +181,7 @@ Repeats: 3 runs per renderer × scenario × target, the median reported plus the
 table per target, rows = renderer, columns = page fps min/p5, play fps min, dropped frames %, main CPU ms/s, worker CPU
 ms/s, GPU ms/s (+ GPU %, desktop), heap/DOM/working set peak, interaction p95/INP, long tasks, sprite sheet bytes
 (sheet and decoded), wasm bytes per engine; for `cached-blit-shared` also first-play vs repeat-play rows and
-cache hit rate / evictions per LRU.
+cache hit rate / evictions (small LRU and big cache).
 Each column names its probe; missing values say why.
 
 Then **the run list** (user, 6 Dec: "list our run"): one row per run, in the order run: run id, renderer, pool size,
@@ -208,6 +214,6 @@ window; worker frame counts vs presented frames; one machine).
 - Exact trace categories and the SQL/JS that turns a trace into busy ms/s per thread (see
   `research_notes/Chromium animation for React chat/benchmark_harness.md` Q3–Q4).
 - How the web target is launched with GPU (headless vs `--headless=new` with GPU flags); state which in the report.
-- Eviction details inside each 32 MB LRU, ticker budget, row marker name and off-screen threshold for
+- Eviction details inside the 8 MB small LRU, the exact big-cache drop delay, ticker budget, row marker name and off-screen threshold for
   `cached-blit-shared`, within the shape above.
 - Interaction script details (number of taps, typing speed), as long as it is the same for every renderer.
