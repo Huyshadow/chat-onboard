@@ -8,7 +8,7 @@ The reaction animations are drawn by `thorvg-worker` (ThorVG WASM in a Web Worke
 The 23 Nov lottie-lab run and the 1 Dec research (`research_notes/Lottie web worker renderer options/`) compared
 renderers on a test page, by FPS only. The user wants every way of drawing a reaction measured **inside our app**, on
 **FPS, CPU, GPU, memory and interaction**, so the trade-offs (main thread vs worker, SVG vs canvas vs cached frames,
-Lottie vs animated SVG) are numbers from the real chat, not estimates.
+Lottie engine vs baked sprite) are numbers from the real chat, not estimates.
 
 ## Goals
 
@@ -41,18 +41,21 @@ Lottie vs animated SVG) are numbers from the real chat, not estimates.
 
 ## Renderers (kinds)
 
-| Kind | How it draws | Where |
-|---|---|---|
-| `thorvg-worker` (exists, default) | ThorVG WASM in our worker on a transferred OffscreenCanvas | worker |
-| `lottie-svg` | lottie-web light SVG renderer (`lottie_light`), one SVG tree per play | main thread |
-| `lottie-canvas` | lottie-web light canvas renderer (`lottie_light_canvas`), one canvas per play | main thread |
-| `thorvg-main` | `@lottiefiles/dotlottie-web` `DotLottie` (already a dependency), one canvas per play; same-origin wasm via `setWasmUrl` like the worker | main thread |
-| `cached-blit` | each (src, pixel size, frame) rasterized once by ThorVG in the worker and sent back as `ImageBitmap`; a bounded LRU cache (64 MB); ONE shared main-thread rAF ticker `drawImage`s every play; one shared IntersectionObserver pauses off-screen plays. Cached bitmaps are never transferred (they would detach) | raster in worker, present on main |
-| `lottie-worker` | lottie-web light canvas inside our worker on a transferred OffscreenCanvas; `ThorvgWorkerRenderer` parameterised on `kind` + `makeWorker` (or subclassed); `createLottiePlayer` through an adapter | worker |
-| `lottie-html` | lottie-web light HTML renderer (`lottie_light_html`), one DOM tree per play (user, 6 Dec: lab row 2) | main thread |
-| `skottie-webgl` | CanvasKit/Skottie (`canvaskit-wasm`, 7.3 MB WASM, same-origin), one WebGL canvas per play (user, 6 Dec: lab row 5). Chrome caps live WebGL contexts at about 16 per page; plays past the cap lose the oldest context, which is counted and reported, not hidden | main thread (GPU) |
-| `js-sprite` | "traditional JS" (user, 6 Dec): each clip baked once into a WebP sprite sheet + manifest (frames, duration, columns); ONE shared rAF ticker moves `background-position` of each play's `<div>` to the current frame. Zalo stickers use the same shape (`stickerSpriteUrl`, `totalFrames`, `duration`) | main thread (style/paint) |
-| `css` (animated SVG) | a self-contained animated `<clip>.svg` (CSS `@keyframes`, no script) in an `<img>`; restarted by resetting `src`; ends after the clip duration from a manifest | Blink (main thread style/paint) |
+Final list (user, 6 Dec: "benchmark the cores, not the wrappers"): each Lottie engine crossed with a drawing strategy.
+
+| Core | Strategy | Kind | How it draws | Where |
+|---|---|---|---|---|
+| ThorVG (dotLottie) | main thread | `thorvg-main` | `@lottiefiles/dotlottie-web` `DotLottie` (already a dependency), one canvas per play; same-origin wasm via `setWasmUrl` like the worker | main thread |
+| | worker, one canvas per play | `thorvg-worker` (exists, default) | ThorVG WASM in our worker on a transferred OffscreenCanvas | worker |
+| | worker + shared frame cache + one canvas per row | `cached-blit-shared` | each (src, pixel size, frame) rasterized once by ThorVG in the worker and sent back as `ImageBitmap` into a bounded LRU cache (64 MB) shared by all plays; ONE canvas per message row (reaction bar) instead of one per play; ONE shared main-thread rAF ticker `drawImage`s every live play of a row into that row's canvas; one shared IntersectionObserver pauses off-screen rows. Cached bitmaps are never transferred (they would detach) | raster in worker, present on main |
+| lottie-web | SVG on the page | `lottie-svg` | lottie-web light SVG renderer (`lottie_light`), one SVG tree per play | main thread |
+| | canvas | `lottie-canvas` | lottie-web light canvas renderer (`lottie_light_canvas`), one canvas per play | main thread |
+| tlottie (Rust/WASM) | its own worker pool | `tlottie` | npm `tlottie` (MIT wrapper around the dkaraush/tlottie engine, the one Telegram Web K moved to), its own pool of workers each with one WASM instance; pool size via `configureTLottie({workerCount})` | worker |
+| no engine | sprite sheet + one shared frame loop | `js-sprite` | "traditional JS" (user, 6 Dec): each clip baked once into a WebP sprite sheet + manifest (frames, duration, columns); ONE shared rAF ticker moves `background-position` of each play's `<div>` to the current frame. Zalo stickers use the same shape (`stickerSpriteUrl`, `totalFrames`, `duration`) | main thread (style/paint) |
+| no engine | CSS transform/opacity pop | `css` (exists) | hover only, **not benchmarked** | compositor |
+
+Dropped from the earlier list (same engines behind another wrapper, or not a real candidate): `lottie-worker`,
+`lottie-html`, `skottie-webgl` and the animated-SVG `css` (no `svg-anim` asset format).
 
 All renderers keep the existing contract: own surface mounted in `host` and removed on end/stop/fail, `play()` never
 throws and returns null when refused, `done` never rejects, same small/big caps and big-`group` replacement as
@@ -63,14 +66,14 @@ Constraints found while reading the code:
   builds (no `eval`, no blob worker); all wasm and workers same-origin, Vite-hashed.
 - Desktop Trusted Types: a second worker URL goes through the same `trustedWorkerUrl()` (`src/renderer/lib/trusted-worker.ts`);
   no policy change.
-- `cached-blit` needs a new worker request/reply pair returning `ImageBitmap`s; `WorkerReply` is zod-parsed, so a new
-  `z.instanceof(ImageBitmap)` variant.
-- `lottie-worker`: lottie-web reads `window`/`document` at load, so the worker needs a minimal shim; images, web fonts and
-  luma mattes are broken in workers. If it needs more than a small shim, it is dropped and the report says why.
-- `css` needs an asset format: `import-reaction-assets.mjs --format svg-anim` bakes each Lottie clip (hover, center,
-  around, effect, activate) by sampling lottie-web's SVG output every frame (headless Chromium) into CSS `@keyframes`,
-  plus a manifest (duration, frames, bytes). Oversized files are kept and reported (file size is one of the results).
-  `OKR_REACT_FORMAT` accepts `svg-anim`; the existing still `svg` format is unchanged.
+- `cached-blit-shared` needs a new worker request/reply pair returning `ImageBitmap`s; `WorkerReply` is zod-parsed, so a
+  new `z.instanceof(ImageBitmap)` variant. The row canvas breaks "one surface per play": the renderer finds the row
+  from `host` (a row marker on the reaction bar), mounts one canvas over the row on the row's first play and removes it
+  after the row's last play ends; `play()`/`done`/stop keep their per-play contract.
+- `tlottie`: pin `tlottie@0.3.0` (0.4.0 is from 3 Dec, too new). Its wasm and worker files must load same-origin under
+  `worker-src 'self'` and, on desktop, through `trustedWorkerUrl()`. If the wrapper only starts blob: workers or fetches
+  wasm from a CDN and cannot be pointed at our files, the kind is reported as "blocked by CSP" with the reason, not
+  patched around. Feature coverage for our clips (mattes, effects) is checked once by eye against `thorvg-worker`.
 - `js-sprite` needs a second asset format: `import-reaction-assets.mjs --format sprite` renders each clip's frames
   (headless Chromium, lottie-web canvas) at 2× the big size into one WebP sheet + manifest; sheet bytes and decoded
   bytes (w × h × 4) are results. `OKR_REACT_FORMAT` accepts `sprite`.
@@ -115,10 +118,10 @@ Scenarios (each renderer × each target):
    vs the 1 s before), and whether the input delay and animation freezes of scenario 4 improve against the "off" run.
 
 **Worker count sweep 0 → 16** (user, 6 Dec: "increase from 0 - 16 and choose the best number"): the worker kinds
-(`thorvg-worker`, `cached-blit` raster, `lottie-worker`) run at every pool size 0, 1, 2, … 16 (`poolSize`, already a
-`ThorvgWorkerRenderer` option; set by `REACTION_WORKERS` in `frontend/.env`). 0 means the same engine on the main
-thread (`thorvg-worker` → `thorvg-main`, `lottie-worker` → `lottie-canvas`, `cached-blit` → rasterize on the main
-thread). This Mac has 8 cores (4 performance + 4 efficiency): sizes above 8 are run and marked "over core count".
+(`thorvg-worker`, `cached-blit-shared` raster, `tlottie`) run at every pool size 0, 1, 2, … 16 (`poolSize`, already a
+`ThorvgWorkerRenderer` option; `workerCount` for tlottie; set by `REACTION_WORKERS` in `frontend/.env`). 0 means the
+same engine on the main thread (`thorvg-worker` → `thorvg-main`, `cached-blit-shared` → rasterize on the main thread);
+tlottie has no main-thread mode in its wrapper, so its sweep is 1 → 16. This Mac has 8 cores (4 performance + 4 efficiency): sizes above 8 are run and marked "over core count".
 
 **Picking the best count** (user's rule): per worker kind and target, rank the pool sizes by load-scenario play fps
 min (higher is better), then main + worker CPU ms/s (lower), then memory peak (lower). The pick is the **smallest pool
@@ -154,7 +157,8 @@ Repeats: 3 runs per renderer × scenario × target, the median reported plus the
 
 `report.md` (and a Notion page in v2 hub §5 next to the lottie-lab benchmark page, via the findings write-up): one
 table per target, rows = renderer, columns = page fps min/p5, play fps min, dropped frames %, main CPU ms/s, worker CPU
-ms/s, GPU ms/s (+ GPU %, desktop), heap/DOM/working set peak, interaction p95/INP, long tasks, animated-SVG file bytes.
+ms/s, GPU ms/s (+ GPU %, desktop), heap/DOM/working set peak, interaction p95/INP, long tasks, sprite sheet bytes
+(sheet and decoded), wasm bytes per engine.
 Each column names its probe; missing values say why.
 
 Then **the run list** (user, 6 Dec: "list our run"): one row per run, in the order run: run id, renderer, pool size,
@@ -171,15 +175,15 @@ window; worker frame counts vs presented frames; one machine).
 - **Where interaction runs.** The `__reactionLoad` seam draws on its own layer with no chat UI, so scenarios 4 and 5
   run in the real chat (live stack, KR1-style page: real reaction bar, composer, message list, real plays). Scenarios
   1–2 stay on the seam.
-- **`css` kind.** The new animated-SVG renderer registers the existing `css` kind (no new kind name).
+- **`css` kind.** Stays the hover-only transform/opacity pop it is today; it is in `KINDS` but not in the benchmark.
 - **Renderer, pool size and policy on packaged desktop.** No rebuild per config: the main process reads the
   `REACTION_*` keys from the process env / `.env` at startup (see Wiring) and passes them to the page.
 - **Desktop tracing.** CDP tracing against Electron through Playwright's `_electron` page (CDP session) is allowed;
   if a trace cannot be taken, those cells say "missing" and `perf.sample` still fills CPU %, GPU %, memory and fps.
 - **Matrix size.** The 0–16 sweep only in scenario 1 (load); every other scenario uses pool size 2. That is
-  3 worker kinds × 17 sizes × 2 targets × 3 repeats = 306 sweep runs, plus 10 kinds × (load + idle + interaction +
-  abort) × 2 targets × 3 = 240, plus 10 KR1 live runs × 3 = 30: about 576 runs. At ~30–40 s each (launch included)
-  that is roughly 5–6 h sequential, so `bench:renderers` takes `--only sweep|kinds|kr1` and `--resume <run>` (skips
+  (17 + 17 + 16) sizes × 2 targets × 3 repeats = 300 sweep runs, plus 7 kinds × (load + idle + interaction +
+  abort) × 2 targets × 3 = 168, plus 7 KR1 live runs × 3 = 21: about 489 runs. At ~30–40 s each (launch included)
+  that is roughly 4–5 h sequential, so `bench:renderers` takes `--only sweep|kinds|kr1` and `--resume <run>` (skips
   run ids already `ok` in `results.json`) to split it over several sittings.
 
 ## Left to the builder
@@ -187,5 +191,5 @@ window; worker frame counts vs presented frames; one machine).
 - Exact trace categories and the SQL/JS that turns a trace into busy ms/s per thread (see
   `research_notes/Chromium animation for React chat/benchmark_harness.md` Q3–Q4).
 - How the web target is launched with GPU (headless vs `--headless=new` with GPU flags); state which in the report.
-- LRU size details, ticker budget and off-screen threshold for `cached-blit`, within the shape above.
+- LRU size details, ticker budget, row marker and off-screen threshold for `cached-blit-shared`, within the shape above.
 - Interaction script details (number of taps, typing speed), as long as it is the same for every renderer.
