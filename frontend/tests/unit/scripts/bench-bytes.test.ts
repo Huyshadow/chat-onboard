@@ -26,6 +26,7 @@ const full = {
   'hover.sprite-MMM.webp': 'm'.repeat(5000),
   'hover.sprite-NNN.json': '{}',
   'main_window-OOO.js': 'o'.repeat(700),
+  'bench-renderers-PPP.js': 'p'.repeat(40),
 };
 
 describe('measureBytes', () => {
@@ -33,7 +34,7 @@ describe('measureBytes', () => {
     const m = measureBytes(fakeBuild(full));
     const of = (k: string) => { const r = m.kinds.find((x) => x.kind === k)!; return { code: r.code!, clips: r.clips! }; };
     expect(of('thorvg-worker').code.raw).toBe(1110);
-    expect(of('cached-blit-shared').code.raw).toBe(1110);
+    expect(of('cached-blit-shared').code.raw).toBe(1110 + 40);
     expect(of('thorvg-main').code.raw).toBe(1000 + 10 + 'class DotLottie{} '.length + 200);
     expect(of('tlottie').code.raw).toBe(570 + 'throw Error("tlottie: fetch failed") '.length);
     expect(of('lottie-svg').code.raw).toBe(300);
@@ -46,8 +47,10 @@ describe('measureBytes', () => {
   });
 
   it('a renderer whose chunks are not in this build says so instead of 0', () => {
-    const slim = Object.fromEntries(Object.entries(full).filter(([n]) => !/lottie_light|^tlottie|index-EEE|sprite/.test(n)));
+    // A shipped build: the bench module is the empty stub, so cached-blit-shared (which reuses the worker's chunks) is gone too.
+    const slim = { ...Object.fromEntries(Object.entries(full).filter(([n]) => !/lottie_light|^tlottie|index-EEE|sprite|bench-renderers/.test(n))), 'bench-renderers.off-QQQ.js': 'export{}' };
     const m = measureBytes(fakeBuild(slim));
+    expect(m.kinds.find((r) => r.kind === 'cached-blit-shared')).toMatchObject({ code: null, missing: 'not in this build' });
     expect(m.kinds.find((r) => r.kind === 'tlottie')).toMatchObject({ code: null, missing: 'not in this build' });
     expect(m.kinds.find((r) => r.kind === 'js-sprite')).toMatchObject({ clips: null, missing: 'not in this build' });
     expect(m.kinds.find((r) => r.kind === 'thorvg-worker')!.code!.raw).toBe(1110);

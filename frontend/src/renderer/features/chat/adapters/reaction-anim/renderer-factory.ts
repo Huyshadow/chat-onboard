@@ -1,9 +1,6 @@
 import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererOptions, RendererStats } from './renderer';
-import { CachedBlitRenderer } from './cached-blit-renderer';
 import { createInPagePort } from './in-page-port';
-import { LottieWebRenderer } from './lottie-web-renderer';
 import { ThorvgWorkerRenderer } from './thorvg-worker-renderer';
-import { TLottieRenderer } from './tlottie-renderer';
 
 import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
 
@@ -69,8 +66,5 @@ const thorvgMain = (opts: RendererOptions) => new ThorvgWorkerRenderer({ ...opts
 // REACTION_WORKERS=0 is the same engine on the main thread (the worker-count sweep's 0 point).
 ReactionRendererFactory.register('thorvg-worker', (opts) => (opts.workers === 0 ? thorvgMain(opts) : new ThorvgWorkerRenderer({ ...opts, poolSize: opts.workers ?? 2 })));
 ReactionRendererFactory.register('thorvg-main', thorvgMain);
-ReactionRendererFactory.register('cached-blit-shared', (opts) => new CachedBlitRenderer(opts));
-ReactionRendererFactory.register('tlottie', (opts) => new TLottieRenderer(opts));
-ReactionRendererFactory.register('lottie-svg', (opts) => new LottieWebRenderer({ ...opts, mode: 'svg' }));
-ReactionRendererFactory.register('lottie-canvas', (opts) => new LottieWebRenderer({ ...opts, mode: 'canvas' }));
+// The benchmark's other renderers register from presentation/reactions/bench-renderers.ts, in REACTION_BENCH=1 builds only.
 ReactionRendererFactory.register('static', () => new StaticRenderer());

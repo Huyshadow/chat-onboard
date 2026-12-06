@@ -20,9 +20,11 @@ const CODE = {
   lottieSvg: [/^lottie_light-/],
   lottieCanvas: [/^lottie_light_canvas-/],
 };
+// cached-blit-shared reuses the worker's chunks; its own code is in the bench module, which only a REACTION_BENCH=1 build has.
+const BENCH_MODULE = /^bench-renderers-[^.]+\.js$/;
 const KINDS = [
   ['thorvg-worker', CODE.thorvgWorker, 'lottie'],
-  ['cached-blit-shared', CODE.thorvgWorker, 'lottie'],
+  ['cached-blit-shared', [...CODE.thorvgWorker, BENCH_MODULE], 'lottie'],
   ['thorvg-main', CODE.thorvgMain, 'lottie'],
   ['tlottie', CODE.tlottie, 'lottie'],
   ['lottie-svg', CODE.lottieSvg, 'lottie'],

@@ -4,7 +4,6 @@ import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-f
 import { withInteractStop } from '../../adapters/reaction-anim/interact-stop-renderer';
 import { withObservation } from '../../adapters/reaction-anim/observed-renderer';
 import { pageProbe } from '@renderer/observe/probe';
-import './register-renderers';
 import { benchObserver, withBenchLog } from './bench-hooks';
 
 let pageRenderer: ReactionRenderer | null = null;

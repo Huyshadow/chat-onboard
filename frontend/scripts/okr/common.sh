@@ -120,7 +120,8 @@ trap okr_observe_stop EXIT
 # A private copy of the web client (.run/okr-b/web-client): another runner's `pnpm web:build` empties the shared
 # .run/web-chat/client folder, which would change the files under a running spec.
 okr_build() {
-  pnpm exec vite build --config vite.browser.config.ts --outDir "$APP/.run/okr-b/web-client" --emptyOutDir
+  # Test builds carry the renderer benchmark's renderers, so OKR_RENDERER can pick any of them.
+  REACTION_BENCH=${REACTION_BENCH:-1} pnpm exec vite build --config vite.browser.config.ts --outDir "$APP/.run/okr-b/web-client" --emptyOutDir
 }
 
 # The given specs on the isolated live stack: starts it, runs them, stops it again on exit (OKR_KEEP_STACK=1 leaves it up,

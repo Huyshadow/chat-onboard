@@ -77,6 +77,8 @@ case ${1:-all} in
     cd "$APP"
     # The specs launch the built app (`electron .`), which `pnpm start` leaves pointing at a dev server that
     # is gone once it exits: blank windows. Build the web client, the IndexedDB page and a production bundle first.
+    # Test builds carry the renderer benchmark's renderers (REACTION_BENCH=1), so a spec can pick any REACTION_RENDERER.
+    export REACTION_BENCH=${REACTION_BENCH:-1}
     pnpm web:build
     pnpm exec vite build --config vite.idb-conformance.config.ts
     pnpm exec electron-forge package
