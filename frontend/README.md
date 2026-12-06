@@ -137,6 +137,8 @@ pnpm bench:renderers                      # all ~531 runs, several hours; result
 pnpm bench:renderers --only kinds --repeats 1             # one sitting's worth
 pnpm bench:renderers --resume <run>       # skips the runs already ok
 BENCH_KINDS_ONLY=js-sprite,lottie-svg pnpm bench:renderers --only kinds   # a subset
+pnpm bench:gate                           # regression gate: thorvg-worker vs thorvg-main, heavy noise ×4, 12 runs; exit 1 = regression
+pnpm bench:bytes                          # bytes per renderer (code + clips, raw/gzip/brotli) from the last build → .run/bench/bytes.md
 ```
 
 One run by hand: `BENCH_KIND=lottie-svg REACTION_RENDERER=lottie-svg BENCH_SCENARIO=load bash scripts/test-live.sh ui

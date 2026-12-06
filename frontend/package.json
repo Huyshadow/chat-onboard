@@ -47,7 +47,8 @@
     "observe": "node scripts/observe/collector.mjs",
     "assets:reactions": "node scripts/import-reaction-assets.mjs",
     "bench:renderers": "bash scripts/test-live.sh bench",
-    "bench:gate": "bash scripts/test-live.sh bench --only gate"
+    "bench:gate": "bash scripts/test-live.sh bench --only gate",
+    "bench:bytes": "node scripts/bench/bytes.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
