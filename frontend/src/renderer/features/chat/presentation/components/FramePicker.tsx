@@ -446,7 +446,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
         </svg>}
       </button>
       {open && (
-        <span ref={menu} role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-flip={flip || undefined} data-tip-below={(!wide && tipBelow) || undefined} data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
+        <span ref={menu} role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-reaction-row="" data-flip={flip || undefined} data-tip-below={(!wide && tipBelow) || undefined} data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
           data-wide={wide || undefined} data-manage={(wide && manage) || undefined}>
           {wide && (
             <span className="chat-frame-head">

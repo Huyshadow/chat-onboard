@@ -34,6 +34,8 @@ export interface PlayResult {
   framesUnmeasured?: true;
   /** Harness only: performance.now() of every frame a main-thread renderer drew, for the freeze-during-input measure. */
   frameTimes?: number[];
+  /** cached-blit-shared: true when the play had to ask the worker for its frames, false when it drew from the cache. */
+  firstPlay?: boolean;
 }
 /** `done` never rejects: a failure is an outcome, and the caller shows the static image. */
 export interface PlayHandle {

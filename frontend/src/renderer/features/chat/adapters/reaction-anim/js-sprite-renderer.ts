@@ -58,6 +58,7 @@ export class JsSpriteRenderer extends PlayBook {
     let off: (() => void) | null = null;
     let startedAt: number | null = null;
     let paused = false;
+    let lastNow: number | null = null;
     let pausedAt: number | null = null;
     let shown = -1;
     let m: SpriteManifest | null = null;
@@ -65,8 +66,9 @@ export class JsSpriteRenderer extends PlayBook {
     const tick = (now: number): boolean => {
       if (stopped || !m) return false;
       // Pause and resume are measured on the ticker's own clock: the clip continues where it stopped.
+      // The pause counts from the last tick before it (the clock only sees ticks), not from the first tick after it.
       if (paused) {
-        pausedAt ??= now;
+        pausedAt ??= lastNow ?? now;
         return true;
       }
       if (pausedAt !== null) {
@@ -74,6 +76,7 @@ export class JsSpriteRenderer extends PlayBook {
         pausedAt = null;
       }
       startedAt ??= now;
+      lastNow = now;
       const elapsed = now - startedAt;
       // A tiny epsilon: at an exact 60 Hz rAF the sum of 16.67 ms steps lands just under a frame boundary and would skip one.
       let frame = Math.floor((elapsed * m.fps) / 1000 + 1e-6);

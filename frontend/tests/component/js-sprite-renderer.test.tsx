@@ -107,6 +107,7 @@ describe('JsSpriteRenderer', () => {
     step(1000);
     expect(r.host.querySelector('div')!.style.backgroundPosition).toBe(at);
     handle.resume!();
+    step(17); // the resume tick shows the paused frame again
     step(17);
     expect(r.host.querySelector('div')!.style.backgroundPosition).not.toBe(at);
   });
@@ -117,5 +118,21 @@ describe('JsSpriteRenderer', () => {
     expect(renderer.play(req())).toBeNull();
     expect(renderer.play(req())).toBeNull();
     expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('the paused time is not played: after a long pause the clip continues right after the paused frame', async () => {
+    const { renderer, step } = setup();
+    const r = req();
+    const handle = renderer.play(r)!;
+    await flush();
+    step(0);
+    for (let i = 0; i < 6; i++) step(1000 / 60); // frame 6
+    handle.pause!();
+    step(1000);
+    handle.resume!();
+    step(1000 / 60);
+    step(1000 / 60);
+    // frame 7 or 8 → column 7/8, row 0; a clock that counted the pause would be ~66 frames on (row 6)
+    expect(r.host.querySelector('div')!.style.backgroundPosition).toMatch(/^-(224|256)px -0px$|^-(224|256)px 0px$/);
   });
 });

@@ -11,6 +11,8 @@ export interface Running {
   stop(): void;
   pause?(): void;
   resume?(): void;
+  /** Fields added to the play's result however it ends (cached-blit-shared: firstPlay). */
+  extra?(): Partial<PlayResult>;
 }
 
 /** What a subclass calls while a play runs. Calls after the play settled are ignored. */
@@ -20,6 +22,8 @@ export interface PlayContext {
   /** Played through (loop false). */
   ended(extra?: Partial<PlayResult>): void;
   failed(reason: string): void;
+  /** Its surface went away (the host left the page): settle as stopped. */
+  stopped(): void;
 }
 
 interface Book {
@@ -89,6 +93,7 @@ export abstract class PlayBook implements ReactionRenderer {
       },
       ended: (extra) => { if (live()) this.settle(book, 'ended', extra); },
       failed: (reason) => { if (live()) this.failBook(book, reason); },
+      stopped: () => { if (live()) this.settle(book, 'stopped'); },
     };
     try {
       const running = this.start(r, ctx);
@@ -128,7 +133,9 @@ export abstract class PlayBook implements ReactionRenderer {
   private settle(b: Book, outcome: PlayResult['outcome'], extra: Partial<PlayResult> = {}) {
     if (this.books.get(b.id) !== b) return;
     this.books.delete(b.id);
+    let more: Partial<PlayResult> = {};
     try {
+      more = b.running?.extra?.() ?? {};
       b.running?.stop();
     } catch {
       // A broken surface must not keep `done` from resolving.
@@ -138,6 +145,7 @@ export abstract class PlayBook implements ReactionRenderer {
       outcome, frames: b.frames, ms,
       ...(b.frames > 1 && { maxFrameMs: Math.round(b.maxGapMs * 10) / 10 }),
       ...(b.frameTimes && { frameTimes: b.frameTimes }),
+      ...more,
       ...extra,
     });
   }

@@ -240,4 +240,24 @@ describe('reaction lottie worker', () => {
     const ended = replies[0] as Extract<WorkerReply, { type: 'ended' }>;
     expect(ended.frame_times).toHaveLength(ended.frames);
   });
+
+  it('frames: rasterizes the asked window once per frame into transferred bitmaps, clipped to the clip', async () => {
+    const posts: { reply: WorkerReply; transfer?: Transferable[] }[] = [];
+    let n = 0;
+    const offscreen = (w: number, h: number) => ({ width: w, height: h, transferToImageBitmap: () => ({ n: ++n, width: w, height: h }) }) as unknown as OffscreenCanvas;
+    const player = createLottiePlayer({
+      create: (c) => new FakeLottie(c, 50, 50 / 60), fetch: async () => ok('{}'), post: (reply, transfer) => posts.push({ reply, transfer }), now: () => Date.now(), offscreen,
+    });
+    player.handle({ type: 'frames', id: 7, src: '/a/hover.json', width: 64, height: 64, from: 40, count: 30 });
+    await vi.advanceTimersByTimeAsync(1);
+    const frames = posts.map((p) => p.reply).filter((r): r is Extract<WorkerReply, { type: 'frame' }> => r.type === 'frame');
+    expect(frames.map((f) => f.index)).toEqual([40, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
+    expect(frames[0]).toMatchObject({ id: 7, total: 50, fps: 60 });
+    expect(posts[0]!.transfer).toEqual([frames[0]!.bitmap]);
+    expect(FakeLottie.made[0]!.frames).toEqual([40, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
+    // a second window of the same clip and size reuses the loaded animation
+    player.handle({ type: 'frames', id: 8, src: '/a/hover.json', width: 64, height: 64, from: 0, count: 2 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeLottie.made).toHaveLength(1);
+  });
 });

@@ -215,7 +215,8 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
         const parsed = WorkerReply.safeParse(event.data);
         if (!parsed.success) return;
         const reply = parsed.data;
-        if (reply.type === 'still') return;
+        // still: renderLottieStill's own worker; frame: cached-blit-shared's protocol, never asked by this renderer.
+        if (reply.type === 'still' || reply.type === 'frame') return;
         const stopping = this.stopping.get(reply.id);
         if (stopping?.worker === started) {
           if (reply.type === 'ended') stopping.finish(reply.frames, reply.ms, measuresOf(reply));

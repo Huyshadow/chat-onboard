@@ -10,7 +10,13 @@ export type PauseMsg = { type: 'pause' | 'resume'; id: number };
 /** Drop play `id`; the worker answers nothing more for it. */
 export type StopMsg = { type: 'stop'; id: number };
 export type StillMsg = { type: 'still'; id: number; data: string };
-export type WorkerRequest = PlayMsg | StopMsg | StillMsg | PauseMsg;
+/** cached-blit-shared: rasterize frames from..from+count-1 of `src` at width × height px and send each back as an ImageBitmap. */
+export type FramesMsg = { type: 'frames'; id: number; src: string; width: number; height: number; from: number; count: number };
+export type WorkerRequest = PlayMsg | StopMsg | StillMsg | PauseMsg | FramesMsg;
+
+// zod's instanceof would read the ImageBitmap global at load, which node test runs do not have.
+const isBitmap = (v: unknown): v is ImageBitmap => typeof v === 'object' && v !== null && typeof (v as ImageBitmap).close === 'function'
+  && typeof (v as ImageBitmap).width === 'number';
 
 // ended: played through (loop false) or stopped; frames/ms = frames drawn and time since the first frame.
 export const WorkerReply = z.discriminatedUnion('type', [
@@ -20,5 +26,7 @@ export const WorkerReply = z.discriminatedUnion('type', [
     frame_times: z.optional(z.array(z.number())) }),
   z.object({ type: z.literal('failed'), id: z.number(), reason: z.string() }),
   z.object({ type: z.literal('still'), id: z.number(), png: z.instanceof(Blob) }),
+  // One rasterized frame of a `frames` request (cached-blit-shared); `total` frames in the clip at `fps`.
+  z.object({ type: z.literal('frame'), id: z.number(), index: z.number(), total: z.number(), fps: z.number(), bitmap: z.custom<ImageBitmap>(isBitmap) }),
 ]);
 export type WorkerReply = z.infer<typeof WorkerReply>;

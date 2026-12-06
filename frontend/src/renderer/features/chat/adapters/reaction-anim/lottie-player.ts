@@ -27,8 +27,10 @@ export interface LottieConfig {
 export interface LottiePlayerDeps {
   create(config: LottieConfig): LottieAnimation;
   fetch(src: string): Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
-  post(reply: WorkerReply): void;
+  post(reply: WorkerReply, transfer?: Transferable[]): void;
   now(): number;
+  /** cached-blit-shared: a canvas to rasterize `frames` requests on (worker: OffscreenCanvas). */
+  offscreen?(width: number, height: number): OffscreenCanvas;
   /** Harness only (thorvg-main): send when each frame was drawn in `ended.frame_times`. */
   recordFrames?: boolean;
 }
@@ -162,6 +164,40 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     }
   };
 
+  // cached-blit-shared: one loaded animation per (src, size), kept for the worker's lifetime, drawn frame by frame and handed
+  // back as transferred ImageBitmaps. The page caches them; the worker keeps none.
+  const rasters = new Map<string, Promise<{ anim: LottieAnimation; canvas: OffscreenCanvas }>>();
+  const raster = (src: string, width: number, height: number) => {
+    const key = `${src}|${width}x${height}`;
+    let r = rasters.get(key);
+    if (!r) {
+      r = load(src).then((data) => new Promise((resolve, reject) => {
+        const canvas = (deps.offscreen ?? ((w, h) => new OffscreenCanvas(w, h)))(width, height);
+        const anim = deps.create({ canvas, data, autoplay: false, loop: false, renderConfig: { autoResize: false, freezeOnOffscreen: false, devicePixelRatio: 1 } });
+        anim.addEventListener('loadError', (e) => reject(e.error ?? new Error('load error')));
+        if (anim.isLoaded) resolve({ anim, canvas });
+        else anim.addEventListener('load', () => resolve({ anim, canvas }));
+      }));
+      rasters.set(key, r);
+      r.catch(() => rasters.delete(key));
+    }
+    return r;
+  };
+  const frames = async (msg: Extract<WorkerRequest, { type: 'frames' }>) => {
+    try {
+      const { anim, canvas } = await raster(msg.src, msg.width, msg.height);
+      const total = anim.totalFrames;
+      const fps = anim.duration > 0 ? total / anim.duration : FPS;
+      for (let i = msg.from; i < Math.min(total, msg.from + msg.count); i++) {
+        anim.setFrame(i);
+        const bitmap = canvas.transferToImageBitmap();
+        deps.post({ type: 'frame', id: msg.id, index: i, total, fps, bitmap }, [bitmap]);
+      }
+    } catch (error) {
+      deps.post({ type: 'failed', id: msg.id, reason: error instanceof Error ? error.message : String(error) });
+    }
+  };
+
   // A paused play keeps its slot and its last frame on screen; resume shifts its clock by the paused time, so the clip
   // continues where it stopped and the gap is not counted as a slow frame.
   const pause = (p: Play) => {
@@ -192,6 +228,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     handle(data: unknown): void {
       const msg = data as WorkerRequest | null;
       if (msg?.type === 'play' && typeof msg.id === 'number') void play(msg);
+      else if (msg?.type === 'frames' && typeof msg.id === 'number') void frames(msg);
       else if (msg?.type === 'stop' && typeof msg.id === 'number') {
         const p = plays.get(msg.id);
         // Always answer a stop: the page waits for this `ended` to read the play's frames/ms.
