@@ -1,5 +1,6 @@
 // Renderer benchmark runner (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md, Wiring):
-//   pnpm bench:renderers [--only sweep|kinds|kr1] [--resume <run>] [--repeats 3]
+//   pnpm bench:renderers [--only sweep|kinds|kr1|gate] [--resume <run>] [--repeats 3]
+// --only gate is the regression gate for the shipped renderer (report.mjs GATE): it exits 1 when the gate fails.
 // = bash scripts/test-live.sh bench …, which starts the live backend and builds once, then runs this. Every run is ONE
 // Playwright invocation of renderer-bench.spec.ts (or the KR1 spec) with REACTION_* + BENCH_* in its env — never an edit of
 // frontend/.env — one at a time (shared containers, one Electron at a time). It keeps going after a failure, writes
@@ -8,11 +9,11 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { BENCH_KINDS, buildRunList, renderReport } from './report.mjs';
+import { BENCH_KINDS, buildRunList, checkGate, renderReport } from './report.mjs';
 
 const arg = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
 const only = arg('--only');
-if (only && !['sweep', 'kinds', 'kr1'].includes(only)) { console.error(`bench: --only must be sweep, kinds or kr1, not ${only}`); process.exit(2); }
+if (only && !['sweep', 'kinds', 'kr1', 'gate'].includes(only)) { console.error(`bench: --only must be sweep, kinds, kr1 or gate, not ${only}`); process.exit(2); }
 const repeats = Number(arg('--repeats') ?? 3);
 const run = arg('--resume') ?? new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const kinds = process.env.BENCH_KINDS_ONLY ? process.env.BENCH_KINDS_ONLY.split(',').map((k) => k.trim()) : BENCH_KINDS;
@@ -81,3 +82,10 @@ writeFileSync(path.join(dir, 'report.md'), renderReport(results, { run }));
 collector?.kill();
 const counts = results.reduce((a, r) => ({ ...a, [r.status]: (a[r.status] ?? 0) + 1 }), {});
 console.log(`bench ${run}: ${JSON.stringify(counts)}; report: ${path.join(dir, 'report.md')}`);
+if (only === 'gate') {
+  const g = checkGate(results);
+  for (const c of g.checks.filter((c) => !c.pass)) console.log(`gate FAIL ${c.target} ${c.key}: ${c.value ?? `missing (${c.reason})`} not ${c.op} ${c.limit}`);
+  for (const p of g.problems) console.log(`gate FAIL ${p}`);
+  console.log(`gate ${g.pass ? 'PASS' : 'FAIL'}`);
+  process.exit(g.pass ? 0 : 1);
+}

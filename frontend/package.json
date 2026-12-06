@@ -46,7 +46,8 @@
     "test:okr:demo": "bash scripts/okr/demo.sh",
     "observe": "node scripts/observe/collector.mjs",
     "assets:reactions": "node scripts/import-reaction-assets.mjs",
-    "bench:renderers": "bash scripts/test-live.sh bench"
+    "bench:renderers": "bash scripts/test-live.sh bench",
+    "bench:gate": "bash scripts/test-live.sh bench --only gate"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

@@ -94,5 +94,5 @@ case ${1:-all} in
     bash "$APP/scripts/test-live.sh" ui
     ;;
   down) docker compose stop ;;
-  *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui [playwright args]|bench [--only sweep|kinds|kr1] [--resume <run>] [--repeats n]|all|down]' >&2; exit 2 ;;
+  *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui [playwright args]|bench [--only sweep|kinds|kr1|gate] [--resume <run>] [--repeats n]|all|down]' >&2; exit 2 ;;
 esac

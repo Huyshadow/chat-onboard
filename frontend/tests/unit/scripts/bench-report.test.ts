@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRunList, pickWorkers, renderReport, type BenchResult } from '../../../scripts/bench/report.mjs';
+import { buildRunList, checkGate, pickWorkers, renderReport, type BenchResult } from '../../../scripts/bench/report.mjs';
 
 const sweepRow = (workers: number, fps: (number | null)[], cpu = 100, mem = 50): BenchResult[] => fps.map((f, i) => ({
   runId: `thorvg-worker-w${workers}-web-load-r${i + 1}`, kind: 'thorvg-worker', workers, target: 'web', scenario: 'load', repeat: i + 1, status: 'ok',
@@ -59,5 +59,43 @@ describe('renderReport conditions', () => {
   it('states the noise mode and CPU throttle the runs used', () => {
     const r = { runId: 'kinds-thorvg-worker-w2-web-load-r1', kind: 'thorvg-worker', workers: 2, target: 'web', scenario: 'load', repeat: 1, status: 'ok' as const, startedAt: 0, durationMs: 1, measures: {}, missing: {}, conditions: { noise: 'heavy', cpuThrottle: 4 } };
     expect(renderReport([r], { run: 'x' })).toContain('Conditions: noise heavy, CPU ×4');
+  });
+});
+
+describe('checkGate', () => {
+  const run = (target: string, repeat: number, measures: Record<string, number>, kind = 'thorvg-worker'): BenchResult => ({
+    runId: `gate-${kind}-w2-${target}-interaction-r${repeat}`, kind, workers: 2, target, scenario: 'interaction', repeat, status: 'ok',
+    startedAt: 0, durationMs: 1, measures, missing: {}, conditions: { noise: 'heavy', cpuThrottle: 4 },
+  });
+  const good = { desktop: { playFpsMin: 59, pageFpsMin: 46, longTasks: 1, inp: 88, heapPeakMb: 30 }, web: { pageFpsMin: 33, longTasks: 1, inp: 88, heapPeakMb: 31 } };
+
+  it('passes when every median is inside its limit', () => {
+    const rs = [1, 2, 3].flatMap((i) => [run('desktop', i, good.desktop), run('web', i, good.web)]);
+    const g = checkGate(rs);
+    expect(g.pass).toBe(true);
+    expect(g.checks.filter((c) => c.target === 'desktop').map((c) => c.key)).toEqual(['playFpsMin', 'pageFpsMin', 'longTasks', 'inp', 'heapPeakMb']);
+  });
+
+  it('fails on the median, not on one bad repeat', () => {
+    const rs = [run('desktop', 1, { ...good.desktop, longTasks: 30 }), run('desktop', 2, good.desktop), run('desktop', 3, { ...good.desktop, longTasks: 28 }), ...[1, 2, 3].map((i) => run('web', i, good.web))];
+    const g = checkGate(rs);
+    expect(g.pass).toBe(false);
+    expect(g.checks.find((c) => c.target === 'desktop' && c.key === 'longTasks')).toMatchObject({ value: 28, limit: 5, op: '<=', pass: false });
+  });
+
+  it('a missing measure, a failed run or the wrong conditions fail the gate with a reason', () => {
+    const noInp = [1, 2, 3].map((i) => run('desktop', i, { ...good.desktop, inp: undefined as unknown as number }));
+    expect(checkGate([...noInp, ...[1, 2, 3].map((i) => run('web', i, good.web))]).checks.find((c) => c.key === 'inp' && c.target === 'desktop')).toMatchObject({ pass: false, reason: 'no value' });
+    const failed = { ...run('web', 1, good.web), status: 'failed' as const, reason: 'picker did not open' };
+    expect(checkGate([failed]).problems).toContain('gate-thorvg-worker-w2-web-interaction-r1 failed: picker did not open');
+    const calm = { ...run('web', 1, good.web), conditions: { noise: 'kr1', cpuThrottle: 1 } };
+    expect(checkGate([calm]).problems).toContain('gate-thorvg-worker-w2-web-interaction-r1 ran under noise kr1, CPU ×1 (gate needs heavy, ×4)');
+  });
+
+  it('runs 2 targets × repeats of the default renderer in the interaction scenario under heavy noise and CPU ×4', () => {
+    const list = buildRunList({ repeats: 3, only: 'gate' });
+    expect(list).toHaveLength(6);
+    expect(list.every((r) => r.kind === 'thorvg-worker' && r.workers === 2 && r.scenario === 'interaction')).toBe(true);
+    expect(list[0]!.env).toMatchObject({ BENCH_NOISE: 'heavy', BENCH_CPU_THROTTLE: '4' });
   });
 });
