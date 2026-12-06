@@ -2,7 +2,7 @@ import path from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import {
   KEY_OF, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, messageRows, openBar, openLiveDevice, pause,
-  startCsProxy, startLiveWeb, type LiveEnv, type WebDevice,
+  runNoise, startCsProxy, startLiveWeb, type LiveEnv, type NoiseResult, type WebDevice,
 } from '../live';
 import { installEventTiming } from './probes';
 
@@ -15,15 +15,40 @@ export const NOISE_HZ = 4.5;
 const FILLERS = 40;
 const HOLD_MS = 480;
 
-export interface BenchChat { device: WebDevice; page: Page; msg: Locator; conv: number; wires: WireDevice[]; close(): Promise<void> }
+/** BENCH_NOISE: `kr1` = the KR1 noise into the open chat, the viewer scrolled to the top (most new rows never render);
+ *  `heavy` = noise that lands on the main thread as an active reader sees it: the viewer at the BOTTOM (every new message is
+ *  rendered and followed), the noise devices react to the newest messages (chips redraw), and two other conversations are busy
+ *  (the chat list reorders and badges change). */
+export type NoiseMode = 'kr1' | 'heavy';
+export const noiseMode = (): NoiseMode => (process.env.BENCH_NOISE === 'heavy' ? 'heavy' : 'kr1');
+
+export interface BenchChat {
+  device: WebDevice; page: Page;
+  /** The message the picker is opened on: the reacted target (kr1), or the newest row (heavy: the viewer follows the bottom). */
+  msg: () => Locator;
+  conv: number; wires: WireDevice[];
+  /** heavy: the other busy conversations and the devices that write there. */
+  others: { conv: number; wires: WireDevice[] }[];
+  close(): Promise<void>;
+}
 
 export async function setupConversation(env: LiveEnv, run: string): Promise<BenchChat> {
   const viewer = accountName(run, 'viewer');
   const reactor = accountName(run, 'reactor');
   const noisy = Array.from({ length: NOISE_DEVICES }, (_, i) => accountName(run, `noise${String(i + 1).padStart(2, '0')}`));
   const title = `bench-${run}`;
+  const heavy = noiseMode() === 'heavy';
   addUsers(env, [viewer, reactor, ...noisy]);
   const conv = await createGroup(env, viewer, [reactor, ...noisy], title);
+  // heavy: two more conversations the viewer is in, each written to by 4 of the noise accounts on their own devices.
+  const others: BenchChat['others'] = [];
+  if (heavy) {
+    for (const k of [0, 1]) {
+      const members = noisy.slice(k * 4, k * 4 + 4);
+      const other = await createGroup(env, viewer, members, `bench-other${k}-${run}`);
+      others.push({ conv: other, wires: await Promise.all(members.map((u) => WireDevice.connect(env, u, `other${k}`))) });
+    }
+  }
   const wires = await Promise.all(noisy.map((u) => WireDevice.connect(env, u, 'noise')));
   const reactorWire = await WireDevice.connect(env, reactor, 'reactor');
   const proxy = await startCsProxy(env);
@@ -39,15 +64,39 @@ export async function setupConversation(env: LiveEnv, run: string): Promise<Benc
   const page = device.page;
   await expect(messageRows(page).first()).toContainText(`bench target ${run}`, { timeout: 30_000 });
   await expect(chipOf(messageRows(page).first())).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('log', { name: 'Messages' }).evaluate((el) => { el.scrollTop = 0; });
+  // kr1: scrolled to the top, the target stays tappable while the noise arrives below it. heavy: left at the bottom.
+  if (!heavy) await page.getByRole('log', { name: 'Messages' }).evaluate((el) => { el.scrollTop = 0; });
   return {
-    device, page, msg: messageRows(page).first(), conv, wires,
+    device, page, msg: heavy ? () => messageRows(page).last() : () => messageRows(page).first(), conv, wires, others,
     close: async () => {
-      for (const w of [...wires, reactorWire]) w.close();
+      for (const w of [...wires, reactorWire, ...others.flatMap((o) => o.wires)]) w.close();
       await web.close();
       await proxy.close();
     },
   };
+}
+
+/** The scenario's noise for `seconds`: the KR1 stream into the open chat; heavy adds reactions on the newest messages
+ *  (4 a second, on a message one device posts each second) and 8 msg/s into each of the two other conversations. */
+export async function runBenchNoise(chat: BenchChat, seconds: number, tag: string): Promise<NoiseResult & { reactions: number }> {
+  const main = runNoise(chat.wires, chat.conv, NOISE_HZ, seconds, tag);
+  if (noiseMode() !== 'heavy') return { ...(await main), reactions: 0 };
+  const others = chat.others.map((o) => runNoise(o.wires, o.conv, 2, seconds, `${tag}-other`));
+  let reactions = 0;
+  const react = (async () => {
+    const until = Date.now() + seconds * 1000;
+    let latest: number | undefined;
+    for (let i = 0; Date.now() < until; i += 1) {
+      const w = chat.wires[i % chat.wires.length]!;
+      if (i % 4 === 0) latest = (await w.send(chat.conv, `${tag} react-me ${i}`).catch(() => null))?.server_id ?? latest;
+      if (latest !== undefined) {
+        await w.react(chat.conv, latest, KEY_OF[REACT_LABELS[i % REACT_LABELS.length]!]!).then(() => { reactions += 1; }, () => undefined);
+      }
+      await pause(250);
+    }
+  })();
+  const [result] = await Promise.all([main, ...others, react]);
+  return { ...result, reactions };
 }
 
 /** One load cycle: the picker open 1.5 s (its hover loops play), a long press (effect + activate), a tap on the bar. */
@@ -120,7 +169,7 @@ export async function captureShots(page: Page, msg: Locator, dir: string): Promi
 export type Scenario = 'idle' | 'load' | 'interaction' | 'abort-off' | 'abort-on';
 
 /** Drives `scenario` for `seconds`; returns how many cycles ran and how many actions failed (a closed picker, a moved row). */
-export async function drive(page: Page, msg: Locator, scenario: Scenario, seconds: number): Promise<{ cycles: number; failed: number }> {
+export async function drive(page: Page, msgOf: () => Locator, scenario: Scenario, seconds: number): Promise<{ cycles: number; failed: number }> {
   const until = Date.now() + seconds * 1000;
   let cycles = 0;
   let failed = 0;
@@ -130,7 +179,7 @@ export async function drive(page: Page, msg: Locator, scenario: Scenario, second
   }
   while (Date.now() < until - 500) {
     try {
-      await loadCycle(page, msg, cycles);
+      await loadCycle(page, msgOf(), cycles);
       if (scenario !== 'load') await interactCycle(page);
     } catch {
       failed += 1;

@@ -2,6 +2,7 @@ export interface BenchResult {
   runId: string; kind: string; workers: number; target: string; scenario: string; repeat: number;
   status: 'ok' | 'failed' | 'skipped'; reason?: string; startedAt: number; durationMs: number;
   measures?: Record<string, unknown>; missing?: Record<string, string>;
+  conditions?: { noise: string; cpuThrottle: number };
 }
 export interface PlannedRun { part: 'sweep' | 'kinds' | 'kr1'; runId: string; kind: string; workers: number; target: string; scenario: string; repeat: number; env: Record<string, string> }
 export interface WorkerPick { kind: string; target: string; picked: number | null; pickedScore: number | null; topSize: number | null; topScore: number | null; curve: { workers: number; fps: number | null; cpu: number | null; mem: number | null }[] }

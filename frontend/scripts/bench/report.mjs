@@ -134,6 +134,9 @@ const esc = (s) => String(s).replace(/\|/g, '\\|');
 export function renderReport(results, { run }) {
   const lines = [`# Reaction renderer benchmark — run ${run}`, ''];
   lines.push('Median of the repeats, (min–max) when they differ. Every column names its probe; a missing value says why. Spec: docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md.', '');
+  // The noise mode and CPU throttle the runs used (BENCH_NOISE, BENCH_CPU_THROTTLE): numbers under different conditions never mix.
+  const conds = [...new Set(results.filter((r) => r.conditions).map((r) => `noise ${r.conditions.noise}, CPU ×${r.conditions.cpuThrottle}`))];
+  if (conds.length) lines.push(`Conditions: ${conds.join('; ')}.`, '');
   const kindRuns = results.filter((r) => r.scenario !== 'kr1' && r.workers === DEFAULT_WORKERS);
   for (const target of TARGETS) {
     for (const scenario of SCENARIOS) {

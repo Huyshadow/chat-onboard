@@ -137,6 +137,17 @@ web client and on the desktop app. The `__reactionLoad` seam (a blank layer outs
    measured against.
 3. **KR1 live noise**: `live-animation-noise.spec.ts` with `OKR_RENDERER=<kind>`.
 
+**Heavy noise and a slower CPU** (user, 6 Dec: the KR1 noise lands in the chat worker, so it hides what a main-thread
+renderer costs). Two run conditions, recorded in each result and in the report header, never mixed:
+- `BENCH_NOISE=heavy`: the viewer stays at the BOTTOM of the open chat (every one of the 54 msg/s is rendered and
+  followed); the noise devices react 4 times a second to the newest message (chips redraw); two other conversations get
+  8 msg/s each (the chat list reorders, badges change). Default `kr1` = the KR1 noise, viewer at the top.
+- `BENCH_CPU_THROTTLE=4`: Chrome's slow-device emulation (CDP `Emulation.setCPUThrottlingRate`) on the page for the
+  window, so the main thread's spare time shrinks as on a slower laptop. Whether Chrome also slows dedicated workers is
+  read from the run (worker ms/s vs an unthrottled run), not assumed.
+The worker sweep (0–16) and the main-vs-worker comparison run under heavy + ×4; the regression gate for the shipped
+`thorvg-worker` (user picked the worker; fixed limits) takes its limits from those runs.
+
 4. **Interaction vs animation** (user, 6 Dec: "lottie can be stopped when we interact, with rAF"): a main-thread,
    rAF-driven renderer stalls while the main thread handles input; a worker keeps drawing. During the interaction
    script, every play records its frame timeline, and the report gives, per renderer: longest animation freeze while

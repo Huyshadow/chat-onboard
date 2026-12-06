@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from '@playwright/test';
 import { perfSamplesIn, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
-import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId, runNoise } from './live';
-import { NOISE_HZ, captureShots, drive, setupConversation, type Scenario } from './bench/drive';
+import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId } from './live';
+import { captureShots, drive, noiseMode, runBenchNoise, setupConversation, type Scenario } from './bench/drive';
 import { readInputs, sampleMemory, startTrace } from './bench/probes';
 
 // Renderer benchmark (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md): ONE run of one scenario with
@@ -51,6 +51,12 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
   const chat = await setupConversation(env, runId());
   try {
     const { page, msg } = chat;
+    // BENCH_CPU_THROTTLE=4: Chrome's slow-device emulation (DevTools CPU throttling) on the page, for the whole window.
+    const throttle = Number(process.env.BENCH_CPU_THROTTLE ?? 1);
+    if (throttle > 1) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
+    }
     const trace = await startTrace(page);
     // One instant on both clocks: the mark shows in the trace (µs) and its performance.now() is returned (ms).
     const markPage = await page.evaluate(() => { performance.mark('bench-clock'); return performance.now(); });
@@ -59,7 +65,7 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     const memory: RawRun['memory'] = [];
     const sampler = setInterval(() => { void sampleMemory(page).then((m) => memory.push(m), () => undefined); }, 1_000);
     const [noise, driven] = await Promise.all([
-      runNoise(chat.wires, chat.conv, NOISE_HZ, SECONDS, `bench-${id}`),
+      runBenchNoise(chat, SECONDS, `bench-${id}`),
       drive(page, msg, scenario, SECONDS),
     ]);
     clearInterval(sampler);
@@ -89,12 +95,13 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     const { measures, missing } = summarizeRun(raw);
     mkdirSync(dir, { recursive: true });
     // After the window and after every reading: the screenshots cannot touch the numbers.
-    const shots = await captureShots(page, msg, dir);
+    const shots = await captureShots(page, msg(), dir);
     writeFileSync(path.join(dir, 'raw-plays.json'), JSON.stringify(raw.plays.map((p) => ({ ...p, result: { ...p.result, frameTimes: undefined } }))));
     write({
       status: 'ok', startedAt, durationMs: Date.now() - startedAt, measures, missing,
       shots,
-      scenarioRun: { seconds: SECONDS, cycles: driven.cycles, failedActions: driven.failed, noisePerSec: noise.perSec, plays: raw.plays.length, inputs: raw.inputs.length },
+      conditions: { noise: noiseMode(), cpuThrottle: throttle },
+      scenarioRun: { seconds: SECONDS, cycles: driven.cycles, failedActions: driven.failed, noisePerSec: noise.perSec, plays: raw.plays.length, inputs: raw.inputs.length, reactions: noise.reactions },
     });
   } catch (error) {
     write({ status: 'failed', reason: error instanceof Error ? error.message.split('\n')[0] : String(error), startedAt, durationMs: Date.now() - startedAt });

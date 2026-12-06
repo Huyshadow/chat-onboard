@@ -54,3 +54,10 @@ describe('renderReport', () => {
     expect(md).not.toMatch(/\| 0 \|/);
   });
 });
+
+describe('renderReport conditions', () => {
+  it('states the noise mode and CPU throttle the runs used', () => {
+    const r = { runId: 'kinds-thorvg-worker-w2-web-load-r1', kind: 'thorvg-worker', workers: 2, target: 'web', scenario: 'load', repeat: 1, status: 'ok' as const, startedAt: 0, durationMs: 1, measures: {}, missing: {}, conditions: { noise: 'heavy', cpuThrottle: 4 } };
+    expect(renderReport([r], { run: 'x' })).toContain('Conditions: noise heavy, CPU ×4');
+  });
+});
