@@ -28,7 +28,7 @@ export interface LoadRun {
 export interface ReactionLoadBench {
   /** reactionAsset('like', 'center.json') !== null: this build carries the reaction files. */
   readonly assets: boolean;
-  /** The kind `?reactionRenderer=` asks for actually gets: 'static' when that kind is not registered. */
+  /** The kind REACTION_RENDERER (the startup config) actually gets: 'static' when that kind is not registered. */
   rendererKind(): RendererKind;
   run(opts: { small: number; seconds: number; smallPx: number; bigPx: number }): Promise<LoadRun>;
 }

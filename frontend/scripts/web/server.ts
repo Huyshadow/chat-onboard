@@ -8,6 +8,7 @@ import { createAuthBridge, DEVICE_COOKIE, REFRESH_COOKIE, type AuthBridge, type 
 import { createDirectoryBridge } from './directory-bridge';
 import { createMediaBridge } from './media-bridge';
 import { addressKey, attachRelay } from './relay';
+import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.wasm': 'application/wasm' };
 class HttpError extends Error {
@@ -39,6 +40,8 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 
 export async function startWebServer(options: {
   assetsDir: string; chatServers: ChatAddress[]; authUrl: string; port?: number;
+  /** REACTION_* from .env, handed to the page in /api/config (default: DEFAULT_REACTION_CONFIG). */
+  reaction?: ReactionConfig;
   /** Test seam: the account-service client. */
   createAuth?: (baseUrl: string) => AuthClient;
   /** Test seam: the `fetch` the directory routes use to reach the account service. */
@@ -118,7 +121,7 @@ export async function startWebServer(options: {
         return;
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Use GET.');
-      if (target.pathname === '/api/config') { json(res, 200, { chatServers }); return; }
+      if (target.pathname === '/api/config') { json(res, 200, { chatServers, reaction: options.reaction ?? DEFAULT_REACTION_CONFIG }); return; }
       let name: string;
       try { name = decodeURIComponent(target.pathname); } catch { throw new HttpError(404, 'Not found.'); }
       if (name === '/') name = '/index.html';

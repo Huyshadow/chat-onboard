@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared/desktop-api';
+import { reactionConfigFromArgv } from '../shared/reaction-config';
 import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
 import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
 import type { PortChannel } from '../shared/ipc/chat-port';
@@ -118,6 +119,7 @@ async function transition<T>(work: () => Promise<T>, identity?: string | null): 
 }
 
 const desktop: DesktopApi = {
+  reactionConfig: reactionConfigFromArgv(process.argv),
   app: {
     getInfo: () => invoke(CHANNELS.appGetInfo, undefined),
   },

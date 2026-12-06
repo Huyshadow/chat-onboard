@@ -2,7 +2,9 @@
 // renderer, for benchmarking) are classes behind the same interface, made by `ReactionRendererFactory`, so a
 // renderer can be swapped without touching the components.
 
-export type RendererKind = 'thorvg-worker' | 'css' | 'static';
+import type { RendererKind } from '@shared/reaction-config';
+
+export type { RendererKind };
 export type AnimSize = 'small' | 'big';
 export type ReactionClipFile = 'hover.json' | 'center.json' | 'around.json' | 'effect.json' | 'activate.json';
 
@@ -28,9 +30,19 @@ export interface PlayResult {
   /** The worker's own measures (harness only; absent from a renderer that does not take them): time spent in draw calls, and the longest gap between two frames, both ms. */
   drawMs?: number;
   maxFrameMs?: number;
+  /** The renderer cannot count the frames it drew (tlottie): `frames` is 0 and the bench takes play fps from the trace or reports it missing. */
+  framesUnmeasured?: true;
+  /** Harness only: performance.now() of every frame a main-thread renderer drew, for the freeze-during-input measure. */
+  frameTimes?: number[];
 }
 /** `done` never rejects: a failure is an outcome, and the caller shows the static image. */
-export interface PlayHandle { stop(): void; done: Promise<PlayResult> }
+export interface PlayHandle {
+  stop(): void;
+  done: Promise<PlayResult>;
+  /** The interaction policy (REACTION_INTERACT_STOP): no frame is drawn between pause() and resume(), and the clip continues where it paused. */
+  pause?(): void;
+  resume?(): void;
+}
 /** Plays running now (`small`, `big`) and refusals/failures since the renderer was made. */
 export interface RendererStats { small: number; big: number; refused: number; failed: number }
 
@@ -46,4 +58,6 @@ export interface RendererOptions {
   reducedMotion?: () => boolean;
   dpr?: () => number;
   log?: (event: string, f?: object) => void;
+  /** REACTION_WORKERS: the animation worker pool size; 0 = the same engine on the main thread. */
+  workers?: number;
 }

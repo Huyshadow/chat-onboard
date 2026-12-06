@@ -2,6 +2,7 @@ import path from 'node:path';
 import { observeFromEnv } from '@shared/observe/event';
 import { observeOriginOf } from '@shared/observe/sink';
 import { parseServerList } from './relay';
+import { parseReactionConfig } from '@shared/reaction-config';
 import { startWebServer } from './server';
 
 const port = Number(process.env.DESKFLOW_WEB_PORT ?? 4173);
@@ -11,6 +12,7 @@ const authUrl = process.env.CHAT_AUTH_URL ?? 'http://127.0.0.1:8100';
 const mediaUrl = process.env.DESKFLOW_MEDIA_SERVER ?? 'http://127.0.0.1:18801';
 // Test harness only: with CHAT_OBSERVE=1 the page may post its events to the local collector.
 const observeOrigin = observeOriginOf(observeFromEnv(process.env));
-const server = await startWebServer({ port, chatServers: parseServerList(rawServers), authUrl, mediaUrl, assetsDir: path.resolve('.run/web-chat/client'), ...(observeOrigin && { observeOrigin }), log: (event, fields) => { process.stderr.write(`${event} ${JSON.stringify(fields)}\n`); } });
+const reaction = parseReactionConfig(process.env, (reason) => { process.stderr.write(`reaction-config: ${reason}; using the default\n`); });
+const server = await startWebServer({ port, reaction, chatServers: parseServerList(rawServers), authUrl, mediaUrl, assetsDir: path.resolve('.run/web-chat/client'), ...(observeOrigin && { observeOrigin }), log: (event, fields) => { process.stderr.write(`${event} ${JSON.stringify(fields)}\n`); } });
 process.stdout.write(`DeskFlow browser chat: ${server.url}\nRelaying WebSocket bytes to ${rawServers}; signing in through ${authUrl}.\n`);
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { void server.close(); });

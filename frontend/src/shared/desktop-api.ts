@@ -5,9 +5,13 @@ import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
 import type { chatChanged, chatReactEvent, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
 
+import type { ReactionConfig } from './reaction-config';
+
 export type Unsubscribe = () => void;
 
 export interface DesktopApi {
+  /** REACTION_* startup config from the main process (renderer benchmark); absent in fakes, the page then uses the default. */
+  readonly reactionConfig?: ReactionConfig;
   readonly app: {
     getInfo(): Promise<ResultOf<typeof appGetInfo>>;
   };

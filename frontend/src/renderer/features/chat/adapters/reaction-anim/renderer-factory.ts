@@ -1,13 +1,7 @@
 import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererOptions, RendererStats } from './renderer';
 import { ThorvgWorkerRenderer } from './thorvg-worker-renderer';
 
-const KINDS: readonly RendererKind[] = ['thorvg-worker', 'css', 'static'];
-// Vite fills `import.meta.env`; the renderer's tsconfig does not load vite/client, so declare the one key read here.
-// Spelled exactly `import.meta.env` below: Vite only rewrites that form (a cast around `import.meta` hides it).
-declare global {
-  interface ImportMeta { readonly env?: { readonly VITE_REACTION_RENDERER?: string } }
-}
-const isKind = (value: string | null | undefined): value is RendererKind => KINDS.includes(value as RendererKind);
+import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
 
 /** Never animates: every caller keeps its static image. The fallback when no other renderer can be made. */
 export class StaticRenderer implements ReactionRenderer {
@@ -29,6 +23,16 @@ export class ReactionRendererFactory {
   static readonly DEFAULT: RendererKind = 'thorvg-worker';
   private static readonly makers = new Map<RendererKind, (opts: RendererOptions) => ReactionRenderer>();
   private static readonly logged = new Set<string>();
+  private static current: ReactionConfig = DEFAULT_REACTION_CONFIG;
+
+  /** The page entry calls this once, before the first render, with the startup config (web: /api/config; desktop: the preload). */
+  static configure(config: ReactionConfig): void {
+    this.current = config;
+  }
+
+  static config(): ReactionConfig {
+    return this.current;
+  }
 
   static register(kind: RendererKind, make: (opts: RendererOptions) => ReactionRenderer): void {
     this.makers.set(kind, make);
@@ -37,7 +41,7 @@ export class ReactionRendererFactory {
   static create(kind: RendererKind = ReactionRendererFactory.DEFAULT, opts: RendererOptions = {}): ReactionRenderer {
     const make = this.makers.get(kind);
     try {
-      if (make) return make(opts);
+      if (make) return make({ workers: this.current.workers, ...opts });
       this.logOnce(opts, `${kind}: not registered`);
     } catch {
       this.logOnce(opts, `${kind}: maker threw`);
@@ -45,13 +49,9 @@ export class ReactionRendererFactory {
     return new StaticRenderer();
   }
 
-  /** `?reactionRenderer=<kind>` in the page URL, else `VITE_REACTION_RENDERER`, else the default. */
+  /** REACTION_RENDERER from the startup config (frontend/.env), else the default. */
   static fromEnvironment(): RendererKind {
-    const fromUrl = new URLSearchParams(globalThis.location?.search ?? '').get('reactionRenderer');
-    if (isKind(fromUrl)) return fromUrl;
-    const fromBuild = import.meta.env?.VITE_REACTION_RENDERER;
-    if (isKind(fromBuild)) return fromBuild;
-    return ReactionRendererFactory.DEFAULT;
+    return this.current.renderer;
   }
 
   private static logOnce(opts: RendererOptions, reason: string) {

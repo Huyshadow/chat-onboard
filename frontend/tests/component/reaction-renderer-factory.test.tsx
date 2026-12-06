@@ -50,7 +50,7 @@ describe('ReactionRendererFactory', () => {
     ReactionRendererFactory.register('css', make);
     const opts = { dpr: () => 3 };
     expect(ReactionRendererFactory.create('css', opts)).toBeInstanceOf(CssRenderer);
-    expect(make).toHaveBeenCalledWith(opts);
+    expect(make).toHaveBeenCalledWith({ ...opts, workers: 2 }); // the startup config's REACTION_WORKERS rides along
   });
 
   it('maker throws → StaticRenderer', async () => {
@@ -61,20 +61,17 @@ describe('ReactionRendererFactory', () => {
     expect(log).toHaveBeenCalledTimes(1);
   });
 
-  it('fromEnvironment reads ?reactionRenderer=css', async () => {
+  it('fromEnvironment is the configured renderer (startup config), default thorvg-worker', async () => {
     const { ReactionRendererFactory } = await load();
     expect(ReactionRendererFactory.fromEnvironment()).toBe('thorvg-worker');
-    window.history.replaceState(null, '', '/?reactionRenderer=css');
-    expect(ReactionRendererFactory.fromEnvironment()).toBe('css');
+    ReactionRendererFactory.configure({ renderer: 'static', workers: 3, interactStop: true });
+    expect(ReactionRendererFactory.fromEnvironment()).toBe('static');
+    expect(ReactionRendererFactory.config()).toEqual({ renderer: 'static', workers: 3, interactStop: true });
   });
 
-  it('fromEnvironment falls back to VITE_REACTION_RENDERER, and ignores unknown kinds', async () => {
+  it('the URL no longer picks the renderer', async () => {
     const { ReactionRendererFactory } = await load();
-    vi.stubEnv('VITE_REACTION_RENDERER', 'static');
-    expect(ReactionRendererFactory.fromEnvironment()).toBe('static');
-    window.history.replaceState(null, '', '/?reactionRenderer=webgl');
-    expect(ReactionRendererFactory.fromEnvironment()).toBe('static');
-    vi.stubEnv('VITE_REACTION_RENDERER', 'nope');
+    window.history.replaceState(null, '', '/?reactionRenderer=static');
     expect(ReactionRendererFactory.fromEnvironment()).toBe('thorvg-worker');
   });
 
@@ -104,7 +101,8 @@ describe('useReactionRenderer', () => {
   });
 
   it('without a provider, makes one page renderer from the environment, once', async () => {
-    window.history.replaceState(null, '', '/?reactionRenderer=static');
+    const { ReactionRendererFactory } = await import(FACTORY) as typeof import('../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory');
+    ReactionRendererFactory.configure({ renderer: 'static', workers: 2, interactStop: false });
     const { useReactionRenderer } = await loadContext();
     const seen: ReactionRenderer[] = [];
     const Probe = () => { seen.push(useReactionRenderer()); return null; };

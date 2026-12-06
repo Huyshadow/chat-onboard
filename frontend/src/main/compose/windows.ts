@@ -6,6 +6,8 @@ import { summarizeMemory } from '../adapters/perf/memory';
 import { createStartupClock } from '../adapters/perf/startup-clock';
 import type { Dialogs } from '../adapters/shell/dialogs';
 import { windowBackground } from '../adapters/shell/theme';
+import { existsSync } from 'node:fs';
+import { parseReactionConfig } from '@shared/reaction-config';
 import { createMainWindow } from '../adapters/windows/main-window';
 import { createQuitPolicy } from '../adapters/lifecycle/quit-policy';
 import { installUnloadGuard } from '../adapters/windows/unload-guard';
@@ -25,6 +27,9 @@ export interface WindowsDeps {
 }
 
 export function composeWindows({ log, readyAt, windows, dialogs, preloadPath, startUrl }: WindowsDeps) {
+  // REACTION_* (renderer benchmark): the process env wins; an unpackaged run also reads frontend/.env, as `pnpm web` does.
+  if (!app.isPackaged && existsSync('.env')) process.loadEnvFile('.env');
+  const reaction = parseReactionConfig(process.env, (reason) => log.warn('reaction_config.invalid', { reason }));
   const startup = createStartupClock({ now: () => performance.now(), log });
   startup.appReady(readyAt);
 
@@ -58,6 +63,7 @@ export function composeWindows({ log, readyAt, windows, dialogs, preloadPath, st
       backgroundColor: windowBackground(nativeTheme),
       packaged: app.isPackaged,
       log,
+      reaction,
     });
     const id = win.webContents.id;
     windows.adopt(win);

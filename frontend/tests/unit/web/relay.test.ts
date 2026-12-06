@@ -11,6 +11,7 @@ import { attachRelay, chatServerAddress, parseServerList } from '../../../script
 import { startWebServer } from '../../../scripts/web/server';
 import { fakeServer } from '../../helpers/fake-cs';
 import { listen } from '../../helpers/listen';
+import { DEFAULT_REACTION_CONFIG } from '../../../src/shared/reaction-config';
 
 const hello = encodeFrame(FrameType.Hello, { v: 11, user: 'alice', device: 'web-test', pts: 0 });
 const ping = encodeFrame(FrameType.Ping, {});
@@ -176,7 +177,7 @@ describe('WebSocket to TCP relay behind the web server', () => {
   });
 
   it('serves the relay target at /api/config and widens the CSP for the loopback WebSocket', async () => {
-    expect(await (await fetch(`${bridge.url}/api/config`)).json()).toEqual({ chatServers: [`127.0.0.1:${csPort}`] });
+    expect(await (await fetch(`${bridge.url}/api/config`)).json()).toEqual({ chatServers: [`127.0.0.1:${csPort}`], reaction: DEFAULT_REACTION_CONFIG });
     const csp = (await fetch(bridge.url)).headers.get('content-security-policy') ?? '';
     const port = new URL(bridge.url).port;
     expect(csp).toContain(`connect-src 'self' ws://127.0.0.1:${port}`);

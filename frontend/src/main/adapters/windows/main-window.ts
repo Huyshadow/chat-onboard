@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron';
 import type { Logger } from '@platform/logger';
+import { reactionConfigArg, type ReactionConfig } from '@shared/reaction-config';
 import { secureWebPreferences } from '../security/web-prefs';
 import { shouldReload } from './recovery';
 
@@ -9,6 +10,8 @@ export interface MainWindowOptions {
   backgroundColor: string;
   packaged: boolean;
   log: Logger;
+  /** REACTION_* from the env / .env, handed to the page through the preload. */
+  reaction: ReactionConfig;
 }
 
 export function createMainWindow(opts: MainWindowOptions): BrowserWindow {
@@ -18,7 +21,7 @@ export function createMainWindow(opts: MainWindowOptions): BrowserWindow {
     show: false,
     title: 'DeskFlow',
     backgroundColor: opts.backgroundColor,
-    webPreferences: secureWebPreferences(opts.preloadPath, { packaged: opts.packaged }),
+    webPreferences: { ...secureWebPreferences(opts.preloadPath, { packaged: opts.packaged }), additionalArguments: [reactionConfigArg(opts.reaction)] },
   });
   win.once('ready-to-show', () => win.show());
   let lastReloadAt: number | null = null;

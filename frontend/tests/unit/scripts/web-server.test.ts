@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseServerList } from '../../../scripts/web/relay';
 import { startWebServer } from '../../../scripts/web/server';
 import { AuthError, type AuthClient, type TokenSet } from '../../../src/chat/adapters/auth/auth-client';
+import { DEFAULT_REACTION_CONFIG } from '../../../src/shared/reaction-config';
 
 const tokens = (n: number): TokenSet => ({ accessToken: `access-${n}`, accessExpiresIn: 900, refreshToken: `refresh-${n}`, sessionExpiresIn: 604_800, user: { id: 'alice', displayName: 'Alice' } });
 let rotations = 0;
@@ -73,8 +74,18 @@ describe('loopback web server', () => {
     }
   });
 
-  it('exposes only the configured chat servers, in order', async () => {
-    expect(await (await fetch(`${server.url}/api/config`)).json()).toEqual({ chatServers: ['127.0.0.1:7001', '127.0.0.1:7002'] });
+  it('exposes only the configured chat servers, in order, and the default reaction config', async () => {
+    expect(await (await fetch(`${server.url}/api/config`)).json()).toEqual({ chatServers: ['127.0.0.1:7001', '127.0.0.1:7002'], reaction: DEFAULT_REACTION_CONFIG });
+  });
+
+  it('hands the page the reaction config it was started with', async () => {
+    const reaction = { renderer: 'lottie-svg', workers: 4, interactStop: true } as const;
+    const other = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList('localhost:7001'), authUrl: 'http://127.0.0.1:1', createAuth: () => fakeAuth, reaction });
+    try {
+      expect(((await (await fetch(`${other.url}/api/config`)).json()) as { reaction: unknown }).reaction).toEqual(reaction);
+    } finally {
+      await other.close();
+    }
   });
 
   describe('account calls', () => {
