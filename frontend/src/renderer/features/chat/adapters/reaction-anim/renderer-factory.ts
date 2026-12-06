@@ -3,6 +3,7 @@ import { CachedBlitRenderer } from './cached-blit-renderer';
 import { createInPagePort } from './in-page-port';
 import { LottieWebRenderer } from './lottie-web-renderer';
 import { ThorvgWorkerRenderer } from './thorvg-worker-renderer';
+import { TLottieRenderer } from './tlottie-renderer';
 
 import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
 
@@ -69,6 +70,7 @@ const thorvgMain = (opts: RendererOptions) => new ThorvgWorkerRenderer({ ...opts
 ReactionRendererFactory.register('thorvg-worker', (opts) => (opts.workers === 0 ? thorvgMain(opts) : new ThorvgWorkerRenderer({ ...opts, poolSize: opts.workers ?? 2 })));
 ReactionRendererFactory.register('thorvg-main', thorvgMain);
 ReactionRendererFactory.register('cached-blit-shared', (opts) => new CachedBlitRenderer(opts));
+ReactionRendererFactory.register('tlottie', (opts) => new TLottieRenderer(opts));
 ReactionRendererFactory.register('lottie-svg', (opts) => new LottieWebRenderer({ ...opts, mode: 'svg' }));
 ReactionRendererFactory.register('lottie-canvas', (opts) => new LottieWebRenderer({ ...opts, mode: 'canvas' }));
 ReactionRendererFactory.register('static', () => new StaticRenderer());

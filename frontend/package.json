@@ -62,6 +62,7 @@
     "lottie-web": "5.13.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "tlottie": "0.3.0",
     "zod": "4.6.5"
   },
   "devDependencies": {
