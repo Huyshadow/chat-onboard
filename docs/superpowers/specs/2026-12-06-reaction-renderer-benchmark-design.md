@@ -29,7 +29,6 @@ Lottie vs animated SVG) are numbers from the real chat, not estimates.
 - Choosing a new default. `thorvg-worker` stays the default; this work only produces the numbers.
 - Making any renderer pass the perf gates. A main-thread renderer failing a threshold is data.
 - Vendor packs (custom reacts) and their upload format.
-- Skottie/CanvasKit (7.3 MB WASM) and one-WebGL-context-per-copy renderers: the lab already showed they do not scale.
 - Safari/Firefox.
 
 ## Anti-goals
@@ -50,6 +49,9 @@ Lottie vs animated SVG) are numbers from the real chat, not estimates.
 | `thorvg-main` | `@lottiefiles/dotlottie-web` `DotLottie` (already a dependency), one canvas per play; same-origin wasm via `setWasmUrl` like the worker | main thread |
 | `cached-blit` | each (src, pixel size, frame) rasterized once by ThorVG in the worker and sent back as `ImageBitmap`; a bounded LRU cache (64 MB); ONE shared main-thread rAF ticker `drawImage`s every play; one shared IntersectionObserver pauses off-screen plays. Cached bitmaps are never transferred (they would detach) | raster in worker, present on main |
 | `lottie-worker` | lottie-web light canvas inside our worker on a transferred OffscreenCanvas; `ThorvgWorkerRenderer` parameterised on `kind` + `makeWorker` (or subclassed); `createLottiePlayer` through an adapter | worker |
+| `lottie-html` | lottie-web light HTML renderer (`lottie_light_html`), one DOM tree per play (user, 6 Dec: lab row 2) | main thread |
+| `skottie-webgl` | CanvasKit/Skottie (`canvaskit-wasm`, 7.3 MB WASM, same-origin), one WebGL canvas per play (user, 6 Dec: lab row 5). Chrome caps live WebGL contexts at about 16 per page; plays past the cap lose the oldest context, which is counted and reported, not hidden | main thread (GPU) |
+| `js-sprite` | "traditional JS" (user, 6 Dec): each clip baked once into a WebP sprite sheet + manifest (frames, duration, columns); ONE shared rAF ticker moves `background-position` of each play's `<div>` to the current frame. Zalo stickers use the same shape (`stickerSpriteUrl`, `totalFrames`, `duration`) | main thread (style/paint) |
 | `css` (animated SVG) | a self-contained animated `<clip>.svg` (CSS `@keyframes`, no script) in an `<img>`; restarted by resetting `src`; ends after the clip duration from a manifest | Blink (main thread style/paint) |
 
 All renderers keep the existing contract: own surface mounted in `host` and removed on end/stop/fail, `play()` never
@@ -69,6 +71,11 @@ Constraints found while reading the code:
   around, effect, activate) by sampling lottie-web's SVG output every frame (headless Chromium) into CSS `@keyframes`,
   plus a manifest (duration, frames, bytes). Oversized files are kept and reported (file size is one of the results).
   `OKR_REACT_FORMAT` accepts `svg-anim`; the existing still `svg` format is unchanged.
+- `js-sprite` needs a second asset format: `import-reaction-assets.mjs --format sprite` renders each clip's frames
+  (headless Chromium, lottie-web canvas) at 2× the big size into one WebP sheet + manifest; sheet bytes and decoded
+  bytes (w × h × 4) are results. `OKR_REACT_FORMAT` accepts `sprite`.
+- `skottie-webgl`: `canvaskit-wasm` is added as a dependency used only by this kind, loaded by dynamic import so the
+  default build does not ship it unless the kind is picked; the wasm goes through `locateFile` to the Vite-hashed URL.
 - Reaction assets are gitignored; worktree runs copy `frontend/src/renderer/assets/reactions/` from the main checkout
   (or `pnpm assets:reactions`) and `rm -rf .vite out .run test-results` before e2e.
 
@@ -107,10 +114,18 @@ Scenarios (each renderer × each target):
    the input event to the surface being gone (abort latency), how fast CPU/GPU fall afterwards (ms/s in the 1 s after
    vs the 1 s before), and whether the input delay and animation freezes of scenario 4 improve against the "off" run.
 
-**Worker count** (user, 6 Dec: "increase worker and no worker"): the worker kinds (`thorvg-worker`, `cached-blit`
-raster, `lottie-worker`) run at pool sizes 1, 2 (today's default), 4 and 8 (`poolSize`, already a
-`ThorvgWorkerRenderer` option; set by `REACTION_WORKERS` in `frontend/.env`). The main-thread kinds are the
-"no worker" rows (0). Pool sizes above the core count are reported as such.
+**Worker count sweep 0 → 16** (user, 6 Dec: "increase from 0 - 16 and choose the best number"): the worker kinds
+(`thorvg-worker`, `cached-blit` raster, `lottie-worker`) run at every pool size 0, 1, 2, … 16 (`poolSize`, already a
+`ThorvgWorkerRenderer` option; set by `REACTION_WORKERS` in `frontend/.env`). 0 means the same engine on the main
+thread (`thorvg-worker` → `thorvg-main`, `lottie-worker` → `lottie-canvas`, `cached-blit` → rasterize on the main
+thread). This Mac has 8 cores (4 performance + 4 efficiency): sizes above 8 are run and marked "over core count".
+
+**Picking the best count** (user's rule): per worker kind and target, rank the pool sizes by load-scenario play fps
+min (higher is better), then main + worker CPU ms/s (lower), then memory peak (lower). The pick is the **smallest pool
+size whose score is within 5% of the top size**, so idle workers are not paid for. Scores use the median of the 3
+repeats; if the spreads of two sizes overlap, the smaller wins. The report shows the curve (fps, CPU, memory vs pool
+size) and the pick for web and desktop separately; if they differ, both are given and the default change is left to
+the user (non-goal: no new default in this work).
 
 KR2–KR5 (spam, sync, 1:1, DAL) do not depend on the renderer: run once with the default, listed in the report as
 such.
@@ -132,7 +147,7 @@ Repeats: 3 runs per renderer × scenario × target, the median reported plus the
 - The benchmark scripts set the same keys in the environment of each run (the process env wins over the file), so a
   run never edits the developer's `.env`. `OKR_RENDERER` / `OKR_WORKERS` / `OKR_INTERACT_STOP` in
   `scripts/okr/common.sh` map to them (validated like `OKR_REACT_FORMAT`) and go into the run id and the KR report.
-- `pnpm bench:renderers` runs, per kind, the idle + load scenarios (web then desktop) and KR1, sequentially, continuing
+- `pnpm bench:renderers` runs, per kind (and per pool size for the worker sweep), the idle + load scenarios (web then desktop) and KR1, sequentially, continuing
   on failure, and writes `.run/bench/<run>/results.json` + `report.md`.
 
 ## Report
@@ -140,7 +155,15 @@ Repeats: 3 runs per renderer × scenario × target, the median reported plus the
 `report.md` (and a Notion page in v2 hub §5 next to the lottie-lab benchmark page, via the findings write-up): one
 table per target, rows = renderer, columns = page fps min/p5, play fps min, dropped frames %, main CPU ms/s, worker CPU
 ms/s, GPU ms/s (+ GPU %, desktop), heap/DOM/working set peak, interaction p95/INP, long tasks, animated-SVG file bytes.
-Each column names its probe; missing values say why. Ends with "how far to trust it" (headless GPU differs from a real
+Each column names its probe; missing values say why.
+
+Then **the run list** (user, 6 Dec: "list our run"): one row per run, in the order run: run id, renderer, pool size,
+target, scenario, repeat, start time, duration, status (ok / failed + reason / skipped + reason), and a link to its
+raw files (`.run/bench/<run>/<run id>/`). Nothing is dropped from the list; a failed run stays visible and its cells
+in the tables say "failed".
+
+Then **the worker pick**: per worker kind × target, the 0–16 curve and the picked count with its score next to the
+top score. Ends with "how far to trust it" (headless GPU differs from a real
 window; worker frame counts vs presented frames; one machine).
 
 ## Calls made after the builder check (author's calls, not the user's)
@@ -153,9 +176,11 @@ window; worker frame counts vs presented frames; one machine).
   `REACTION_*` keys from the process env / `.env` at startup (see Wiring) and passes them to the page.
 - **Desktop tracing.** CDP tracing against Electron through Playwright's `_electron` page (CDP session) is allowed;
   if a trace cannot be taken, those cells say "missing" and `perf.sample` still fills CPU %, GPU %, memory and fps.
-- **Matrix size.** Pool sizes 1/2/4/8 only in scenario 1 (load); every other scenario uses pool size 2. That is
-  16 configs × 2 targets × 3 repeats = 96 load runs, plus 7 kinds × (idle + interaction + abort) × 2 targets × 3, plus
-  7 KR1 live runs × 3, well under the ~300 of the full cross product.
+- **Matrix size.** The 0–16 sweep only in scenario 1 (load); every other scenario uses pool size 2. That is
+  3 worker kinds × 17 sizes × 2 targets × 3 repeats = 306 sweep runs, plus 10 kinds × (load + idle + interaction +
+  abort) × 2 targets × 3 = 240, plus 10 KR1 live runs × 3 = 30: about 576 runs. At ~30–40 s each (launch included)
+  that is roughly 5–6 h sequential, so `bench:renderers` takes `--only sweep|kinds|kr1` and `--resume <run>` (skips
+  run ids already `ok` in `results.json`) to split it over several sittings.
 
 ## Left to the builder
 
