@@ -1,12 +1,14 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
-import { REACT_LONG_PRESS_MS } from '@shared/limits';
+import { REACT_LONG_PRESS_MS, RECEIVE_PLAY_TTL_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, capCount, hueOf } from '../utils/model';
 import { usePillSeen } from '../hooks/use-pill-seen';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
+import { useReceiveBudget } from '../reactions/receive-budget';
+import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
 
 /**
  * The six seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
@@ -65,24 +67,47 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * the play starts (also when the renderer refuses it), so a crash mid-play never plays it again. A revision is played
  * at most once per mount even before the view drops it. Its nonce is the negative revision, so it never meets one of
  * my own taps' nonces.
+ *
+ * Under a flood (receive-budget.ts): a pill plays one received tap at a time. A newer tap that lands mid-play is not cut in:
+ * when the play ends, the newest one still unplayed plays once and the ones between never do, so the last tap seen is always
+ * the latest. A play also needs a slot of the page's share; with none free it is dropped (marked played, the count shows it).
+ * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen.
+ * REACTION_RECEIVE_PLAY=restart is the old behavior (a newer revision stops the play and starts at once); REACTION_RECEIVE_LIMIT=0 lifts the share.
  */
 function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined) {
   const unplayed = onSeen ? (reacts.unplayed ?? null) : null;
   const seen = usePillSeen(pill, drawn && unplayed !== null);
+  const budget = useReceiveBudget();
   const [play, setPlay] = useState<ReactFlash | null>(null);
   const markedRev = useRef(0);
   const report = useRef(onSeen);
   report.current = onSeen;
+  const slot = useRef<(() => void) | null>(null);
+  const free = useCallback(() => {
+    slot.current?.();
+    slot.current = null;
+  }, []);
   const rev = unplayed?.rev ?? 0;
   const reactKey = unplayed?.reactKey ?? null;
   const big = unplayed?.effect === 'big';
+  const at = unplayed?.at;
+  const waits = ReactionRendererFactory.config().receivePlay === 'trailing' && play !== null;
   useEffect(() => {
-    if (!seen || reactKey === null || rev <= markedRev.current) return;
+    if (!seen || reactKey === null || rev <= markedRev.current || waits) return;
     markedRev.current = rev;
-    setPlay({ reactKey, size: big ? 'big' : 'small', nonce: -rev });
     report.current?.(rev);
-  }, [seen, reactKey, rev, big]);
-  const done = useCallback(() => setPlay(null), []);
+    const size = big ? 'big' : 'small';
+    free();
+    // Stale: it arrived long before anyone could see it; the count already shows it.
+    const stale = at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS;
+    slot.current = stale ? null : budget.take(size);
+    setPlay(slot.current ? { reactKey, size, nonce: -rev } : null);
+  }, [seen, reactKey, rev, big, at, waits, budget, free]);
+  useEffect(() => free, [free]);
+  const done = useCallback(() => {
+    free();
+    setPlay(null);
+  }, [free]);
   return { play, done };
 }
 
@@ -124,8 +149,15 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   }, [receivedBig]);
   const totals = totalsOf(reacts);
   const total = totals.reduce((n, t) => n + t.count, 0);
-  // My own tap's play first; otherwise the receiver's play of another member's tap.
-  const live = (flash && flash.nonce !== ended ? flash : null) ?? playing.play;
+  // My own tap's play first; otherwise the receiver's play of another member's tap. My tap ends a received play on this pill
+  // (it is never drawn, so its slot would be held and a newer received tap would wait on it).
+  const mine = flash && flash.nonce !== ended ? flash : null;
+  const shadowed = mine !== null && playing.play !== null;
+  const endReceived = playing.done;
+  useEffect(() => {
+    if (shadowed) endReceived();
+  }, [shadowed, endReceived]);
+  const live = mine ?? playing.play;
   const bigNonce = live?.size === 'big' ? live.nonce : null;
   const drawn = total > 0;
   // A big play sits on the page's body (the thread's scroll box would clip it), centred where the pill is now.

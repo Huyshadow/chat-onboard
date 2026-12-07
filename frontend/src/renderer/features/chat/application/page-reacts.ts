@@ -110,7 +110,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
   // view() reads the lane's overlay after telling it what the page read; the lane's own "changed" must not notify from inside a render.
   let inView = 0;
   // The newest tap by another member not played yet, by message. Live only: a restart does not replay it.
-  const unplayed = new Map<string, { reactKey: string; rev: number; effect?: 'big' }>();
+  const unplayed = new Map<string, { reactKey: string; rev: number; effect?: 'big'; at: number }>();
   // The newest rev this Page has played per message (R5): a pull that jumps 5 to 7 plays 7 once, and never 6.
   const playedRevs = new Map<string, number>();
   // R4: the newest pulled state per message that the store may not have written yet. It stands in for the database set until the
@@ -241,7 +241,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
             const reactKey = a.added.at(-1);
             if (reactKey === undefined || a.rev <= (playedRevs.get(k) ?? 0)) continue;
             if (a.rev > (unplayed.get(k)?.rev ?? 0)) {
-              unplayed.set(k, { reactKey, rev: a.rev, ...(a.effect && { effect: a.effect }) });
+              unplayed.set(k, { reactKey, rev: a.rev, ...(a.effect && { effect: a.effect }), at: d.now() });
               playing.add(a.conv);
             }
           }

@@ -5,6 +5,8 @@
 //   REACTION_RENDERER=<kind>      default thorvg-worker
 //   REACTION_WORKERS=<0..16>      default 2; 0 = the same engine on the main thread
 //   REACTION_INTERACT_STOP=0|1    default 0
+//   REACTION_RECEIVE_LIMIT=0|1    default 1; 0 = received reacts play without the page's share (the bench's "before")
+//   REACTION_RECEIVE_PLAY=trailing|restart   default trailing; restart = a newer received tap stops its pill's play at once (the old behavior)
 
 export const RENDERER_KINDS = [
   'thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'lottie-worker', 'raw-worker', 'raw-main', 'tlottie', 'js-sprite', 'css', 'static',
@@ -22,9 +24,16 @@ export interface ReactionConfig {
   renderer: RendererKind;
   workers: number;
   interactStop: boolean;
+  /** Received reacts take a slot of the page's share (RECEIVE_PLAYS_*); off = no share (the renderer's 40 is the only cap). */
+  receiveLimit: boolean;
+  /** A newer received tap on a pill that is playing: `trailing` waits for the end, then plays the newest once; `restart` stops it and plays now. */
+  receivePlay: ReceivePlay;
 }
 
-export const DEFAULT_REACTION_CONFIG: ReactionConfig = { renderer: 'thorvg-worker', workers: 2, interactStop: false };
+export const RECEIVE_PLAYS = ['trailing', 'restart'] as const;
+export type ReceivePlay = (typeof RECEIVE_PLAYS)[number];
+
+export const DEFAULT_REACTION_CONFIG: ReactionConfig = { renderer: 'thorvg-worker', workers: 2, interactStop: false, receiveLimit: true, receivePlay: 'trailing' };
 
 export const isRendererKind = (value: unknown): value is RendererKind => RENDERER_KINDS.includes(value as RendererKind);
 
@@ -47,6 +56,16 @@ export function parseReactionConfig(env: Record<string, string | undefined>, war
     if (stop === '0' || stop === '1') config.interactStop = stop === '1';
     else warn(`REACTION_INTERACT_STOP=${stop} is not 0 or 1`);
   }
+  const receive = env.REACTION_RECEIVE_LIMIT;
+  if (receive !== undefined && receive !== '') {
+    if (receive === '0' || receive === '1') config.receiveLimit = receive === '1';
+    else warn(`REACTION_RECEIVE_LIMIT=${receive} is not 0 or 1`);
+  }
+  const strategy = env.REACTION_RECEIVE_PLAY;
+  if (strategy !== undefined && strategy !== '') {
+    if ((RECEIVE_PLAYS as readonly string[]).includes(strategy)) config.receivePlay = strategy as ReceivePlay;
+    else warn(`REACTION_RECEIVE_PLAY=${strategy} is not ${RECEIVE_PLAYS.join(' or ')}`);
+  }
   return config;
 }
 
@@ -67,8 +86,8 @@ export function reactionConfigFromArgv(argv: readonly string[]): ReactionConfig 
 export function reactionConfigOf(value: unknown): ReactionConfig {
   const v = value as Partial<ReactionConfig> | null | undefined;
   if (v && isRendererKind(v.renderer) && Number.isInteger(v.workers) && (v.workers as number) >= 0 && (v.workers as number) <= MAX_REACTION_WORKERS
-    && typeof v.interactStop === 'boolean') {
-    return { renderer: v.renderer, workers: v.workers as number, interactStop: v.interactStop };
+    && typeof v.interactStop === 'boolean' && typeof v.receiveLimit === 'boolean' && RECEIVE_PLAYS.includes(v.receivePlay as ReceivePlay)) {
+    return { renderer: v.renderer, workers: v.workers as number, interactStop: v.interactStop, receiveLimit: v.receiveLimit, receivePlay: v.receivePlay as ReceivePlay };
   }
   return DEFAULT_REACTION_CONFIG;
 }

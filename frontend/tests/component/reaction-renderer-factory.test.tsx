@@ -64,9 +64,9 @@ describe('ReactionRendererFactory', () => {
   it('fromEnvironment is the configured renderer (startup config), default thorvg-worker', async () => {
     const { ReactionRendererFactory } = await load();
     expect(ReactionRendererFactory.fromEnvironment()).toBe('thorvg-worker');
-    ReactionRendererFactory.configure({ renderer: 'static', workers: 3, interactStop: true });
+    ReactionRendererFactory.configure({ renderer: 'static', workers: 3, interactStop: true, receiveLimit: true, receivePlay: 'trailing' });
     expect(ReactionRendererFactory.fromEnvironment()).toBe('static');
-    expect(ReactionRendererFactory.config()).toEqual({ renderer: 'static', workers: 3, interactStop: true });
+    expect(ReactionRendererFactory.config()).toEqual({ renderer: 'static', workers: 3, interactStop: true, receiveLimit: true, receivePlay: 'trailing' });
   });
 
   it('the URL no longer picks the renderer', async () => {
@@ -102,7 +102,7 @@ describe('useReactionRenderer', () => {
 
   it('without a provider, makes one page renderer from the environment, once', async () => {
     const { ReactionRendererFactory } = await import(FACTORY) as typeof import('../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory');
-    ReactionRendererFactory.configure({ renderer: 'static', workers: 2, interactStop: false });
+    ReactionRendererFactory.configure({ renderer: 'static', workers: 2, interactStop: false, receiveLimit: true, receivePlay: 'trailing' });
     const { useReactionRenderer } = await loadContext();
     const seen: ReactionRenderer[] = [];
     const Probe = () => { seen.push(useReactionRenderer()); return null; };

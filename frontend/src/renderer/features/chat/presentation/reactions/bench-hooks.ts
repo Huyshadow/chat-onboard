@@ -10,6 +10,8 @@ export interface ReactionBench {
   events: Record<string, unknown>[];
   /** cached-blit-shared's frame cache stats; null for other kinds. */
   cache(): unknown;
+  /** The page's received-play share: played, dropped, peak at once (receive-budget.ts); null until a received tap asked. */
+  receive?(): unknown;
 }
 
 declare global {
@@ -50,4 +52,9 @@ export function benchObserver(probe: ReactObserver | undefined): ReactObserver |
       probe?.emit(event, fields);
     },
   };
+}
+
+/** The page's received-play budget, for the storm bench to read: played, dropped and the most at once. */
+export function benchReceive(budget: { stats(): unknown }): void {
+  if (on()) bench().receive = () => budget.stats();
 }

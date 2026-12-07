@@ -6,6 +6,10 @@ import { ReactionRendererContext } from '../../src/renderer/features/chat/presen
 import { ReactChip } from '../../src/renderer/features/chat/presentation/components/FramePicker';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
+import { ReceiveBudgetContext, createReceiveBudget } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
+import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
+import { RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
@@ -194,6 +198,85 @@ describe('receiver: an unplayed tap plays once when the pill is seen', () => {
   });
 });
 
+describe('receiver under a flood: one play per pill, a few per page', () => {
+  it('a newer tap that lands mid-play waits for the end, then only the newest plays', async () => {
+    const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+    showPill(1);
+    expect(renderer.plays).toHaveLength(1);
+    // Two more pulls while rev 7 plays: it is not cut off, and rev 8 is never played.
+    update(reacts({ reactKey: 'heart', rev: 8 }));
+    update(reacts({ reactKey: 'heart', rev: 9 }));
+    expect(renderer.plays).toHaveLength(1);
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    expect(renderer.plays).toHaveLength(2);
+    expect(onUnplayedSeen.mock.calls.map((c) => c[0])).toEqual([7, 9]);
+    // Nothing newer came during rev 9: its end plays nothing.
+    await act(async () => renderer.plays[1]!.finish('ended'));
+    expect(renderer.plays).toHaveLength(2);
+  });
+
+  it('over the page budget a pill drops its play (marked played, the count still shows it)', async () => {
+    const renderer = new FakeRenderer();
+    const budget = createReceiveBudget({ small: 2, big: 1 });
+    const seen = vi.fn();
+    render(
+      <ReceiveBudgetContext.Provider value={budget}>
+        <ReactionRendererContext.Provider value={renderer}>
+          {[1, 2, 3].map((i) => <ReactChip key={i} reacts={reacts({ reactKey: 'heart', rev: 10 + i })} viewer="bob" sender="bob" onUnplayedSeen={seen} />)}
+        </ReactionRendererContext.Provider>
+      </ReceiveBudgetContext.Provider>,
+    );
+    showPill(1);
+    expect(renderer.plays).toHaveLength(2);
+    expect(seen).toHaveBeenCalledTimes(3);
+    expect(budget.stats()).toMatchObject({ played: 2, dropped: 1 });
+    // A finished play frees its slot for the next tap.
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    expect(budget.stats().active.small).toBe(1);
+  });
+
+  it('a tap older than 10 s when its pill is first seen never plays (marked played)', () => {
+    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7, at: Date.now() - RECEIVE_PLAY_TTL_MS - 1 }));
+    showPill(1);
+    expect(renderer.plays).toHaveLength(0);
+    expect(onUnplayedSeen).toHaveBeenCalledWith(7);
+  });
+
+  it('a tap younger than 10 s plays', () => {
+    const { renderer } = mount(reacts({ reactKey: 'heart', rev: 7, at: Date.now() - RECEIVE_PLAY_TTL_MS + 2_000 }));
+    showPill(1);
+    expect(renderer.plays).toHaveLength(1);
+  });
+
+  it('REACTION_RECEIVE_PLAY=restart: a newer tap stops the play and starts at once (the old behavior)', () => {
+    ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, receivePlay: 'restart' });
+    try {
+      const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+      showPill(1);
+      update(reacts({ reactKey: 'heart', rev: 8 }));
+      expect(renderer.plays).toHaveLength(2);
+      expect(onUnplayedSeen.mock.calls.map((c) => c[0])).toEqual([7, 8]);
+    } finally {
+      ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
+    }
+  });
+
+  it('an unmounted pill gives its slot back', () => {
+    const budget = createReceiveBudget({ small: 1, big: 1 });
+    const view = render(
+      <ReceiveBudgetContext.Provider value={budget}>
+        <ReactionRendererContext.Provider value={new FakeRenderer()}>
+          <ReactChip reacts={reacts({ reactKey: 'heart', rev: 7 })} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
+        </ReactionRendererContext.Provider>
+      </ReceiveBudgetContext.Provider>,
+    );
+    showPill(1);
+    expect(budget.stats().active.small).toBe(1);
+    view.unmount();
+    expect(budget.stats().active.small).toBe(0);
+  });
+});
+
 describe('receiver plays what the sender saw: a click or a long press', () => {
   it('a click plays Telegram Web\'s tap on the icon (around + center)', () => {
     assets.urls.set('heart/around.json', '/assets/heart/around.json');
@@ -265,7 +348,7 @@ describe('a received long press puts the message in the spotlight', () => {
 
 /** The page's lane for user bob, with the pulls the chat process says it applied given at once: the unplayed tap is live data (spec 5.6). */
 function laneWith(saved: { serverId: number; rev: number; effect?: 'big' }[], markPlayed = vi.fn()) {
-  const lane = createPageReacts({ storage: null, transmit: () => undefined, markPlayed, schedule: () => () => undefined, now: () => 0, newId: () => 'r1' });
+  const lane = createPageReacts({ storage: null, transmit: () => undefined, markPlayed, schedule: () => () => undefined, now: () => Date.now(), newId: () => 'r1' });
   lane.identity({ user: 'bob', device: 'd1' });
   for (const e of saved) {
     lane.event({ type: 'reactsApplied', applied: [{ conv: 2, serverId: e.serverId, rev: e.rev, added: ['heart'], ...(e.effect && { effect: e.effect }) }] });
