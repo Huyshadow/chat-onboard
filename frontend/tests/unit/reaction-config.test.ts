@@ -3,12 +3,12 @@ import { BENCH_KINDS, DEFAULT_REACTION_CONFIG, parseReactionConfig } from '../..
 
 describe('parseReactionConfig', () => {
   it('defaults', () => {
-    expect(parseReactionConfig({})).toEqual({ renderer: 'thorvg-worker', workers: 2, interactStop: false, receiveLimit: true, receivePlay: 'trailing' });
+    expect(parseReactionConfig({})).toEqual({ renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000 });
   });
 
   it('reads all three keys', () => {
     expect(parseReactionConfig({ REACTION_RENDERER: 'tlottie', REACTION_WORKERS: '0', REACTION_INTERACT_STOP: '1' }))
-      .toEqual({ renderer: 'tlottie', workers: 0, interactStop: true, receiveLimit: true, receivePlay: 'trailing' });
+      .toEqual({ renderer: 'tlottie', workers: 0, maxWorkers: 4, interactStop: true, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000 });
   });
 
   it('invalid values fall back and warn once each', () => {

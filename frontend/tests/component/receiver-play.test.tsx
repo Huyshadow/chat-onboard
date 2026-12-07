@@ -77,7 +77,11 @@ function setWindow(next: Partial<typeof win>) {
   });
 }
 
+// The cooldown between a pill's received plays has its own tests below; the others check other rules and run without it.
+const NO_COOLDOWN = { ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0 };
+
 beforeEach(() => {
+  ReactionRendererFactory.configure(NO_COOLDOWN);
   io.observers = [];
   io.ratio = 0;
   Object.assign(win, { visible: true, focused: true });
@@ -89,6 +93,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
   assets.urls.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -249,7 +254,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
   });
 
   it('REACTION_RECEIVE_PLAY=restart: a newer tap stops the play and starts at once (the old behavior)', () => {
-    ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, receivePlay: 'restart' });
+    ReactionRendererFactory.configure({ ...NO_COOLDOWN, receivePlay: 'restart' });
     try {
       const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
       showPill(1);
@@ -257,7 +262,42 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
       expect(renderer.plays).toHaveLength(2);
       expect(onUnplayedSeen.mock.calls.map((c) => c[0])).toEqual([7, 8]);
     } finally {
-      ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
+      ReactionRendererFactory.configure(NO_COOLDOWN);
+    }
+  });
+
+  it('after a play ends, the pill waits the cooldown, then plays only the newest tap', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 2_000 });
+      const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+      showPill(1);
+      await act(async () => renderer.plays[0]!.finish('ended'));
+      update(reacts({ reactKey: 'heart', rev: 8, at: Date.now() }));
+      update(reacts({ reactKey: 'heart', rev: 9, at: Date.now() }));
+      // Inside the cooldown: the count shows the taps, nothing plays.
+      act(() => { vi.advanceTimersByTime(1_900); });
+      expect(renderer.plays).toHaveLength(1);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(renderer.plays).toHaveLength(2);
+      expect(onUnplayedSeen.mock.calls.map((c) => c[0])).toEqual([7, 9]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a tap after the cooldown has passed plays at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 2_000 });
+      const { renderer, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+      showPill(1);
+      await act(async () => renderer.plays[0]!.finish('ended'));
+      act(() => { vi.advanceTimersByTime(5_000); });
+      update(reacts({ reactKey: 'heart', rev: 8, at: Date.now() }));
+      expect(renderer.plays).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

@@ -12,6 +12,8 @@ export interface ReactionBench {
   cache(): unknown;
   /** The page's received-play share: played, dropped, peak at once (receive-budget.ts); null until a received tap asked. */
   receive?(): unknown;
+  /** The renderer's own counts: plays now, refused, failed and, for a worker renderer, its pool now and at its largest. */
+  renderer?(): unknown;
 }
 
 declare global {
@@ -29,6 +31,7 @@ export function withBenchLog(renderer: ReactionRenderer): ReactionRenderer {
   const b = bench();
   const withCache = renderer as ReactionRenderer & { cacheStats?: () => unknown };
   if (withCache.cacheStats) b.cache = () => withCache.cacheStats!();
+  b.renderer = () => renderer.stats();
   return {
     get kind() { return renderer.kind; },
     play(r: PlayRequest): PlayHandle | null {

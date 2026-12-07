@@ -72,6 +72,8 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * when the play ends, the newest one still unplayed plays once and the ones between never do, so the last tap seen is always
  * the latest. A play also needs a slot of the page's share; with none free it is dropped (marked played, the count shows it).
  * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen.
+ * After a received play ends the pill rests REACTION_RECEIVE_COOLDOWN_MS (default 2 s) before the next: under a flood every
+ * pull brings a newer tap, and without the rest every pill would animate without a break.
  * REACTION_RECEIVE_PLAY=restart is the old behavior (a newer revision stops the play and starts at once); REACTION_RECEIVE_LIMIT=0 lifts the share.
  */
 function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined) {
@@ -91,7 +93,15 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const reactKey = unplayed?.reactKey ?? null;
   const big = unplayed?.effect === 'big';
   const at = unplayed?.at;
-  const waits = ReactionRendererFactory.config().receivePlay === 'trailing' && play !== null;
+  const { receivePlay, receiveCooldownMs } = ReactionRendererFactory.config();
+  // The end of the last received play's rest; a timer clears it so the newest tap waiting then plays.
+  const [restUntil, setRestUntil] = useState(0);
+  useEffect(() => {
+    if (restUntil === 0) return;
+    const t = setTimeout(() => setRestUntil(0), Math.max(0, restUntil - Date.now()));
+    return () => clearTimeout(t);
+  }, [restUntil]);
+  const waits = receivePlay === 'trailing' && (play !== null || restUntil !== 0);
   useEffect(() => {
     if (!seen || reactKey === null || rev <= markedRev.current || waits) return;
     markedRev.current = rev;
@@ -107,7 +117,8 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const done = useCallback(() => {
     free();
     setPlay(null);
-  }, [free]);
+    if (receivePlay === 'trailing' && receiveCooldownMs > 0) setRestUntil(Date.now() + receiveCooldownMs);
+  }, [free, receivePlay, receiveCooldownMs]);
   return { play, done };
 }
 

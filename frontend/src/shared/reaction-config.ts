@@ -4,8 +4,11 @@
 //
 //   REACTION_RENDERER=<kind>      default thorvg-worker
 //   REACTION_WORKERS=<0..16>      default 2; 0 = the same engine on the main thread
+//   REACTION_WORKERS_MAX=<0..16>  default 4; above REACTION_WORKERS the pool grows under a wave of plays and shrinks when
+//                                 idle (never past half the CPU cores); equal to it (or below) = a fixed pool
 //   REACTION_INTERACT_STOP=0|1    default 0
 //   REACTION_RECEIVE_LIMIT=0|1    default 1; 0 = received reacts play without the page's share (the bench's "before")
+//   REACTION_RECEIVE_COOLDOWN_MS=<0..60000>  default 2000; after a pill's received play ends it waits this long before the next
 //   REACTION_RECEIVE_PLAY=trailing|restart   default trailing; restart = a newer received tap stops its pill's play at once (the old behavior)
 
 export const RENDERER_KINDS = [
@@ -23,17 +26,21 @@ export const MAX_REACTION_WORKERS = 16;
 export interface ReactionConfig {
   renderer: RendererKind;
   workers: number;
+  /** The adaptive pool's ceiling; at or below `workers` the pool is fixed. */
+  maxWorkers: number;
   interactStop: boolean;
   /** Received reacts take a slot of the page's share (RECEIVE_PLAYS_*); off = no share (the renderer's 40 is the only cap). */
   receiveLimit: boolean;
   /** A newer received tap on a pill that is playing: `trailing` waits for the end, then plays the newest once; `restart` stops it and plays now. */
   receivePlay: ReceivePlay;
+  /** After a pill's received play ends, the next waits this long (trailing only; the newest tap then plays once). 0 = none. */
+  receiveCooldownMs: number;
 }
 
 export const RECEIVE_PLAYS = ['trailing', 'restart'] as const;
 export type ReceivePlay = (typeof RECEIVE_PLAYS)[number];
 
-export const DEFAULT_REACTION_CONFIG: ReactionConfig = { renderer: 'thorvg-worker', workers: 2, interactStop: false, receiveLimit: true, receivePlay: 'trailing' };
+export const DEFAULT_REACTION_CONFIG: ReactionConfig = { renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000 };
 
 export const isRendererKind = (value: unknown): value is RendererKind => RENDERER_KINDS.includes(value as RendererKind);
 
@@ -51,6 +58,12 @@ export function parseReactionConfig(env: Record<string, string | undefined>, war
     if (Number.isInteger(n) && n >= 0 && n <= MAX_REACTION_WORKERS) config.workers = n;
     else warn(`REACTION_WORKERS=${workers} is not 0..${MAX_REACTION_WORKERS}`);
   }
+  const max = env.REACTION_WORKERS_MAX;
+  if (max !== undefined && max !== '') {
+    const n = Number(max);
+    if (Number.isInteger(n) && n >= 0 && n <= MAX_REACTION_WORKERS) config.maxWorkers = n;
+    else warn(`REACTION_WORKERS_MAX=${max} is not 0..${MAX_REACTION_WORKERS}`);
+  }
   const stop = env.REACTION_INTERACT_STOP;
   if (stop !== undefined && stop !== '') {
     if (stop === '0' || stop === '1') config.interactStop = stop === '1';
@@ -60,6 +73,12 @@ export function parseReactionConfig(env: Record<string, string | undefined>, war
   if (receive !== undefined && receive !== '') {
     if (receive === '0' || receive === '1') config.receiveLimit = receive === '1';
     else warn(`REACTION_RECEIVE_LIMIT=${receive} is not 0 or 1`);
+  }
+  const cooldown = env.REACTION_RECEIVE_COOLDOWN_MS;
+  if (cooldown !== undefined && cooldown !== '') {
+    const n = Number(cooldown);
+    if (Number.isInteger(n) && n >= 0 && n <= 60_000) config.receiveCooldownMs = n;
+    else warn(`REACTION_RECEIVE_COOLDOWN_MS=${cooldown} is not 0..60000`);
   }
   const strategy = env.REACTION_RECEIVE_PLAY;
   if (strategy !== undefined && strategy !== '') {
@@ -86,8 +105,10 @@ export function reactionConfigFromArgv(argv: readonly string[]): ReactionConfig 
 export function reactionConfigOf(value: unknown): ReactionConfig {
   const v = value as Partial<ReactionConfig> | null | undefined;
   if (v && isRendererKind(v.renderer) && Number.isInteger(v.workers) && (v.workers as number) >= 0 && (v.workers as number) <= MAX_REACTION_WORKERS
-    && typeof v.interactStop === 'boolean' && typeof v.receiveLimit === 'boolean' && RECEIVE_PLAYS.includes(v.receivePlay as ReceivePlay)) {
-    return { renderer: v.renderer, workers: v.workers as number, interactStop: v.interactStop, receiveLimit: v.receiveLimit, receivePlay: v.receivePlay as ReceivePlay };
+    && Number.isInteger(v.maxWorkers) && (v.maxWorkers as number) >= 0 && (v.maxWorkers as number) <= MAX_REACTION_WORKERS
+    && typeof v.interactStop === 'boolean' && typeof v.receiveLimit === 'boolean' && RECEIVE_PLAYS.includes(v.receivePlay as ReceivePlay)
+    && Number.isInteger(v.receiveCooldownMs) && (v.receiveCooldownMs as number) >= 0 && (v.receiveCooldownMs as number) <= 60_000) {
+    return { renderer: v.renderer, workers: v.workers as number, maxWorkers: v.maxWorkers as number, interactStop: v.interactStop, receiveLimit: v.receiveLimit, receivePlay: v.receivePlay as ReceivePlay, receiveCooldownMs: v.receiveCooldownMs as number };
   }
   return DEFAULT_REACTION_CONFIG;
 }

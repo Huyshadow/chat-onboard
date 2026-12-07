@@ -9,9 +9,15 @@
 #   BENCH_STORM_TARGETS=12 STORM_REPEATS=1    the first, smaller storm
 #   BENCH_STORM_HZ=19 pnpm bench:storm        the most the CS lets one device send (20/s)
 #   STORM_CLIENTS="web desktop"               which clients (OKR_CLIENT); default web then the desktop app
+#   STORM_COMPARE=cooldown                    before = no rest between a pill's plays, after = 2 s (REACTION_RECEIVE_COOLDOWN_MS),
+#                                             both with the new receive rules and a fixed pool; results in .run/bench/storm-cooldown
+#   STORM_COMPARE=workers                     before = a fixed pool of 2 workers, after = adaptive up to 4 (REACTION_WORKERS_MAX),
+#                                             both with the new receive rules; results in .run/bench/storm-workers
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export BENCH_NOISE=storm BENCH_RUN=storm BENCH_SCENARIO=${BENCH_SCENARIO:-idle} BENCH_STORM_TARGETS=${BENCH_STORM_TARGETS:-24}
+compare=${STORM_COMPARE:-receive}
+run_dir=storm; [ "$compare" != receive ] && run_dir=storm-$compare
+export BENCH_NOISE=storm BENCH_RUN=$run_dir BENCH_SCENARIO=${BENCH_SCENARIO:-idle} BENCH_STORM_TARGETS=${BENCH_STORM_TARGETS:-24}
 # Like the renderer bench (renderers.mjs): web draws on the Mac's GPU (not SwiftShader), and the desktop app's CPU, GPU % and memory
 # come from its perf.sample lines, through the observe collector (started here when none answers).
 export BENCH_WEB_GPU=real CHAT_OBSERVE=1 CHAT_OBSERVE_URL=${CHAT_OBSERVE_URL:-http://127.0.0.1:7090} OKR_RUN_ID=bench-storm
@@ -29,24 +35,30 @@ for client in $clients; do
 export OKR_CLIENT=$client
 for ((r = 1; r <= repeats; r++)); do
   for side in before after; do
-    if [ "$side" = before ]; then
-      export REACTION_RECEIVE_PLAY=restart REACTION_RECEIVE_LIMIT=0
+    if [ "$compare" = workers ]; then
+      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=0 REACTION_WORKERS=2
+      if [ "$side" = before ]; then export REACTION_WORKERS_MAX=2; else export REACTION_WORKERS_MAX=4; fi
+    elif [ "$compare" = cooldown ]; then
+      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_WORKERS_MAX=2
+      if [ "$side" = before ]; then export REACTION_RECEIVE_COOLDOWN_MS=0; else export REACTION_RECEIVE_COOLDOWN_MS=2000; fi
+    elif [ "$side" = before ]; then
+      export REACTION_RECEIVE_PLAY=restart REACTION_RECEIVE_LIMIT=0 REACTION_RECEIVE_COOLDOWN_MS=0 REACTION_WORKERS_MAX=2
     else
-      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1
+      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=0 REACTION_WORKERS_MAX=2
     fi
     export BENCH_RUN_ID="storm-$client-$side-r$r" BENCH_REPEAT=$r
     bash scripts/test-live.sh ui tests/e2e/reaction/renderer-bench.spec.ts || status=$?
   done
 done
 done
-CLIENTS=$clients REPEATS=$repeats node -e '
+RUN_DIR=$run_dir CLIENTS=$clients REPEATS=$repeats node -e '
   const fs = require("fs");
   const median = (xs) => { const v = xs.filter((x) => typeof x === "number").sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
   const keys = ["pageFpsMin", "pageFpsAvg", "playFpsMin", "shortStops", "mainMsPerS", "workerMsPerS", "gpuMsPerS", "canvasPeak", "longTasks"];
   for (const client of process.env.CLIENTS.split(" ").filter(Boolean)) for (const side of ["before", "after"]) {
     const runs = [];
     for (let r = 1; r <= Number(process.env.REPEATS); r++) {
-      const f = `.run/bench/storm/storm-${client}-${side}-r${r}/result.json`;
+      const f = `.run/bench/${process.env.RUN_DIR}/storm-${client}-${side}-r${r}/result.json`;
       if (fs.existsSync(f)) runs.push(JSON.parse(fs.readFileSync(f, "utf8")));
     }
     const ok = runs.filter((x) => x.status === "ok");
@@ -57,6 +69,7 @@ CLIENTS=$clients REPEATS=$repeats node -e '
     console.log(client.padEnd(8), side.padEnd(7), `${ok.length}/${runs.length} ok`, JSON.stringify({
       median: m, played: rec("played"), dropped: rec("dropped"), peakSmall: peak("small"), peakBig: peak("big"),
       onScreen: ok.map((x) => x.storm?.targetsOnScreen), targets: ok[0].storm?.targets,
+      peakWorkers: ok.map((x) => x.renderer?.peakWorkers),
     }));
   }'
 exit "$status"

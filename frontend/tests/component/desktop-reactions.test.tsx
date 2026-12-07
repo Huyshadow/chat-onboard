@@ -6,6 +6,8 @@ import { createDesktopChatAccess } from '../../src/renderer/features/chat/adapte
 import { pendingReactsKey } from '../../src/renderer/features/chat/application/pending-reacts';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
 import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/components/FramePicker';
+import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 
 const env = vi.hoisted(() => ({ cache: null as FakeCache | null }));
 
@@ -116,6 +118,8 @@ describe('multi-react on the desktop', () => {
   });
 
   it('my message\'s unplayed tap is marked played through the chat process once its pill is seen', async () => {
+    // Rev 5 follows rev 4 at once here; the rest between a pill's received plays has its own tests (receiver-play).
+    ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0 });
     // Every pill is fully on screen, and the window is visible and focused.
     vi.stubGlobal('IntersectionObserver', class {
       constructor(private readonly cb: IntersectionObserverCallback) {}
@@ -147,6 +151,7 @@ describe('multi-react on the desktop', () => {
       await act(async () => undefined);
       expect(screen.queryByRole('alert')).toBeNull();
     } finally {
+      ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
     }

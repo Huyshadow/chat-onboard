@@ -1,6 +1,7 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 
 const FACTORY = '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
 const THORVG = '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
@@ -50,7 +51,8 @@ describe('ReactionRendererFactory', () => {
     ReactionRendererFactory.register('css', make);
     const opts = { dpr: () => 3 };
     expect(ReactionRendererFactory.create('css', opts)).toBeInstanceOf(CssRenderer);
-    expect(make).toHaveBeenCalledWith({ ...opts, workers: 2 }); // the startup config's REACTION_WORKERS rides along
+    // The startup config's REACTION_WORKERS and the pool's ceiling (REACTION_WORKERS_MAX within the cores) ride along.
+    expect(make).toHaveBeenCalledWith({ ...opts, workers: 2, maxWorkers: ReactionRendererFactory.maxWorkers() });
   });
 
   it('maker throws → StaticRenderer', async () => {
@@ -64,9 +66,9 @@ describe('ReactionRendererFactory', () => {
   it('fromEnvironment is the configured renderer (startup config), default thorvg-worker', async () => {
     const { ReactionRendererFactory } = await load();
     expect(ReactionRendererFactory.fromEnvironment()).toBe('thorvg-worker');
-    ReactionRendererFactory.configure({ renderer: 'static', workers: 3, interactStop: true, receiveLimit: true, receivePlay: 'trailing' });
+    ReactionRendererFactory.configure({ renderer: 'static', workers: 3, maxWorkers: 4, interactStop: true, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000 });
     expect(ReactionRendererFactory.fromEnvironment()).toBe('static');
-    expect(ReactionRendererFactory.config()).toEqual({ renderer: 'static', workers: 3, interactStop: true, receiveLimit: true, receivePlay: 'trailing' });
+    expect(ReactionRendererFactory.config()).toEqual({ renderer: 'static', workers: 3, maxWorkers: 4, interactStop: true, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000 });
   });
 
   it('the URL no longer picks the renderer', async () => {
@@ -102,7 +104,7 @@ describe('useReactionRenderer', () => {
 
   it('without a provider, makes one page renderer from the environment, once', async () => {
     const { ReactionRendererFactory } = await import(FACTORY) as typeof import('../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory');
-    ReactionRendererFactory.configure({ renderer: 'static', workers: 2, interactStop: false, receiveLimit: true, receivePlay: 'trailing' });
+    ReactionRendererFactory.configure({ renderer: 'static', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000 });
     const { useReactionRenderer } = await loadContext();
     const seen: ReactionRenderer[] = [];
     const Probe = () => { seen.push(useReactionRenderer()); return null; };
@@ -110,5 +112,24 @@ describe('useReactionRenderer', () => {
     expect(seen).toHaveLength(2);
     expect(seen[0]!.kind).toBe('static');
     expect(seen[1]).toBe(seen[0]);
+  });
+  it('the pool ceiling is REACTION_WORKERS_MAX within half the cores, never under REACTION_WORKERS', async () => {
+    const { ReactionRendererFactory } = await load();
+    const cores = (n: number) => vi.spyOn(globalThis.navigator, 'hardwareConcurrency', 'get').mockReturnValue(n);
+    try {
+      ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, workers: 2, maxWorkers: 4 });
+      cores(16);
+      expect(ReactionRendererFactory.maxWorkers()).toBe(4);
+      cores(6);
+      expect(ReactionRendererFactory.maxWorkers()).toBe(3);
+      cores(2);
+      expect(ReactionRendererFactory.maxWorkers()).toBe(2);
+      ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, workers: 2, maxWorkers: 2 });
+      cores(16);
+      expect(ReactionRendererFactory.maxWorkers()).toBe(2);
+    } finally {
+      vi.restoreAllMocks();
+      ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
+    }
   });
 });
