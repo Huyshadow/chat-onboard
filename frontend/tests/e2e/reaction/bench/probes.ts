@@ -1,5 +1,6 @@
 import type { BrowserContext, CDPSession, Page } from '@playwright/test';
 import type { TraceEvent } from '../../../helpers/reaction/bench-measures';
+import { TraceEventStream } from '../../../helpers/reaction/trace-stream';
 export { inputSummary } from '../../../helpers/reaction/bench-measures';
 
 // Renderer benchmark probes that need the browser: a Chrome trace over CDP (CPU per thread, GPU, presented frames), memory
@@ -28,15 +29,16 @@ export async function startTrace(page: Page): Promise<Trace> {
         const done = new Promise<string>((resolve) => cdp.once('Tracing.tracingComplete', (e) => resolve(e.stream ?? '')));
         await cdp.send('Tracing.end');
         const stream = await done;
-        let text = '';
+        // Event by event: a storm's trace outgrows the longest string Node can hold, so it is never joined into one.
+        const events: TraceEvent[] = [];
+        const reader = new TraceEventStream<TraceEvent>((e) => events.push(e));
+        const decoder = new TextDecoder();
         for (;;) {
           const chunk = await cdp.send('IO.read', { handle: stream });
-          text += chunk.base64Encoded ? Buffer.from(chunk.data, 'base64').toString('utf8') : chunk.data;
+          reader.push(chunk.base64Encoded ? decoder.decode(Buffer.from(chunk.data, 'base64'), { stream: true }) : chunk.data);
           if (chunk.eof) break;
         }
         await cdp.send('IO.close', { handle: stream });
-        const parsed = JSON.parse(text) as { traceEvents?: TraceEvent[] } | TraceEvent[];
-        const events = Array.isArray(parsed) ? parsed : parsed.traceEvents ?? [];
         let startUs = Infinity;
         let endUs = -Infinity;
         for (const e of events) {

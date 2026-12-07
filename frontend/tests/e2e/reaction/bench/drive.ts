@@ -25,7 +25,10 @@ const HOLD_MS = 480;
  *  strategy (REACTION_RECEIVE_PLAY, REACTION_RECEIVE_LIMIT): plays started, dropped, the most at once, against fps and long tasks. */
 export type NoiseMode = 'kr1' | 'heavy' | 'storm';
 export const noiseMode = (): NoiseMode => (process.env.BENCH_NOISE === 'heavy' || process.env.BENCH_NOISE === 'storm' ? process.env.BENCH_NOISE : 'kr1');
-const STORM_TARGETS = 12;
+/** BENCH_STORM_TARGETS (default 12): how many of the viewer's messages are flooded. Above ~12 the web page is made taller so they all
+ *  stay on screen (only a seen pill plays); `targetsOnScreen` in the result says how many really were. */
+const STORM_TARGETS = Number(process.env.BENCH_STORM_TARGETS ?? 12);
+const STORM_ROW_PX = 64;
 const STORM_BIG_EVERY = 10;
 /** Per device; under the CS limit of 20 a second (burst 40), so nothing is refused: 12 devices × 15 = 180 reactions a second. */
 const stormHz = () => Number(process.env.BENCH_STORM_HZ ?? 15);
@@ -79,6 +82,8 @@ export async function setupConversation(env: LiveEnv, run: string): Promise<Benc
     await installEventTiming(context);
   });
   const page = device.page;
+  // Desktop: the Electron window may refuse the emulated size; `targetsOnScreen` then shows how many fit.
+  if (viewerWire && STORM_TARGETS > 12) await page.setViewportSize({ width: 1280, height: Math.min(4000, 200 + STORM_TARGETS * STORM_ROW_PX) }).catch(() => undefined);
   if (viewerWire) {
     // storm: the target page holds the newest 50 rows, so the reacted first message is above it; the viewer's own last one is the anchor.
     await expect(messageRows(page).last()).toContainText(`storm target ${STORM_TARGETS - 1}`, { timeout: 30_000 });
@@ -263,4 +268,19 @@ export async function drive(page: Page, msgOf: () => Locator, scenario: Scenario
   }
   await page.keyboard.press('Escape').catch(() => undefined);
   return { cycles, failed };
+}
+
+/** storm: how many of the viewer's flooded messages have their pill at least half on screen (the rule a received play needs). */
+export async function stormTargetsOnScreen(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    let n = 0;
+    for (const row of Array.from(document.querySelectorAll('[data-testid=chat-message]'))) {
+      if (!row.textContent?.includes('storm target')) continue;
+      const pill = row.querySelector('[data-testid=message-reacts]') ?? row;
+      const r = pill.getBoundingClientRect();
+      const shown = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+      if (r.height > 0 && shown / r.height >= 0.5) n += 1;
+    }
+    return n;
+  });
 }

@@ -1,31 +1,62 @@
 #!/usr/bin/env bash
-# Reaction storm (receive side): the viewer's own messages flooded with other members' taps, run twice in the real chat on the
-# live stack. "before" is the old receive behavior (every newer tap restarts its pill's play, no page share); "after" is the
+# Reaction storm (receive side): the viewer's own messages flooded with other members' taps, run in the real chat on the live
+# stack. "before" is the old receive behavior (every newer tap restarts its pill's play, no page share); "after" is the
 # default (a pill finishes, then plays the newest; 32 small + 1 big received plays at once; older than 10 s never plays).
-# Each run writes .run/bench/storm/<id>/result.json: fps, long tasks, plays, and `receive` (started, dropped, the most at once).
-#   pnpm bench:storm                      12 devices x 15 Hz = 180 reactions a second
-#   BENCH_STORM_HZ=19 pnpm bench:storm    the most the CS lets one device send (20/s)
+# Sides alternate (before r1, after r1, before r2, ...) so a busy machine hits both alike; the summary prints each side's median.
+# Each run writes .run/bench/storm/storm-<client>-<side>-r<n>/result.json: fps, long tasks, plays, `receive` (started, dropped, the
+# most at once) and `storm` (targets, how many were on screen).
+#   pnpm bench:storm                          24 own messages, 12 devices x 15 Hz = 180 reactions a second, 3 runs a side
+#   BENCH_STORM_TARGETS=12 STORM_REPEATS=1    the first, smaller storm
+#   BENCH_STORM_HZ=19 pnpm bench:storm        the most the CS lets one device send (20/s)
+#   STORM_CLIENTS="web desktop"               which clients (OKR_CLIENT); default web then the desktop app
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export BENCH_NOISE=storm BENCH_RUN=storm BENCH_SCENARIO=${BENCH_SCENARIO:-idle}
+export BENCH_NOISE=storm BENCH_RUN=storm BENCH_SCENARIO=${BENCH_SCENARIO:-idle} BENCH_STORM_TARGETS=${BENCH_STORM_TARGETS:-24}
+# Like the renderer bench (renderers.mjs): web draws on the Mac's GPU (not SwiftShader), and the desktop app's CPU, GPU % and memory
+# come from its perf.sample lines, through the observe collector (started here when none answers).
+export BENCH_WEB_GPU=real CHAT_OBSERVE=1 CHAT_OBSERVE_URL=${CHAT_OBSERVE_URL:-http://127.0.0.1:7090} OKR_RUN_ID=bench-storm
+collector=
+if ! curl --silent --fail --max-time 1 "$CHAT_OBSERVE_URL/metrics" >/dev/null; then
+  node scripts/observe/collector.mjs >/dev/null 2>&1 & collector=$!
+  trap '[ -n "$collector" ] && kill "$collector" 2>/dev/null || true' EXIT
+fi
+repeats=${STORM_REPEATS:-3}
+clients=${STORM_CLIENTS:-web desktop}
 # The live stack (its own compose project): idempotent when it is already up.
 bash scripts/test-live.sh up
 status=0
-for side in before after; do
-  if [ "$side" = before ]; then
-    export REACTION_RECEIVE_PLAY=restart REACTION_RECEIVE_LIMIT=0
-  else
-    export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1
-  fi
-  export BENCH_RUN_ID="storm-$side"
-  bash scripts/test-live.sh ui tests/e2e/reaction/renderer-bench.spec.ts || status=$?
+for client in $clients; do
+export OKR_CLIENT=$client
+for ((r = 1; r <= repeats; r++)); do
+  for side in before after; do
+    if [ "$side" = before ]; then
+      export REACTION_RECEIVE_PLAY=restart REACTION_RECEIVE_LIMIT=0
+    else
+      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1
+    fi
+    export BENCH_RUN_ID="storm-$client-$side-r$r" BENCH_REPEAT=$r
+    bash scripts/test-live.sh ui tests/e2e/reaction/renderer-bench.spec.ts || status=$?
+  done
 done
-node -e '
+done
+CLIENTS=$clients REPEATS=$repeats node -e '
   const fs = require("fs");
-  for (const side of ["before", "after"]) {
-    const f = `.run/bench/storm/storm-${side}/result.json`;
-    if (!fs.existsSync(f)) { console.log(side, "no result"); process.exitCode = 1; continue; }
-    const r = JSON.parse(fs.readFileSync(f, "utf8"));
-    console.log(side.padEnd(7), r.status, JSON.stringify({ measures: r.measures, receive: r.receive, reactionsPerSec: r.scenarioRun?.noisePerSec }));
+  const median = (xs) => { const v = xs.filter((x) => typeof x === "number").sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+  const keys = ["pageFpsMin", "pageFpsAvg", "playFpsMin", "shortStops", "mainMsPerS", "workerMsPerS", "gpuMsPerS", "canvasPeak", "longTasks"];
+  for (const client of process.env.CLIENTS.split(" ").filter(Boolean)) for (const side of ["before", "after"]) {
+    const runs = [];
+    for (let r = 1; r <= Number(process.env.REPEATS); r++) {
+      const f = `.run/bench/storm/storm-${client}-${side}-r${r}/result.json`;
+      if (fs.existsSync(f)) runs.push(JSON.parse(fs.readFileSync(f, "utf8")));
+    }
+    const ok = runs.filter((x) => x.status === "ok");
+    if (ok.length === 0) { console.log(client, side, "no result"); process.exitCode = 1; continue; }
+    const m = Object.fromEntries(keys.map((k) => [k, median(ok.map((x) => x.measures?.[k]))]));
+    const rec = (k) => median(ok.map((x) => x.receive?.[k]));
+    const peak = (k) => median(ok.map((x) => x.receive?.peak?.[k]));
+    console.log(client.padEnd(8), side.padEnd(7), `${ok.length}/${runs.length} ok`, JSON.stringify({
+      median: m, played: rec("played"), dropped: rec("dropped"), peakSmall: peak("small"), peakBig: peak("big"),
+      onScreen: ok.map((x) => x.storm?.targetsOnScreen), targets: ok[0].storm?.targets,
+    }));
   }'
 exit "$status"

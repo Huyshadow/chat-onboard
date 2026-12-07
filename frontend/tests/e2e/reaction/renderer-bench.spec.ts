@@ -3,7 +3,7 @@ import path from 'node:path';
 import { test } from '@playwright/test';
 import { perfSamplesInFile, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
 import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId } from './live';
-import { captureShots, drive, noiseMode, runBenchNoise, setupConversation, type Scenario } from './bench/drive';
+import { captureShots, drive, noiseMode, runBenchNoise, setupConversation, stormTargetsOnScreen, type Scenario } from './bench/drive';
 import { readInputs, sampleMemory, startTrace } from './bench/probes';
 
 // Renderer benchmark (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md): ONE run of one scenario with
@@ -75,6 +75,7 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
       drive(page, msg, scenario, SECONDS),
     ]);
     clearInterval(sampler);
+    const targetsOnScreen = noiseMode() === 'storm' ? await stormTargetsOnScreen(page) : null;
     // A run whose every load cycle failed did not play what its scenario says: it is not a result (its numbers stay out of the medians).
     if (scenario !== 'idle' && driven.cycles > 0 && driven.failed >= driven.cycles) throw new Error(`every load cycle failed (${driven.failed} of ${driven.cycles})`);
     memory.push(await sampleMemory(page));
@@ -111,6 +112,7 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
       conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu, receivePlay: process.env.REACTION_RECEIVE_PLAY ?? 'trailing', receiveLimit: process.env.REACTION_RECEIVE_LIMIT ?? '1' },
       // storm: the page's received plays (receive-budget.ts): started, dropped (share full), the most at once.
       receive: bench.receive,
+      ...(targetsOnScreen !== null && { storm: { targets: chat.targets.length, targetsOnScreen } }),
       scenarioRun: { seconds: SECONDS, cycles: driven.cycles, failedActions: driven.failed, noisePerSec: noise.perSec, plays: raw.plays.length, inputs: raw.inputs.length, reactions: noise.reactions },
     });
   } catch (error) {
