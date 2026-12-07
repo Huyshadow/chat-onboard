@@ -1,5 +1,5 @@
 import { CachedBlitRenderer } from '../../adapters/reaction-anim/cached-blit-renderer';
-import { lottieWorkerRenderer, rawWorkerRenderer } from '../../adapters/reaction-anim/engine-workers';
+import { lottieWorkerRenderer, rawMainRenderer, rawWorkerRenderer } from '../../adapters/reaction-anim/engine-workers';
 import { JsSpriteRenderer } from '../../adapters/reaction-anim/js-sprite-renderer';
 import { LottieWebRenderer } from '../../adapters/reaction-anim/lottie-web-renderer';
 import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
@@ -31,5 +31,6 @@ ReactionRendererFactory.register('lottie-svg', (opts) => new LottieWebRenderer({
 ReactionRendererFactory.register('lottie-canvas', (opts) => new LottieWebRenderer({ ...opts, mode: 'canvas' }));
 ReactionRendererFactory.register('lottie-worker', lottieWorkerRenderer);
 ReactionRendererFactory.register('raw-worker', rawWorkerRenderer);
+ReactionRendererFactory.register('raw-main', rawMainRenderer);
 // js-sprite needs this build's asset lookup, which an adapter may not import: registered here, in the presentation layer.
 ReactionRendererFactory.register('js-sprite', (opts) => new JsSpriteRenderer({ ...opts, sprite: reactionSprite }));

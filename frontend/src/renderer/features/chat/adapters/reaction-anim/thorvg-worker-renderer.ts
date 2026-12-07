@@ -77,9 +77,10 @@ const measuresOf = (reply: { draw_ms?: number | undefined; max_frame_ms?: number
  * per play. Each play mounts a fresh <canvas> in the host and transfers it to the worker, which draws there.
  * As `thorvg-main` (renderer benchmark) the same class drives the same player on the main thread through an in-page
  * port, and the canvas is not transferred. As `lottie-worker` / `raw-worker` (renderer benchmark) it drives the same
- * player with another engine in another worker file (engine-workers.ts): only the engine differs.
+ * player with another engine in another worker file (engine-workers.ts): only the engine differs; `raw-main` is the raw
+ * engine on the main thread through the in-page port, as thorvg-main is for ThorVG.
  */
-export type WorkerRendererKind = 'thorvg-worker' | 'thorvg-main' | 'lottie-worker' | 'raw-worker';
+export type WorkerRendererKind = 'thorvg-worker' | 'thorvg-main' | 'lottie-worker' | 'raw-worker' | 'raw-main';
 
 export class ThorvgWorkerRenderer implements ReactionRenderer {
   readonly kind: WorkerRendererKind;
@@ -135,7 +136,8 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     try {
       // The worker resolves URLs against its own script URL (under /assets/), so it gets the page-resolved one.
       const src = new URL(r.src, location.href).href;
-      if (this.kind === 'thorvg-main') {
+      // A *-main kind runs its player in the page (in-page-port.ts): the canvas is handed over as is, not transferred.
+      if (this.kind.endsWith('-main')) {
         worker.postMessage({ type: 'play', id, canvas, src, width, height, dpr, loop: r.loop } satisfies WorkerRequest);
       } else {
         const offscreen = canvas.transferControlToOffscreen();

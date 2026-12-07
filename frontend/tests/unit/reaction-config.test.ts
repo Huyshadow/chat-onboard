@@ -17,7 +17,7 @@ describe('parseReactionConfig', () => {
     expect(warn).toHaveBeenCalledTimes(3);
   });
 
-  it('BENCH_KINDS has the 9 kinds and not css/static', () => {
-    expect(BENCH_KINDS).toEqual(['thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'lottie-worker', 'raw-worker', 'tlottie', 'js-sprite']);
+  it('BENCH_KINDS has the 10 kinds and not css/static', () => {
+    expect(BENCH_KINDS).toEqual(['thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'lottie-worker', 'raw-worker', 'raw-main', 'tlottie', 'js-sprite']);
   });
 });

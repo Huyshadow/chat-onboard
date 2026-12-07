@@ -21,6 +21,8 @@ const CODE = {
   lottieCanvas: [/^lottie_light_canvas-/],
   lottieWorker: [/^lottie-web\.worker-/, /^lottie_light_canvas-/],
   rawWorker: [/^raw-lottie\.worker-/],
+  // raw-main's player is in the bench module's chunk (no chunk of its own): the file that carries its error text.
+  rawMain: [{ name: /^(?!raw-lottie\.worker-).*\.js$/, marker: 'not a Lottie file' }],
 };
 // cached-blit-shared reuses the worker's chunks; its own code is in the bench module, which only a REACTION_BENCH=1 build has.
 const BENCH_MODULE = /^bench-renderers-[^.]+\.js$/;
@@ -33,6 +35,7 @@ const KINDS = [
   ['lottie-canvas', CODE.lottieCanvas, 'lottie'],
   ['lottie-worker', CODE.lottieWorker, 'lottie'],
   ['raw-worker', CODE.rawWorker, 'lottie'],
+  ['raw-main', CODE.rawMain, 'lottie'],
   ['js-sprite', [], 'sprite'],
 ];
 

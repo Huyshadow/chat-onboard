@@ -13,7 +13,7 @@ export interface WorkerPort {
   terminate(): void;
 }
 
-/** Test seam: a fake player factory and fetch; the default loads dotlottie-web (same-origin wasm, as the worker does). */
+/** The engine and fetch: raw-main passes the raw player, a test a fake; the default loads dotlottie-web (same-origin wasm, as the worker does). */
 export interface InPagePortDeps {
   create?: (config: LottieConfig) => LottieAnimation;
   fetch?: LottiePlayerDeps['fetch'];
