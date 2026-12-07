@@ -165,6 +165,18 @@ export class WireDevice {
     if (ack.status !== 'OK') throw new Error(`${this.user}: REACT answered ${ack.status}`);
   }
 
+  /** Sends one clear (of `emoji`, or of everything when absent) and waits for its REACT_ACK_BATCH. */
+  async clear(conv: number, msg: number, emoji?: string): Promise<void> {
+    const id = randomUUID();
+    const done = new Promise<{ status: string }>((resolve, reject) => {
+      this.reactAcks.set(id, resolve);
+      setTimeout(() => reject(new Error(`${this.user}: no REACT_ACK_BATCH`)), 10_000);
+    });
+    this.sock.write(encodeFrame(FrameType.React, { conv, ops: [{ client_react_id: id, msg, op: 'clear', ...(emoji && { emoji }) }] }));
+    const ack = await done;
+    if (ack.status !== 'OK') throw new Error(`${this.user}: REACT clear answered ${ack.status}`);
+  }
+
   close() { this.sock.destroy(); }
 }
 
