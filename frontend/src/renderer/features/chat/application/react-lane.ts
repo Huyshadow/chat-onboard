@@ -12,8 +12,9 @@
 //   A6  sending: in the chat's one in-flight batch, ACK timer 5 s
 //   A7  retry wait: no ACK in 5 s, RATE_LIMITED or RETRY; the SAME batch goes out again after 1, 2, 4 ... <= 30 s +-20 %
 //       (or retry_after_ms), never re-merged
-//   A8  ACKed (a seq per op): removed from pending; the overlay stays until the page has read the message at seq >= the op's ACK seq
-//       (the store's log pull applied the row). The ACK writes nothing and never moves the message's rev
+//   A8  ACKed (a seq per op): kept in pending with its `ackSeq` and never resent; the overlay stays until the page has read the message
+//       at seq >= the op's ACK seq (the store's log pull applied the row), also across a restart. There is no timer: a pull that fails
+//       leaves my tap drawn, never rolled back. The ACK writes nothing and never moves the message's rev
 //   A9  overlay cleared (the next state is A0)
 //   A10 socket dropped: in-flight batch and pending are kept, timers stopped; on reconnect: pull, resend, flush
 //
@@ -41,9 +42,6 @@ export interface OverlayEntry {
   /** +n for `add` ops in a row on the same react; 0 for `clear` (it hides all my reacts on the message). */
   delta: number;
 }
-
-/** An ACKed overlay no page read has cleared is drawn at most this long. The read normally follows in well under a second. */
-const ACKED_HOLD_MS = 5_000;
 
 export interface ReactLaneDeps {
   pending: PendingReacts;
@@ -461,21 +459,9 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
     if (unsent(c).some((o) => o.p.serverId !== null)) scheduleFlush(c);
   };
 
+  /** A8: the ops stay drawn (and saved) until `observed` sees the store at their seq; only the 1-day give-up drops them otherwise. */
   const holdAcked = (c: Chat, entries: Acked[]) => {
-    if (entries.length === 0) return;
     c.acked.push(...entries);
-    d.setTimer(() => {
-      const before = c.acked.length;
-      c.acked = c.acked.filter((a) => !entries.includes(a));
-      for (const a of entries) {
-        const o = ops.get(a.op.clientReactId);
-        if (o && o.state === 'A8') {
-          latencyRow(o, false);
-          finish(o);
-        }
-      }
-      if (c.acked.length !== before) d.overlayChanged(c.conv);
-    }, ACKED_HOLD_MS);
   };
 
   const flushAll = () => {
@@ -514,8 +500,12 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
       lastSeq = Math.max(lastSeq, p.seq);
       const o: Op = { p, state: 'A0', restored: true, t: {} };
       ops.set(p.clientReactId, o);
-      enter(o, p.serverId === null ? 'A2' : 'A1');
-      chatOf(p.conv);
+      const c = chatOf(p.conv);
+      if (p.ackSeq !== undefined) {
+        // ACKed before the restart: the server holds it at a known seq, so its +1 is safe to draw until the store reads that seq.
+        enter(o, 'A8');
+        c.acked.push({ op: p, seq: p.ackSeq });
+      } else enter(o, p.serverId === null ? 'A2' : 'A1');
       touched.add(p.conv);
     }
     for (const conv of touched) d.overlayChanged(conv);
@@ -603,7 +593,6 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
           finish(o);
           continue;
         }
-        d.pending.remove([o.p.clientReactId]);
         const seq = seqOf.get(o.p.clientReactId);
         if (seq === undefined) {
           // The server named no seq for it (and did not reject it): nothing to wait for.
@@ -611,6 +600,9 @@ export function createReactLane(d: ReactLaneDeps): ReactLane {
           finish(o);
           continue;
         }
+        // Saved with its seq: a restart before the store reads it draws it again instead of losing it.
+        o.p = { ...o.p, ackSeq: seq };
+        d.pending.put(o.p);
         enter(o, 'A8');
         hold.push({ op: o.p, seq });
       }
