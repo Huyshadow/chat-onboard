@@ -2,6 +2,9 @@
 // CPU / GPU / frame / freeze numbers. Standalone (no Playwright), so unit tests and the e2e specs share it. A number the
 // input cannot give is null ("missing" in the report), never 0.
 
+import { closeSync, openSync, readSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
+
 export interface TraceEvent {
   ph: string;
   name: string;
@@ -95,16 +98,40 @@ export interface PerfSample {
 /** The desktop main process's perf.sample events (observe ndjson) whose wall clock falls in [from, to]. */
 export function perfSamplesIn(ndjson: string, from: number, to: number): PerfSample[] {
   const out: PerfSample[] = [];
-  for (const line of ndjson.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const e = JSON.parse(line) as PerfSample;
-      if (e.event === 'perf.sample' && e.ts_client?.wall >= from && e.ts_client.wall <= to) out.push(e);
-    } catch {
-      // a torn last line
+  for (const line of ndjson.split('\n')) pushPerfSample(line, from, to, out);
+  return out;
+}
+
+/** perfSamplesIn over a file, read in chunks: one observe log serves the whole bench run and the KR noise grows it past
+ * 1 GB, larger than one Node string (512 MB), so reading it whole failed every desktop run after the first hour. */
+export function perfSamplesInFile(file: string, from: number, to: number, chunkBytes = 8 << 20): PerfSample[] {
+  const out: PerfSample[] = [];
+  const fd = openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(chunkBytes);
+    const decoder = new StringDecoder('utf8');
+    let rest = '';
+    for (let n; (n = readSync(fd, buf, 0, chunkBytes, null)) > 0;) {
+      const lines = (rest + decoder.write(buf.subarray(0, n))).split('\n');
+      rest = lines.pop() ?? '';
+      for (const line of lines) pushPerfSample(line, from, to, out);
     }
+    pushPerfSample(rest + decoder.end(), from, to, out);
+  } finally {
+    closeSync(fd);
   }
   return out;
+}
+
+function pushPerfSample(line: string, from: number, to: number, out: PerfSample[]): void {
+  // Most lines are other events (react.verify, ui.recv under noise): skip them before parsing.
+  if (!line.includes('perf.sample')) return;
+  try {
+    const e = JSON.parse(line) as PerfSample;
+    if (e.event === 'perf.sample' && e.ts_client?.wall >= from && e.ts_client.wall <= to) out.push(e);
+  } catch {
+    // a torn last line
+  }
 }
 
 /** p95 of input durations and INP (the worst one, as Chrome's INP for fewer than 50 interactions); null without inputs. */

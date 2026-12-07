@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { busyByThread, freezeDuringInput, inputSummary, perfSamplesIn, presentedFrames, summarizeRun, type RawRun, type TraceEvent } from '../../helpers/reaction/bench-measures';
+import { busyByThread, freezeDuringInput, inputSummary, perfSamplesIn, perfSamplesInFile, presentedFrames, summarizeRun, type RawRun, type TraceEvent } from '../../helpers/reaction/bench-measures';
 
 const trace = JSON.parse(readFileSync(path.join(__dirname, 'fixtures/trace-small.json'), 'utf8')) as { traceEvents: TraceEvent[] };
 const WINDOW = { from: 0, to: 2_000_000 };
@@ -44,6 +45,24 @@ describe('perfSamplesIn', () => {
       { event: 'perf.sample', ts_client: { wall: 2001 }, cpu: { renderer: 40 } },
     ].map((l) => JSON.stringify(l)).join('\n');
     expect(perfSamplesIn(lines, 1000, 2000)).toEqual([{ event: 'perf.sample', ts_client: { wall: 1500 }, cpu: { renderer: 20 }, gpu_util: 30 }]);
+  });
+
+  it('reads a file in chunks with the same result, lines split across chunks and a torn last line', () => {
+    const lines = [
+      { event: 'perf.sample', ts_client: { wall: 999 }, cpu: { renderer: 10 } },
+      { event: 'react.verify', ts_client: { wall: 1200 }, note: 'é perf.sample in text' },
+      { event: 'perf.sample', ts_client: { wall: 1500 }, cpu: { renderer: 20 }, gpu_util: 30 },
+      { event: 'perf.sample', ts_client: { wall: 1900 }, mem_mb: 12 },
+    ].map((l) => JSON.stringify(l)).join('\n');
+    const dir = mkdtempSync(path.join(tmpdir(), 'perf-'));
+    const file = path.join(dir, 'obs.ndjson');
+    writeFileSync(file, `${lines}\n{"event":"perf.sam`);
+    try {
+      expect(perfSamplesInFile(file, 1000, 2000, 7)).toEqual(perfSamplesIn(lines, 1000, 2000));
+      expect(perfSamplesInFile(file, 1000, 2000, 7)).toHaveLength(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

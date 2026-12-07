@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from '@playwright/test';
-import { perfSamplesIn, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
+import { perfSamplesInFile, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
 import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId } from './live';
 import { captureShots, drive, noiseMode, runBenchNoise, setupConversation, type Scenario } from './bench/drive';
 import { readInputs, sampleMemory, startTrace } from './bench/probes';
@@ -95,7 +95,7 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
       inputs: await readInputs(page, start, end),
       trace: traced ? { events: traced.events, from: traced.startUs, to: traced.endUs } : null,
       memory,
-      perf: obsFile && existsSync(obsFile) ? perfSamplesIn(readFileSync(obsFile, 'utf8'), wallStart, wallEnd) : [],
+      perf: obsFile && existsSync(obsFile) ? perfSamplesInFile(obsFile, wallStart, wallEnd) : [],
       interact: bench.events.filter((e) => Number(e.at) >= start && Number(e.at) <= end),
       cache: bench.cache,
       ...(markTrace !== undefined && { markUs: { trace: markTrace, page: markPage } }),
