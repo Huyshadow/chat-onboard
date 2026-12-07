@@ -57,6 +57,12 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
     }
+    // What draws the page: a GPU (Metal on this Mac) or SwiftShader, Chromium's software GL, which runs on the CPU (headless default).
+    const gpu = await page.evaluate(() => {
+      const gl = document.createElement('canvas').getContext('webgl2') ?? document.createElement('canvas').getContext('webgl');
+      const info = gl?.getExtension('WEBGL_debug_renderer_info');
+      return gl ? String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : 'no WebGL';
+    });
     const trace = await startTrace(page);
     // One instant on both clocks: the mark shows in the trace (µs) and its performance.now() is returned (ms).
     const markPage = await page.evaluate(() => { performance.mark('bench-clock'); return performance.now(); });
@@ -69,6 +75,8 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
       drive(page, msg, scenario, SECONDS),
     ]);
     clearInterval(sampler);
+    // A run whose every load cycle failed did not play what its scenario says: it is not a result (its numbers stay out of the medians).
+    if (scenario !== 'idle' && driven.cycles > 0 && driven.failed >= driven.cycles) throw new Error(`every load cycle failed (${driven.failed} of ${driven.cycles})`);
     memory.push(await sampleMemory(page));
     const end = await pageNow(page);
     const wallEnd = Date.now();
@@ -100,7 +108,7 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     write({
       status: 'ok', startedAt, durationMs: Date.now() - startedAt, measures, missing,
       shots,
-      conditions: { noise: noiseMode(), cpuThrottle: throttle },
+      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu },
       scenarioRun: { seconds: SECONDS, cycles: driven.cycles, failedActions: driven.failed, noisePerSec: noise.perSec, plays: raw.plays.length, inputs: raw.inputs.length, reactions: noise.reactions },
     });
   } catch (error) {

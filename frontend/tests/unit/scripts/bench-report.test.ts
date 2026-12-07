@@ -60,6 +60,12 @@ describe('renderReport conditions', () => {
     const r = { runId: 'kinds-thorvg-worker-w2-web-load-r1', kind: 'thorvg-worker', workers: 2, target: 'web', scenario: 'load', repeat: 1, status: 'ok' as const, startedAt: 0, durationMs: 1, measures: {}, missing: {}, conditions: { noise: 'heavy', cpuThrottle: 4 } };
     expect(renderReport([r], { run: 'x' })).toContain('Conditions: noise heavy, CPU ×4');
   });
+
+  it('says what drew each target: the GPU the run read, or SwiftShader', () => {
+    const r = { runId: 'kinds-thorvg-worker-w2-web-load-r1', kind: 'thorvg-worker', workers: 2, target: 'web', scenario: 'load', repeat: 1, status: 'ok' as const, startedAt: 0, durationMs: 1, measures: {}, missing: {},
+      conditions: { noise: 'heavy', cpuThrottle: 4, gpu: 'ANGLE Metal Renderer: Apple M1' } };
+    expect(renderReport([r], { run: 'x' })).toContain('Drawn by: web ANGLE Metal Renderer: Apple M1.');
+  });
 });
 
 describe('checkGate', () => {

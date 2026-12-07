@@ -21,7 +21,7 @@ function range(a, b) {
 
 const envOf = (kind, workers, target, scenario, repeat, runId) => ({
   REACTION_RENDERER: kind, REACTION_WORKERS: String(workers), REACTION_INTERACT_STOP: scenario === 'abort-on' ? '1' : '0',
-  BENCH_KIND: kind, BENCH_WORKERS: String(workers), BENCH_SCENARIO: scenario, BENCH_REPEAT: String(repeat), BENCH_RUN_ID: runId, OKR_CLIENT: target,
+  BENCH_WEB_GPU: 'real', BENCH_KIND: kind, BENCH_WORKERS: String(workers), BENCH_SCENARIO: scenario, BENCH_REPEAT: String(repeat), BENCH_RUN_ID: runId, OKR_CLIENT: target,
 });
 
 /** Every run in the order it is run: the sweep, then every kind × scenario, then KR1 per kind. */
@@ -168,6 +168,8 @@ export const COLUMNS = [
   ['pageFpsMin', 'page fps min', 'rAF per 1 s'],
   ['pageFpsP5', 'page fps p5', 'rAF per 1 s'],
   ['playFpsMin', 'play fps min', 'play results'],
+  ['playFpsP10', 'play fps p10', 'plays of 500 ms or more'],
+  ['shortStops', 'plays cut short', 'stopped under 500 ms'],
   ['droppedPct', 'dropped %', 'trace PipelineReporter'],
   ['mainMsPerS', 'main ms/s', 'trace CrRendererMain'],
   ['workerMsPerS', 'worker ms/s', 'trace DedicatedWorker'],
@@ -210,6 +212,9 @@ export function renderReport(results, { run }) {
   // The noise mode and CPU throttle the runs used (BENCH_NOISE, BENCH_CPU_THROTTLE): numbers under different conditions never mix.
   const conds = [...new Set(results.filter((r) => r.conditions).map((r) => `noise ${r.conditions.noise}, CPU ×${r.conditions.cpuThrottle}`))];
   if (conds.length) lines.push(`Conditions: ${conds.join('; ')}.`, '');
+  // What drew each target's pages (the spec reads the WebGL renderer): a GPU, or SwiftShader, software GL on the CPU.
+  const gpus = [...new Set(results.filter((r) => r.conditions?.gpu).map((r) => `${r.target} ${r.conditions.gpu}`))];
+  if (gpus.length) lines.push(`Drawn by: ${gpus.join('; ')}.`, '');
   const kindRuns = results.filter((r) => r.scenario !== 'kr1' && r.workers === DEFAULT_WORKERS);
   for (const target of TARGETS) {
     for (const scenario of SCENARIOS) {

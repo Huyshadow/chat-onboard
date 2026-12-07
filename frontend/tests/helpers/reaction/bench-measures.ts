@@ -136,9 +136,19 @@ const MIN_PLAY_MS = 300;
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const maxOf = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x !== null); return v.length ? Math.max(...v) : null; };
 
+const rates = (plays: RawRun['plays'], minMs: number): number[] =>
+  plays.filter((p) => p.result.ms >= minMs && !p.result.framesUnmeasured).map((p) => p.result.frames / (p.result.ms / 1000)).sort((a, b) => a - b);
 const playRate = (plays: RawRun['plays']): number | null => {
-  const rates = plays.filter((p) => p.result.ms >= MIN_PLAY_MS && !p.result.framesUnmeasured).map((p) => p.result.frames / (p.result.ms / 1000));
-  return rates.length ? r1(Math.min(...rates)) : null;
+  const r = rates(plays, MIN_PLAY_MS);
+  return r.length ? r1(r[0]!) : null;
+};
+// A play stopped after a few frames (its bar closed, another bar opened) has a frames/ms that mostly measures how soon the stop
+// came, not how fast frames were drawn. p10 is taken over plays that ran at least LONG_PLAY_MS; the short stops are counted.
+const LONG_PLAY_MS = 500;
+const playRateP10 = (plays: RawRun['plays']): number | null => {
+  const r = rates(plays, LONG_PLAY_MS);
+  // Nearest rank: of 10 plays, p10 is the slowest.
+  return r.length ? r1(r[Math.max(0, Math.ceil(r.length * 0.1) - 1)]!) : null;
 };
 
 export function summarizeRun(raw: RawRun): { measures: Measures; missing: Record<string, string> } {
@@ -153,8 +163,10 @@ export function summarizeRun(raw: RawRun): { measures: Measures; missing: Record
   set('pageFpsMin', fps.length ? fps[0]! : null, 'no rAF window');
   set('pageFpsP5', fps.length ? fps[Math.floor(fps.length * 0.05)]! : null, 'no rAF window');
   set('pageFpsAvg', fps.length ? r1(fps.reduce((a, b) => a + b, 0) / fps.length) : null, 'no rAF window');
-  set('playFpsMin', playRate(raw.plays), raw.plays.some((p) => p.result.framesUnmeasured)
-    ? 'renderer reports no frame count (tlottie): see dropped frames and the trace' : `no play of ${MIN_PLAY_MS} ms or more`);
+  const unmeasured = raw.plays.some((p) => p.result.framesUnmeasured);
+  set('playFpsMin', playRate(raw.plays), unmeasured ? 'renderer reports no frame count (tlottie): see dropped frames and the trace' : `no play of ${MIN_PLAY_MS} ms or more`);
+  set('playFpsP10', playRateP10(raw.plays), unmeasured ? 'renderer reports no frame count (tlottie): see dropped frames and the trace' : `no play of ${LONG_PLAY_MS} ms or more`);
+  m.shortStops = raw.plays.filter((p) => p.result.outcome === 'stopped' && p.result.ms < LONG_PLAY_MS).length;
 
   const frames = raw.trace ? presentedFrames(raw.trace.events, raw.trace) : null;
   set('droppedPct', frames && frames.presented + frames.dropped > 0 ? r1((frames.dropped / (frames.presented + frames.dropped)) * 100) : null,

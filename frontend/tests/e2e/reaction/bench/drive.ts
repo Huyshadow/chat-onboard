@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import {
-  KEY_OF, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, messageRows, openBar, openLiveDevice, pause,
+  KEY_OF, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, barItem, chipOf, createGroup, messageRows, messageWith, openBar, openLiveDevice, pause,
   runNoise, startCsProxy, startLiveWeb, type LiveEnv, type NoiseResult, type WebDevice,
 } from '../live';
 import { installEventTiming } from './probes';
@@ -101,6 +101,7 @@ export async function runBenchNoise(chat: BenchChat, seconds: number, tag: strin
 
 /** One load cycle: the picker open 1.5 s (its hover loops play), a long press (effect + activate), a tap on the bar. */
 async function loadCycle(page: Page, msg: Locator, i: number): Promise<void> {
+  if (noiseMode() === 'heavy') return heavyLoadCycle(page, msg, i);
   const label = REACT_LABELS[i % REACT_LABELS.length]!;
   await openBar(page, msg);
   await pause(1_500);
@@ -112,6 +113,35 @@ async function loadCycle(page: Page, msg: Locator, i: number): Promise<void> {
   await pause(600);
   await openBar(page, msg);
   await page.getByRole('menuitem', { name: REACT_LABELS[(i + 1) % REACT_LABELS.length]!, exact: true }).click({ timeout: 4_000 });
+  await pause(300);
+}
+
+/**
+ * heavy: the same cycle on one message, sent to the bar's own elements. The viewer follows the bottom at 54 msg/s, so every row
+ * moves all the time: a pointer cannot rest on a bubble or hold a press on a moving choice (the press is cancelled when the
+ * choice slides away), and `.last()` names another message each time it is read. So the cycle pins the newest message by its
+ * text and dispatches the events the real pointer would (contextmenu opens the bar, pointerdown/up the long press, click the tap)
+ * at the same times. These are untrusted events: Event Timing does not see them, so input numbers come from typing and scrolling.
+ */
+async function heavyLoadCycle(page: Page, newest: Locator, i: number): Promise<void> {
+  const body = await newest.locator('.chat-body').first().textContent({ timeout: 4_000 });
+  const msg = body ? messageWith(page, body).first() : newest;
+  const menu = msg.getByRole('menu', { name: 'Pick a reaction' });
+  const open = async () => {
+    if (await menu.isVisible()) return;
+    await msg.locator('.chat-bubble').dispatchEvent('contextmenu');
+    await menu.waitFor({ state: 'visible', timeout: 4_000 });
+  };
+  await page.keyboard.press('Escape');
+  await open();
+  await pause(1_500);
+  const held = barItem(msg, REACT_LABELS[i % REACT_LABELS.length]!);
+  await held.dispatchEvent('pointerdown', { pointerType: 'mouse', isPrimary: true, button: 0 });
+  await pause(HOLD_MS);
+  await held.dispatchEvent('pointerup', { pointerType: 'mouse', isPrimary: true, button: 0 });
+  await pause(600);
+  await open();
+  await barItem(msg, REACT_LABELS[(i + 1) % REACT_LABELS.length]!).dispatchEvent('click');
   await pause(300);
 }
 

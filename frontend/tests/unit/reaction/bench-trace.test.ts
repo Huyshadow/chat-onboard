@@ -81,6 +81,28 @@ describe('summarizeRun', () => {
     expect(measures.abortLatencyMs).toBeNull();
   });
 
+  it('play fps p10 counts only plays that ran 500 ms or more; plays stopped under 500 ms are counted as cut short', () => {
+    const plays: RawRun['plays'] = [
+      ...Array.from({ length: 9 }, () => ({ at: 0, result: { outcome: 'stopped' as const, frames: 60, ms: 1000 } })),
+      { at: 0, result: { outcome: 'ended', frames: 40, ms: 1000 } },
+      // A hover loop restarted after a few frames: ~29 fps by frames/ms, but it says nothing of the draw rate.
+      { at: 0, result: { outcome: 'stopped', frames: 5, ms: 172 } },
+      { at: 0, result: { outcome: 'stopped', frames: 9, ms: 320 } },
+      { at: 0, result: { outcome: 'ended', frames: 12, ms: 200 } },
+    ];
+    const { measures } = summarizeRun({ ...base, plays });
+    expect(measures.playFpsP10).toBe(40);
+    expect(measures.playFpsMin).toBe(28.1);
+    expect(measures.shortStops).toBe(2);
+  });
+
+  it('no play of 500 ms: p10 missing with the reason', () => {
+    const { measures, missing } = summarizeRun({ ...base, plays: [{ at: 0, result: { outcome: 'stopped', frames: 20, ms: 400 } }] });
+    expect(measures.playFpsP10).toBeNull();
+    expect(missing.playFpsP10).toMatch(/500 ms/);
+    expect(measures.shortStops).toBe(1);
+  });
+
   it('a renderer that cannot count frames: play fps missing with the reason', () => {
     const { measures, missing } = summarizeRun({ ...base, plays: [{ at: 0, result: { outcome: 'ended', frames: 0, ms: 2000, framesUnmeasured: true } }] });
     expect(measures.playFpsMin).toBeNull();

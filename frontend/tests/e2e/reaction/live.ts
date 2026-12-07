@@ -363,7 +363,10 @@ export async function startLiveWeb(live: LiveEnv, proxy: CsProxy | null, headed 
   // REACTION_* from this process (the renderer bench sets them per run), as `pnpm web` reads them from .env.
   const withReaction = { ...options, reaction: parseReactionConfig(process.env) };
   const bridge = await startWebServer(proxy ? { ...withReaction, chatServers: parseServerList(proxy.address) } : withReaction);
-  const browser = await chromium.launch({ headless: !headed });
+  // BENCH_WEB_GPU=real (the renderer bench): headless Chromium draws with SwiftShader, software GL on the CPU, unless told to
+  // use the GPU; with it, WebGL and canvas compositing run on the Mac's GPU through ANGLE's Metal backend, as the desktop app's do.
+  const args = process.env.BENCH_WEB_GPU === 'real' && process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] : [];
+  const browser = await chromium.launch({ headless: !headed, args });
   const apps: ElectronApplication[] = [];
   return {
     browser, bridgeUrl: bridge.url, chatServer: proxy?.address ?? live.server, apps,
