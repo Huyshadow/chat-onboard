@@ -7,12 +7,14 @@
 //   REACTION_INTERACT_STOP=0|1    default 0
 
 export const RENDERER_KINDS = [
-  'thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'tlottie', 'js-sprite', 'css', 'static',
+  'thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'lottie-worker', 'raw-worker', 'tlottie', 'js-sprite', 'css', 'static',
 ] as const;
 export type RendererKind = (typeof RENDERER_KINDS)[number];
 
 /** The kinds the renderer benchmark measures: each Lottie engine crossed with a drawing strategy. `css` (hover pop) and `static` are not measured. */
-export const BENCH_KINDS: readonly RendererKind[] = ['thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'tlottie', 'js-sprite'];
+export const BENCH_KINDS: readonly RendererKind[] = [
+  'thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'lottie-worker', 'raw-worker', 'tlottie', 'js-sprite',
+];
 
 export const MAX_REACTION_WORKERS = 16;
 

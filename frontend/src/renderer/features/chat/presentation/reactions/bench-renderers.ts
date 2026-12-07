@@ -1,4 +1,5 @@
 import { CachedBlitRenderer } from '../../adapters/reaction-anim/cached-blit-renderer';
+import { lottieWorkerRenderer, rawWorkerRenderer } from '../../adapters/reaction-anim/engine-workers';
 import { JsSpriteRenderer } from '../../adapters/reaction-anim/js-sprite-renderer';
 import { LottieWebRenderer } from '../../adapters/reaction-anim/lottie-web-renderer';
 import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
@@ -7,7 +8,7 @@ import { TLottieRenderer } from '../../adapters/reaction-anim/tlottie-renderer';
 /**
  * The renderer benchmark's renderers beyond the shipped engine (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md).
  * Only a REACTION_BENCH=1 build loads this module (register-renderers.ts), so a shipped build carries none of their chunks
- * (lottie-web, tlottie and its wasm) and none of the baked sprite sheets (~21 MB): `pnpm bench:bytes` shows the difference.
+ * (lottie-web, tlottie and its wasm, the lottie-web and raw workers) and none of the baked sprite sheets (~21 MB): `pnpm bench:bytes` shows the difference.
  */
 
 // The renderer has no vite/client types; the glob form used here (reaction-assets.ts declares the eager one).
@@ -28,5 +29,7 @@ ReactionRendererFactory.register('cached-blit-shared', (opts) => new CachedBlitR
 ReactionRendererFactory.register('tlottie', (opts) => new TLottieRenderer(opts));
 ReactionRendererFactory.register('lottie-svg', (opts) => new LottieWebRenderer({ ...opts, mode: 'svg' }));
 ReactionRendererFactory.register('lottie-canvas', (opts) => new LottieWebRenderer({ ...opts, mode: 'canvas' }));
+ReactionRendererFactory.register('lottie-worker', lottieWorkerRenderer);
+ReactionRendererFactory.register('raw-worker', rawWorkerRenderer);
 // js-sprite needs this build's asset lookup, which an adapter may not import: registered here, in the presentation layer.
 ReactionRendererFactory.register('js-sprite', (opts) => new JsSpriteRenderer({ ...opts, sprite: reactionSprite }));

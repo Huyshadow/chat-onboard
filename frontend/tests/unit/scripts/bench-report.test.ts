@@ -7,11 +7,11 @@ const sweepRow = (workers: number, fps: (number | null)[], cpu = 100, mem = 50):
 }));
 
 describe('buildRunList', () => {
-  it('300 sweep runs, 210 kind runs, 21 KR1 runs, in a fixed order', () => {
+  it('492 sweep runs, 270 kind runs, 27 KR1 runs, in a fixed order', () => {
     const all = buildRunList({ repeats: 3 });
-    expect(all.filter((r) => r.part === 'sweep')).toHaveLength(300);
-    expect(all.filter((r) => r.part === 'kinds')).toHaveLength(210);
-    expect(all.filter((r) => r.part === 'kr1')).toHaveLength(21);
+    expect(all.filter((r) => r.part === 'sweep')).toHaveLength(492);
+    expect(all.filter((r) => r.part === 'kinds')).toHaveLength(270);
+    expect(all.filter((r) => r.part === 'kr1')).toHaveLength(27);
     expect(all[0]).toMatchObject({ part: 'sweep', kind: 'thorvg-worker', workers: 0, target: 'web', scenario: 'load', repeat: 1 });
     expect(new Set(all.map((r) => r.runId)).size).toBe(all.length);
     expect(all.some((r) => r.kind === 'tlottie' && r.workers === 0)).toBe(false);

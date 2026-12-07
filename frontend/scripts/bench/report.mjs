@@ -1,14 +1,16 @@
 // Renderer benchmark: the run list, the worker pick and report.md (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md).
 // Pure functions over the result.json files that tests/e2e/reaction/renderer-bench.spec.ts writes; renderers.mjs runs the list.
 
-export const BENCH_KINDS = ['thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'tlottie', 'js-sprite'];
+export const BENCH_KINDS = ['thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'lottie-worker', 'raw-worker', 'tlottie', 'js-sprite'];
 export const SCENARIOS = ['idle', 'load', 'interaction', 'abort-off', 'abort-on'];
 export const TARGETS = ['web', 'desktop'];
-/** The worker kinds and the pool sizes they are swept over (tlottie has no main-thread mode, so no 0). */
+/** The worker kinds and the pool sizes they are swept over (tlottie, lottie-worker and raw-worker have no main-thread mode, so no 0). */
 export const SWEEP = [
   { kind: 'thorvg-worker', sizes: range(0, 16) },
   { kind: 'cached-blit-shared', sizes: range(0, 16) },
   { kind: 'tlottie', sizes: range(1, 16) },
+  { kind: 'lottie-worker', sizes: range(1, 16) },
+  { kind: 'raw-worker', sizes: range(1, 16) },
 ];
 export const CORES = 8;
 const DEFAULT_WORKERS = 2;

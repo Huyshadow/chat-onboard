@@ -19,6 +19,8 @@ const CODE = {
   tlottie: [/^tlottie\.worker-/, /^tlottie-.*\.wasm$/, { name: /^index-.*\.js$/, marker: 'tlottie:' }],
   lottieSvg: [/^lottie_light-/],
   lottieCanvas: [/^lottie_light_canvas-/],
+  lottieWorker: [/^lottie-web\.worker-/, /^lottie_light_canvas-/],
+  rawWorker: [/^raw-lottie\.worker-/],
 };
 // cached-blit-shared reuses the worker's chunks; its own code is in the bench module, which only a REACTION_BENCH=1 build has.
 const BENCH_MODULE = /^bench-renderers-[^.]+\.js$/;
@@ -29,6 +31,8 @@ const KINDS = [
   ['tlottie', CODE.tlottie, 'lottie'],
   ['lottie-svg', CODE.lottieSvg, 'lottie'],
   ['lottie-canvas', CODE.lottieCanvas, 'lottie'],
+  ['lottie-worker', CODE.lottieWorker, 'lottie'],
+  ['raw-worker', CODE.rawWorker, 'lottie'],
   ['js-sprite', [], 'sprite'],
 ];
 

@@ -28,8 +28,8 @@ export OKR_CLIENT
 # edited). Unset = the app's own defaults. They go into the run id so a report says which renderer ran.
 if [[ -n ${OKR_RENDERER:-} ]]; then
   case $OKR_RENDERER in
-    thorvg-main|thorvg-worker|cached-blit-shared|lottie-svg|lottie-canvas|tlottie|js-sprite) ;;
-    *) echo "okr: OKR_RENDERER must be one of thorvg-main thorvg-worker cached-blit-shared lottie-svg lottie-canvas tlottie js-sprite, not '$OKR_RENDERER'" >&2; exit 2 ;;
+    thorvg-main|thorvg-worker|cached-blit-shared|lottie-svg|lottie-canvas|lottie-worker|raw-worker|tlottie|js-sprite) ;;
+    *) echo "okr: OKR_RENDERER must be one of thorvg-main thorvg-worker cached-blit-shared lottie-svg lottie-canvas lottie-worker raw-worker tlottie js-sprite, not '$OKR_RENDERER'" >&2; exit 2 ;;
   esac
   export REACTION_RENDERER=$OKR_RENDERER
 fi

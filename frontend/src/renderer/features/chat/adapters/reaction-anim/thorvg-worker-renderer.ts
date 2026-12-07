@@ -76,10 +76,13 @@ const measuresOf = (reply: { draw_ms?: number | undefined; max_frame_ms?: number
  * Default renderer: dotlottie-web (ThorVG) in a small pool of module workers, started lazily and used round-robin
  * per play. Each play mounts a fresh <canvas> in the host and transfers it to the worker, which draws there.
  * As `thorvg-main` (renderer benchmark) the same class drives the same player on the main thread through an in-page
- * port, and the canvas is not transferred.
+ * port, and the canvas is not transferred. As `lottie-worker` / `raw-worker` (renderer benchmark) it drives the same
+ * player with another engine in another worker file (engine-workers.ts): only the engine differs.
  */
+export type WorkerRendererKind = 'thorvg-worker' | 'thorvg-main' | 'lottie-worker' | 'raw-worker';
+
 export class ThorvgWorkerRenderer implements ReactionRenderer {
-  readonly kind: 'thorvg-worker' | 'thorvg-main';
+  readonly kind: WorkerRendererKind;
   private readonly makeWorker: () => WorkerPort;
   private readonly reducedMotion: () => boolean;
   private readonly dpr: () => number;
@@ -94,7 +97,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   private failed = 0;
   private disposed = false;
 
-  constructor(opts: RendererOptions & { makeWorker?: () => WorkerPort; poolSize?: number; kind?: 'thorvg-worker' | 'thorvg-main' } = {}) {
+  constructor(opts: RendererOptions & { makeWorker?: () => WorkerPort; poolSize?: number; kind?: WorkerRendererKind } = {}) {
     this.kind = opts.kind ?? 'thorvg-worker';
     this.makeWorker = opts.makeWorker ?? startAnimationWorker;
     this.reducedMotion = opts.reducedMotion ?? (() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
