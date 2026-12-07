@@ -1,5 +1,6 @@
-// pending_reacts: the ops the server has not ACKed yet, kept in the Page's localStorage so a restart can resend them with
-// the same client_react_id, the same content and the same order. The Page owns this key; the Engine never sees it.
+// pending_reacts: the ops this device's store does not hold yet, kept in the Page's localStorage. An op the server has not ACKed is
+// resent after a restart with the same client_react_id, the same content and the same order; an ACKed one (`ackSeq`) is never resent,
+// it stays drawn until the store has read its log row. The Page owns this key; the Engine never sees it.
 // localStorage can be missing or throw (private window, blocked site data, quota). Then the store keeps working in
 // memory: ops still send, they just do not survive a restart.
 
@@ -26,6 +27,8 @@ export interface PendingOp {
   attempted?: boolean;
   /** Tap order, strictly increasing within a device: ops go out in this order, also after a reload. */
   seq: number;
+  /** The log seq the ACK gave it (A8): sent and kept by the server, drawn until the store reads the message at this seq or later. */
+  ackSeq?: number;
 }
 
 /** The part of the Web Storage API this store uses; `window.localStorage` fits it. */
@@ -65,7 +68,9 @@ function isOp(v: unknown): v is PendingOp {
     (t.effect === undefined || t.effect === 'big') &&
     typeof t.at === 'number' &&
     (t.attempted === undefined || typeof t.attempted === 'boolean') &&
-    typeof t.seq === 'number'
+    typeof t.seq === 'number' &&
+    // An ACKed op names its message.
+    (t.ackSeq === undefined || (typeof t.ackSeq === 'number' && typeof t.serverId === 'number'))
   );
 }
 
