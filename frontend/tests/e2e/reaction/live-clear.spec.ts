@@ -10,7 +10,8 @@ import {
 //   3. a clear of everything that removed nothing: one log row with no react (key "", amount 0). Desktop refused that row before
 //      #274 and the chat's cursor stuck, so a later react by someone else never showed. Here bob reacts after it and must show.
 // After each clear the screen must equal the server and still equal it 8 s later (past the old 5 s ACK hold), with no "sending".
-// Run: OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-clear.spec.ts  (web without OKR_CLIENT)
+// Run: pnpm test:live:clear  (installs the Lottie set with `pnpm assets:lottie`, then drives the desktop app on the live stack;
+// for the web client: bash scripts/test-live.sh ui tests/e2e/reaction/live-clear.spec.ts)
 
 const live = liveEnv();
 const HOLD_MS = 8_000;
