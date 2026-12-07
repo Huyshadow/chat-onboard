@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reaction storm (receive side): the viewer's own messages flooded with other members' taps, run twice in the real chat on the
 # live stack. "before" is the old receive behavior (every newer tap restarts its pill's play, no page share); "after" is the
-# default (a pill finishes, then plays the newest; 3 small + 1 big received plays at once; older than 10 s never plays).
+# default (a pill finishes, then plays the newest; 32 small + 1 big received plays at once; older than 10 s never plays).
 # Each run writes .run/bench/storm/<id>/result.json: fps, long tasks, plays, and `receive` (started, dropped, the most at once).
 #   pnpm bench:storm                      12 devices x 15 Hz = 180 reactions a second
 #   BENCH_STORM_HZ=19 pnpm bench:storm    the most the CS lets one device send (20/s)

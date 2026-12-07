@@ -57,9 +57,10 @@ export const REACT_LOG_PAGE = 500;
 export const MAX_LOG_ROWS = 501;
 /**
  * Received reacts (another member's tap on my message) the page plays at once, out of the renderer's 40 small plays and one big
- * group: the rest of those stay for the picker and my own taps. A received tap over this is dropped, not queued (receive-budget.ts).
+ * group: the other 8 small stay for the picker's hover loops and my own taps. Big stays 1: the renderer plays one big group at a
+ * time and a new one stops it. A received tap over this is dropped, not queued (receive-budget.ts).
  */
-export const RECEIVE_PLAYS_SMALL = 3;
+export const RECEIVE_PLAYS_SMALL = 32;
 export const RECEIVE_PLAYS_BIG = 1;
 /** A received tap not played within this long of arriving never plays: scrolling back to it later shows only its count. */
 export const RECEIVE_PLAY_TTL_MS = 10_000;
