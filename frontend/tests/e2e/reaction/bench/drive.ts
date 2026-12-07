@@ -18,9 +18,17 @@ const HOLD_MS = 480;
 /** BENCH_NOISE: `kr1` = the KR1 noise into the open chat, the viewer scrolled to the top (most new rows never render);
  *  `heavy` = noise that lands on the main thread as an active reader sees it: the viewer at the BOTTOM (every new message is
  *  rendered and followed), the noise devices react to the newest messages (chips redraw), and two other conversations are busy
- *  (the chat list reorders and badges change). */
-export type NoiseMode = 'kr1' | 'heavy';
-export const noiseMode = (): NoiseMode => (process.env.BENCH_NOISE === 'heavy' ? 'heavy' : 'kr1');
+ *  (the chat list reorders and badges change).
+ *  `storm` = a reaction flood on the viewer's OWN messages (only the author's page plays received taps, spec 5.6): STORM_TARGETS
+ *  messages the viewer wrote sit at the bottom, on screen, and every noise device reacts on them BENCH_STORM_HZ times a second
+ *  (random emoji, one in STORM_BIG_EVERY a long press). No message noise, so the targets stay in view. It measures the receive
+ *  strategy (REACTION_RECEIVE_PLAY, REACTION_RECEIVE_LIMIT): plays started, dropped, the most at once, against fps and long tasks. */
+export type NoiseMode = 'kr1' | 'heavy' | 'storm';
+export const noiseMode = (): NoiseMode => (process.env.BENCH_NOISE === 'heavy' || process.env.BENCH_NOISE === 'storm' ? process.env.BENCH_NOISE : 'kr1');
+const STORM_TARGETS = 12;
+const STORM_BIG_EVERY = 10;
+/** Per device; under the CS limit of 20 a second (burst 40), so nothing is refused: 12 devices × 15 = 180 reactions a second. */
+const stormHz = () => Number(process.env.BENCH_STORM_HZ ?? 15);
 
 export interface BenchChat {
   device: WebDevice; page: Page;
@@ -29,6 +37,8 @@ export interface BenchChat {
   conv: number; wires: WireDevice[];
   /** heavy: the other busy conversations and the devices that write there. */
   others: { conv: number; wires: WireDevice[] }[];
+  /** storm: the viewer's own messages the noise reacts on (server ids). */
+  targets: number[];
   close(): Promise<void>;
 }
 
@@ -37,12 +47,12 @@ export async function setupConversation(env: LiveEnv, run: string): Promise<Benc
   const reactor = accountName(run, 'reactor');
   const noisy = Array.from({ length: NOISE_DEVICES }, (_, i) => accountName(run, `noise${String(i + 1).padStart(2, '0')}`));
   const title = `bench-${run}`;
-  const heavy = noiseMode() === 'heavy';
+  const heavy = noiseMode() !== 'kr1';
   addUsers(env, [viewer, reactor, ...noisy]);
   const conv = await createGroup(env, viewer, [reactor, ...noisy], title);
   // heavy: two more conversations the viewer is in, each written to by 4 of the noise accounts on their own devices.
   const others: BenchChat['others'] = [];
-  if (heavy) {
+  if (noiseMode() === 'heavy') {
     for (const k of [0, 1]) {
       const members = noisy.slice(k * 4, k * 4 + 4);
       const other = await createGroup(env, viewer, members, `bench-other${k}-${run}`);
@@ -56,20 +66,32 @@ export async function setupConversation(env: LiveEnv, run: string): Promise<Benc
   const target = await wires[0]!.send(conv, `bench target ${run}`);
   await reactorWire.react(conv, target!.server_id!, 'heart');
   for (let i = 0; i < FILLERS; i += 1) await wires[i % wires.length]!.send(conv, `filler ${i}`);
+  // storm: the viewer's own messages, written from a second device of the viewer, last in the chat (on screen at the bottom).
+  const targets: number[] = [];
+  const viewerWire = noiseMode() === 'storm' ? await WireDevice.connect(env, viewer, 'storm') : null;
+  for (let i = 0; viewerWire && i < STORM_TARGETS; i += 1) {
+    const sent = await viewerWire.send(conv, `storm target ${i}`);
+    if (sent?.server_id) targets.push(sent.server_id);
+  }
   // The harness flag makes the page log every play (bench-hooks.ts) and main-thread kinds record their frame times.
   const device = await openLiveDevice(web, env, viewer, title, async (context) => {
     await context.addInitScript(() => { window.__REACTION_LOAD_E2E__ = true; });
     await installEventTiming(context);
   });
   const page = device.page;
-  await expect(messageRows(page).first()).toContainText(`bench target ${run}`, { timeout: 30_000 });
-  await expect(chipOf(messageRows(page).first())).toBeVisible({ timeout: 30_000 });
+  if (viewerWire) {
+    // storm: the target page holds the newest 50 rows, so the reacted first message is above it; the viewer's own last one is the anchor.
+    await expect(messageRows(page).last()).toContainText(`storm target ${STORM_TARGETS - 1}`, { timeout: 30_000 });
+  } else {
+    await expect(messageRows(page).first()).toContainText(`bench target ${run}`, { timeout: 30_000 });
+    await expect(chipOf(messageRows(page).first())).toBeVisible({ timeout: 30_000 });
+  }
   // kr1: scrolled to the top, the target stays tappable while the noise arrives below it. heavy: left at the bottom.
   if (!heavy) await page.getByRole('log', { name: 'Messages' }).evaluate((el) => { el.scrollTop = 0; });
   return {
-    device, page, msg: heavy ? () => messageRows(page).last() : () => messageRows(page).first(), conv, wires, others,
+    device, page, msg: heavy ? () => messageRows(page).last() : () => messageRows(page).first(), conv, wires, others, targets,
     close: async () => {
-      for (const w of [...wires, reactorWire, ...others.flatMap((o) => o.wires)]) w.close();
+      for (const w of [...wires, reactorWire, ...others.flatMap((o) => o.wires), ...(viewerWire ? [viewerWire] : [])]) w.close();
       await web.close();
       await proxy.close();
     },
@@ -79,6 +101,7 @@ export async function setupConversation(env: LiveEnv, run: string): Promise<Benc
 /** The scenario's noise for `seconds`: the KR1 stream into the open chat; heavy adds reactions on the newest messages
  *  (4 a second, on a message one device posts each second) and 8 msg/s into each of the two other conversations. */
 export async function runBenchNoise(chat: BenchChat, seconds: number, tag: string): Promise<NoiseResult & { reactions: number }> {
+  if (noiseMode() === 'storm') return runStorm(chat, seconds);
   const main = runNoise(chat.wires, chat.conv, NOISE_HZ, seconds, tag);
   if (noiseMode() !== 'heavy') return { ...(await main), reactions: 0 };
   const others = chat.others.map((o) => runNoise(o.wires, o.conv, 2, seconds, `${tag}-other`));
@@ -97,6 +120,27 @@ export async function runBenchNoise(chat: BenchChat, seconds: number, tag: strin
   })();
   const [result] = await Promise.all([main, ...others, react]);
   return { ...result, reactions };
+}
+
+/** storm: every noise device reacts on the viewer's targets at BENCH_STORM_HZ, not waiting for each answer (the CS limit is the pace). */
+async function runStorm(chat: BenchChat, seconds: number): Promise<NoiseResult & { reactions: number }> {
+  const hz = stormHz();
+  const t0 = Date.now() + 200;
+  const verdicts: Promise<boolean>[] = [];
+  await Promise.all(chat.wires.map(async (w, n) => {
+    const offset = (n / chat.wires.length) * (1000 / hz);
+    for (let i = 0; i < Math.floor(seconds * hz); i += 1) {
+      const wait = t0 + offset + (i * 1000) / hz - Date.now();
+      if (wait > 0) await pause(wait);
+      const k = n * 7919 + i;
+      const target = chat.targets[k % chat.targets.length]!;
+      const emoji = KEY_OF[REACT_LABELS[k % REACT_LABELS.length]!]!;
+      verdicts.push(w.react(chat.conv, target, emoji, k % STORM_BIG_EVERY === 0 ? 'big' : undefined).then(() => true, () => false));
+    }
+  }));
+  const done = await Promise.all(verdicts);
+  const saved = done.filter(Boolean).length;
+  return { sent: verdicts.length, saved, lost: verdicts.length - saved, perSec: saved / seconds, seconds, reactions: saved };
 }
 
 /** One load cycle: the picker open 1.5 s (its hover loops play), a long press (effect + activate), a tap on the bar. */

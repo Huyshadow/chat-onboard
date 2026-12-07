@@ -26,7 +26,7 @@ const ASSETS_FORMAT = path.resolve('src/renderer/assets/reactions/.format');
 // The page's bench log (src/renderer/features/chat/presentation/reactions/bench-hooks.ts); the e2e tsconfig does not compile renderer sources.
 declare global {
   interface Window {
-    __reactionBench?: { plays: RawRun['plays'][number][]; events: Record<string, unknown>[]; cache(): unknown };
+    __reactionBench?: { plays: RawRun['plays'][number][]; events: Record<string, unknown>[]; cache(): unknown; receive?(): unknown };
   }
 }
 
@@ -85,7 +85,7 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     const raf = await readWindow(page, start, end);
     const bench = await page.evaluate(() => {
       const b = window.__reactionBench;
-      return { plays: b?.plays ?? [], events: b?.events ?? [], cache: b?.cache() ?? null };
+      return { plays: b?.plays ?? [], events: b?.events ?? [], cache: b?.cache() ?? null, receive: b?.receive?.() ?? null };
     });
     const runIdObs = process.env.OKR_RUN_ID;
     const obsFile = runIdObs ? path.resolve('.run/observe/runs', `${runIdObs}.ndjson`) : '';
@@ -108,7 +108,9 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     write({
       status: 'ok', startedAt, durationMs: Date.now() - startedAt, measures, missing,
       shots,
-      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu },
+      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu, receivePlay: process.env.REACTION_RECEIVE_PLAY ?? 'trailing', receiveLimit: process.env.REACTION_RECEIVE_LIMIT ?? '1' },
+      // storm: the page's received plays (receive-budget.ts): started, dropped (share full), the most at once.
+      receive: bench.receive,
       scenarioRun: { seconds: SECONDS, cycles: driven.cycles, failedActions: driven.failed, noisePerSec: noise.perSec, plays: raw.plays.length, inputs: raw.inputs.length, reactions: noise.reactions },
     });
   } catch (error) {
