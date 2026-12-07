@@ -18,13 +18,17 @@ class FakeAnim implements LottieAnimation {
 
 let transferred = 0;
 const proto = HTMLCanvasElement.prototype as unknown as { transferControlToOffscreen?: () => unknown };
+// jsdom has no 2D context: the player copies each frame onto the play's canvas through one.
+const ctx2d = { clearRect: () => undefined, drawImage: () => undefined };
 beforeEach(() => {
   vi.useFakeTimers();
   transferred = 0;
   proto.transferControlToOffscreen = () => { transferred++; return {}; };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ctx2d) as never);
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   delete proto.transferControlToOffscreen;
   document.body.innerHTML = '';
 });

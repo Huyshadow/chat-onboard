@@ -57,6 +57,8 @@ export function createInPagePort(deps: InPagePortDeps = {}): WorkerPort {
     fetch: deps.fetch ?? ((src) => fetch(src)),
     post,
     now: () => performance.now(),
+    // A loaded clip's own canvas: a detached page canvas, which every page has (the plays copy from it).
+    offscreen: (width, height) => Object.assign(document.createElement('canvas'), { width, height }) as unknown as OffscreenCanvas,
     recordFrames: harness(),
   });
   if (!create) {

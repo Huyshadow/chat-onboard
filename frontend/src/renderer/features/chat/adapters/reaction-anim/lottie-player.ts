@@ -29,20 +29,48 @@ export interface LottiePlayerDeps {
   fetch(src: string): Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
   post(reply: WorkerReply, transfer?: Transferable[]): void;
   now(): number;
-  /** cached-blit-shared: a canvas to rasterize `frames` requests on (worker: OffscreenCanvas). */
+  /** The canvas a loaded animation draws on, which plays copy from (worker: OffscreenCanvas). */
   offscreen?(width: number, height: number): OffscreenCanvas;
+  /** How many loaded animations the player keeps (default MAX_LOADED). */
+  maxLoaded?: number;
   /** Harness only (thorvg-main): send when each frame was drawn in `ended.frame_times`. */
   recordFrames?: boolean;
 }
+
+/**
+ * Loaded animations kept per player: a clip at one size is one. The picker's six hover clips, a tap's two, a long press's two
+ * at both sizes stay loaded; a clip falls out when the least recently used of more than this many.
+ */
+const MAX_LOADED = 24;
 
 /** The files are 60 fps; draw every frame (the product floor is 50 fps, so halving is not an option). */
 const FPS = 60;
 const FRAME_MS = 1000 / FPS;
 
+/**
+ * One clip loaded at one pixel size, on its own canvas. Loading costs far more than a frame (ThorVG, 7 Dec: 4-11 ms for a hover
+ * clip and 25-39 ms for an effect against 0.15-0.3 ms a frame, before CPU throttling), and a worker loading a clip draws
+ * nothing else meanwhile: the picker's bar, opened again and again, loaded its six clips every time. So each clip is loaded
+ * once and every play of it seeks it and copies the frame onto its own canvas.
+ */
+interface Loaded {
+  anim: LottieAnimation;
+  canvas: OffscreenCanvas;
+  /** Plays drawing from it now: it is never dropped from the cache while one is. */
+  users: number;
+}
+
+type CopyTarget = Pick<OffscreenCanvasRenderingContext2D, 'clearRect' | 'drawImage'>;
+
 interface Play {
   id: number;
   loop: boolean;
   anim: LottieAnimation | null;
+  /** The loaded clip this play copies from, and its own canvas's context. */
+  loaded: Loaded | null;
+  ctx: CopyTarget | null;
+  width: number;
+  height: number;
   timer: ReturnType<typeof setTimeout> | undefined;
   frames: number;
   /** When the first frame was drawn: `ms` in `ended` counts from here. */
@@ -76,14 +104,65 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     return file;
   };
 
-  const drop = (p: Play) => {
-    plays.delete(p.id);
-    clearTimeout(p.timer);
+  // Loaded clips by src and pixel size, least recently used first (a Map keeps insertion order).
+  const cache = new Map<string, Promise<Loaded>>();
+  const settled = new Map<string, Loaded>();
+  const destroy = (anim: LottieAnimation) => {
     try {
-      p.anim?.destroy();
+      anim.destroy();
     } catch {
       // Destroying a broken player must not hide the reply the page waits for.
     }
+  };
+  const forget = (key: string) => {
+    const l = settled.get(key);
+    cache.delete(key);
+    settled.delete(key);
+    if (l) destroy(l.anim);
+  };
+  const trim = () => {
+    for (const key of cache.keys()) {
+      if (cache.size <= (deps.maxLoaded ?? MAX_LOADED)) return;
+      const l = settled.get(key);
+      if (l && l.users === 0) forget(key);
+    }
+  };
+  const loadAt = (src: string, width: number, height: number, dpr: number): Promise<Loaded> => {
+    const key = `${src}|${width}x${height}`;
+    let l = cache.get(key);
+    if (l) {
+      // Most recently used goes last.
+      cache.delete(key);
+      cache.set(key, l);
+      return l;
+    }
+    l = load(src).then((data) => new Promise<Loaded>((resolve, reject) => {
+      const canvas = (deps.offscreen ?? ((w, h) => new OffscreenCanvas(w, h)))(width, height);
+      const anim = deps.create({ canvas, data, autoplay: false, loop: false, renderConfig: { autoResize: false, freezeOnOffscreen: false, devicePixelRatio: dpr } });
+      const made: Loaded = { anim, canvas, users: 0 };
+      anim.addEventListener('loadError', (e) => { destroy(anim); reject(e.error ?? new Error('load error')); });
+      anim.addEventListener('renderError', () => { if (settled.get(key) === made) forget(key); });
+      const ready = () => {
+        if (cache.get(key) !== l) return;
+        settled.set(key, made);
+        resolve(made);
+        trim();
+      };
+      if (anim.isLoaded) ready();
+      else anim.addEventListener('load', ready);
+    }));
+    cache.set(key, l);
+    l.catch(() => { if (cache.get(key) === l) cache.delete(key); });
+    trim();
+    return l;
+  };
+
+  const drop = (p: Play) => {
+    plays.delete(p.id);
+    clearTimeout(p.timer);
+    if (p.loaded) p.loaded.users -= 1;
+    p.loaded = null;
+    trim();
   };
 
   const end = (p: Play) => {
@@ -99,7 +178,13 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
 
   const fail = (p: Play, error: unknown) => {
     if (plays.get(p.id) !== p) return;
+    // A clip that threw while drawing is not drawn again: every play of it fails, and the next one loads it afresh.
+    const broken = p.loaded;
     drop(p);
+    if (broken) {
+      for (const [key, l] of settled) if (l === broken) forget(key);
+      for (const other of [...plays.values()]) if (other.loaded === broken) fail(other, error);
+    }
     deps.post({ type: 'failed', id: p.id, reason: error instanceof Error ? error.message : String(error) });
   };
 
@@ -116,6 +201,10 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
       if (p.lastTickAt !== null) p.maxGapMs = Math.max(p.maxGapMs, t - p.lastTickAt);
       p.lastTickAt = t;
       p.anim.setFrame(atEnd ? last : frame);
+      if (p.ctx && p.loaded) {
+        p.ctx.clearRect(0, 0, p.width, p.height);
+        p.ctx.drawImage(p.loaded.canvas, 0, 0);
+      }
       p.drawMs += deps.now() - t;
       p.frames++;
       p.frameTimes?.push(t);
@@ -134,58 +223,33 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
   const play = async (msg: Extract<WorkerRequest, { type: 'play' }>) => {
     const old = plays.get(msg.id);
     if (old) drop(old);
-    const p: Play = { id: msg.id, loop: msg.loop, anim: null, timer: undefined, frames: 0, firstAt: null, cycleAt: 0, drawMs: 0, lastTickAt: null, maxGapMs: 0,
-      pausedAt: null, frameTimes: deps.recordFrames ? [] : null };
+    const p: Play = { id: msg.id, loop: msg.loop, anim: null, loaded: null, ctx: null, width: msg.width, height: msg.height, timer: undefined, frames: 0,
+      firstAt: null, cycleAt: 0, drawMs: 0, lastTickAt: null, maxGapMs: 0, pausedAt: null, frameTimes: deps.recordFrames ? [] : null };
     plays.set(msg.id, p);
     try {
       msg.canvas.width = msg.width;
       msg.canvas.height = msg.height;
-      const data = await load(msg.src);
+      const ctx = msg.canvas.getContext('2d') as CopyTarget | null;
+      if (!ctx) throw new Error('no 2d context');
+      p.ctx = ctx;
+      const loaded = await loadAt(msg.src, msg.width, msg.height, msg.dpr);
       if (plays.get(p.id) !== p) return;
-      const anim = deps.create({
-        canvas: msg.canvas,
-        data,
-        autoplay: false,
-        loop: false,
-        renderConfig: { autoResize: false, freezeOnOffscreen: false, devicePixelRatio: msg.dpr },
-      });
-      p.anim = anim;
-      const start = () => {
-        if (plays.get(p.id) !== p || p.timer !== undefined || p.firstAt !== null) return;
-        p.cycleAt = deps.now();
-        tick(p);
-      };
-      anim.addEventListener('load', start);
-      anim.addEventListener('loadError', (e) => fail(p, e.error ?? 'load error'));
-      anim.addEventListener('renderError', (e) => fail(p, e.error ?? 'render error'));
-      if (anim.isLoaded) start();
+      loaded.users += 1;
+      p.loaded = loaded;
+      p.anim = loaded.anim;
+      if (p.pausedAt !== null) return;
+      p.cycleAt = deps.now();
+      tick(p);
     } catch (error) {
       fail(p, error);
     }
   };
 
-  // cached-blit-shared: one loaded animation per (src, size), kept for the worker's lifetime, drawn frame by frame and handed
-  // back as transferred ImageBitmaps. The page caches them; the worker keeps none.
-  const rasters = new Map<string, Promise<{ anim: LottieAnimation; canvas: OffscreenCanvas }>>();
-  const raster = (src: string, width: number, height: number) => {
-    const key = `${src}|${width}x${height}`;
-    let r = rasters.get(key);
-    if (!r) {
-      r = load(src).then((data) => new Promise((resolve, reject) => {
-        const canvas = (deps.offscreen ?? ((w, h) => new OffscreenCanvas(w, h)))(width, height);
-        const anim = deps.create({ canvas, data, autoplay: false, loop: false, renderConfig: { autoResize: false, freezeOnOffscreen: false, devicePixelRatio: 1 } });
-        anim.addEventListener('loadError', (e) => reject(e.error ?? new Error('load error')));
-        if (anim.isLoaded) resolve({ anim, canvas });
-        else anim.addEventListener('load', () => resolve({ anim, canvas }));
-      }));
-      rasters.set(key, r);
-      r.catch(() => rasters.delete(key));
-    }
-    return r;
-  };
+  // cached-blit-shared: frames of a loaded clip (the same cache as plays), drawn one by one and handed back as transferred
+  // ImageBitmaps. The page caches them; the worker keeps none.
   const frames = async (msg: Extract<WorkerRequest, { type: 'frames' }>) => {
     try {
-      const { anim, canvas } = await raster(msg.src, msg.width, msg.height);
+      const { anim, canvas } = await loadAt(msg.src, msg.width, msg.height, 1);
       const total = anim.totalFrames;
       const fps = anim.duration > 0 ? total / anim.duration : FPS;
       for (let i = msg.from; i < Math.min(total, msg.from + msg.count); i++) {
