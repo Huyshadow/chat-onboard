@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { trailing } from '@renderer/lib/trailing';
-import type { DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
-import { createConversationCoordinator, type ConversationCoordinator, type LocalSends } from '@renderer/features/chat/application/conversation';
-import type { ViewMessage } from '@renderer/features/chat/application/history-model';
+import type { DesktopChatAccess } from '@renderer/features/chat/application/access/chat-access';
+import { createConversationCoordinator, type ConversationCoordinator, type LocalSends } from '@renderer/features/chat/application/history/conversation';
+import type { ViewMessage } from '@renderer/features/chat/application/history/history-model';
 import type { ChatViewReceipts } from '@shared/domain/chat-view';
 import { chatMessageFor } from '../utils/ui-copy';
 import type { ScrollAnchor } from './useScrollAnchor';

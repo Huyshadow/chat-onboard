@@ -1,7 +1,7 @@
 import type { ConvState, ReactAck, ReactEvent, ReactOpWire, ReactSignal, ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import type { OutboxEntry } from './persistence';
 import type { Update } from './inbound-queue';
-import type { HistoryPort } from './history-sync';
+import type { HistoryPort } from '../sync/history-sync';
 import type { SendQueueRow, SendState } from './send-queue';
 
 /** Output port: semantic commands, independent of frame numbers and JSON field names. */

@@ -1,4 +1,4 @@
-import { MAX_PENDING_PER_CHAT } from '../../application/message-submission';
+import { MAX_PENDING_PER_CHAT } from '@renderer/features/chat/application/send/message-submission';
 
 /** What my last message shows once sent (v1/3): how far the others got. */
 export type ReceiptLabel = 'Sent' | 'Delivered' | 'Seen';

@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { WebAuthApi } from '../features/chat/adapters/web/auth-api';
-import type { BrowserChatAccess } from '../features/chat/application/chat-access';
-import type { BrowserAction } from '../features/chat/application/browser-chat';
-import type { DirectoryPort } from '../features/chat/application/directory-port';
+import type { BrowserChatAccess } from '../features/chat/application/access/chat-access';
+import type { BrowserAction } from '../features/chat/application/access/browser-chat';
+import type { DirectoryPort } from '../features/chat/application/directory/directory-port';
 import { ChatShell } from '../features/chat/presentation/shell/ChatShell';
 import { useBrowserChat } from '../features/chat/presentation/hooks/useBrowserChat';
 import { useWebSession } from '../features/chat/presentation/hooks/useWebSession';

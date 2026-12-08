@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { DirectoryPort, NewConversationRequest, Person } from '@renderer/features/chat/application/directory-port';
+import type { DirectoryPort, NewConversationRequest, Person } from '@renderer/features/chat/application/directory/directory-port';
 import { avatarInitial, hueOf } from '../utils/model';
 import { newConversationMessageFor } from '../utils/ui-copy';
 

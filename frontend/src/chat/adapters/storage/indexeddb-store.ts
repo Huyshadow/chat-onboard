@@ -1,11 +1,11 @@
-import { createWriteQueue } from '@chat/application/write-queue';
+import { createWriteQueue } from '@chat/application/engine/write-queue';
 import { realScheduler } from '@platform/scheduler';
 import { IpcError } from '@shared/ipc/errors';
 import type { Logger } from '@platform/logger';
-import type { ChatHistory, HistoryPage } from '@chat/application/history';
-import { byClientMsgId, fromUnsentRow, outboxOps, type AppendBatch, type AppendResult, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type SaveResult, type UnsentStorage } from '@chat/application/persistence';
-import type { ReactionCache } from '@chat/application/reaction-cache';
-import type { SyncStorage } from '@chat/application/sync-storage';
+import type { ChatHistory, HistoryPage } from '@chat/application/sync/history';
+import { byClientMsgId, fromUnsentRow, outboxOps, type AppendBatch, type AppendResult, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type SaveResult, type UnsentStorage } from '@chat/application/engine/persistence';
+import type { ReactionCache } from '@chat/application/reactions/reaction-cache';
+import type { SyncStorage } from '@chat/application/sync/sync-storage';
 import type { ReactLast } from '@shared/domain/chat-view';
 import type { AppliedReact, ConvHead, LogRow, MessageReacts, StoredMessage, UnsentRow, UnsentStatus, WriteOp } from '@shared/domain/chat-domain';
 import { checkLogRow, foldLogRows, reactViewRows, TOTAL_USER, type StoredReactRow } from '@shared/domain/react-state';

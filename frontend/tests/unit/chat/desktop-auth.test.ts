@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AuthError, type AuthClient, type TokenSet } from '../../../src/chat/adapters/auth/auth-client';
-import { createTokenKeeper } from '../../../src/chat/application/token-keeper';
+import { createTokenKeeper } from '../../../src/chat/application/session/token-keeper';
 import type { StoredSession } from '../../../src/main/application/desktop-auth-ports';
 import { createDesktopAuth } from '../../../src/main/application/desktop-auth';
 

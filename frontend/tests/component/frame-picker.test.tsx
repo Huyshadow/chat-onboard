@@ -5,7 +5,7 @@ import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../.
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
-import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
+import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));

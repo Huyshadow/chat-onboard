@@ -1,7 +1,7 @@
 import type { Logger } from '@platform/logger';
-import type { ChatEngine } from '@chat/application/chat-engine';
-import { createAttachmentCoordinator } from '@chat/application/attachments';
-import type { OutboxEntry } from '@chat/application/persistence';
+import type { ChatEngine } from '@chat/application/engine/chat-engine';
+import { createAttachmentCoordinator } from '@chat/application/attachments/attachments';
+import type { OutboxEntry } from '@chat/application/engine/persistence';
 import type { ChunkRange } from './chunks';
 import { MediaError } from './media-api';
 import type { MediaApi, UploadOptions } from './uploader';

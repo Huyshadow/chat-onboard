@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AuthError, type AuthClient, type TokenSet } from '@chat/adapters/auth/auth-client';
-import { createTokenKeeper, type TokenKeeper } from '@chat/application/token-keeper';
+import { createTokenKeeper, type TokenKeeper } from '@chat/application/session/token-keeper';
 import { loginFailureCopy, SESSION_ENDED, SIGNED_OUT_LOCALLY } from '@shared/domain/auth-copy';
 
 export const REFRESH_COOKIE = 'deskflow_rt';

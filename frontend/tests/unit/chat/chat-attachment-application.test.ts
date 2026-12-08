@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { OutboxEntry } from '../../../src/chat/application/persistence';
-import { createAttachmentCoordinator, MAX_ATTACHMENT_RETRIES } from '../../../src/chat/application/attachments';
-import type { AttachmentDeps, AttachmentUpload } from '../../../src/chat/application/attachment-ports';
+import type { OutboxEntry } from '../../../src/chat/application/engine/persistence';
+import { createAttachmentCoordinator, MAX_ATTACHMENT_RETRIES } from '../../../src/chat/application/attachments/attachments';
+import type { AttachmentDeps, AttachmentUpload } from '../../../src/chat/application/attachments/attachment-ports';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const FILE = { source: 'source-1', name: 'cat.png', size: 6, mime: 'image/png' };

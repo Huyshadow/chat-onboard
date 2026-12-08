@@ -1,10 +1,10 @@
-import { READ_DEBOUNCE_MS } from '../../../src/chat/application/receipts';
+import { READ_DEBOUNCE_MS } from '../../../src/chat/application/engine/receipts';
 import { describe, expect, it } from 'vitest';
-import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
-import type { ChatCommand, ChatEngineDeps, ChatEngineState, DifferencePageIn, DifferencePort } from '../../../src/chat/application/chat-engine';
-import type { Update } from '../../../src/chat/application/inbound-queue';
+import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine/engine';
+import type { ChatCommand, ChatEngineDeps, ChatEngineState, DifferencePageIn, DifferencePort } from '../../../src/chat/application/engine/chat-engine';
+import type { Update } from '../../../src/chat/application/engine/inbound-queue';
 import type { StoredMessage, SyncPage } from '../../../src/shared/domain/chat-domain';
-import type { OutboxEntry } from '../../../src/chat/application/persistence';
+import type { OutboxEntry } from '../../../src/chat/application/engine/persistence';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 // v1/1 receive (spec §6.3, §10 F3/F4/F6/F9, G3/G6/G10, §11 D3): the engine receives only through the pts inbound queue.

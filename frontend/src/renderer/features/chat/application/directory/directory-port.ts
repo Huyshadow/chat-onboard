@@ -1,4 +1,4 @@
-import type { AccessResult } from './chat-access';
+import type { AccessResult } from '../access/chat-access';
 
 export interface Person {
   id: string;

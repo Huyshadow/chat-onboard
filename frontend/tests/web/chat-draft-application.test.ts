@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDraftCoordinator, DRAFT_DEBOUNCE_MS } from '../../src/renderer/features/chat/application/drafts';
+import { createDraftCoordinator, DRAFT_DEBOUNCE_MS } from '../../src/renderer/features/chat/application/history/drafts';
 import { createFakeScheduler } from '../helpers/fake-scheduler';
 
 function deferred<T>() {

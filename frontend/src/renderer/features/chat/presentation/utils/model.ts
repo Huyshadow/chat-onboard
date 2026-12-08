@@ -1,5 +1,5 @@
 import type { ChatStatus } from '@shared/ipc/channels/chat';
-import type { ViewMessage } from '@renderer/features/chat/application/history-model';
+import type { ViewMessage } from '@renderer/features/chat/application/history/history-model';
 import type { ThreadMessage } from './thread-message';
 import { chatStateCopy } from './ui-copy';
 

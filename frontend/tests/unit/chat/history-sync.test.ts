@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createHistorySync, HISTORY_PAGE, type HistoryPageIn } from '../../../src/chat/application/history-sync';
+import { createHistorySync, HISTORY_PAGE, type HistoryPageIn } from '../../../src/chat/application/sync/history-sync';
 import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
 
 // v1/1 history paging (spec G7, F8, §11 D2): 50 per page, from history_from; never synced_id or pts.

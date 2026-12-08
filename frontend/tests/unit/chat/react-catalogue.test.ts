@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogueReact, ReactsApi } from '../../../src/chat/adapters/server/reacts-api';
-import { createReactCatalogue, type ReactCatalogueDeps } from '../../../src/chat/application/react-catalogue';
+import { createReactCatalogue, type ReactCatalogueDeps } from '../../../src/chat/application/reactions/react-catalogue';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 

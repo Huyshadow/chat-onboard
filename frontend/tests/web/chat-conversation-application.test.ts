@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { AccessResult, HistoryPage, HistoryQuery } from '../../src/renderer/features/chat/application/chat-access';
-import { createConversationCoordinator, COALESCE_MS, type ConversationState } from '../../src/renderer/features/chat/application/conversation';
-import type { ViewMessage } from '../../src/renderer/features/chat/application/history-model';
+import type { AccessResult, HistoryPage, HistoryQuery } from '../../src/renderer/features/chat/application/access/chat-access';
+import { createConversationCoordinator, COALESCE_MS, type ConversationState } from '../../src/renderer/features/chat/application/history/conversation';
+import type { ViewMessage } from '../../src/renderer/features/chat/application/history/history-model';
 import { createFakeScheduler } from '../helpers/fake-scheduler';
 
 const msg = (seq: number, over: Partial<ViewMessage> = {}): ViewMessage => ({ convId: 1, seq, clientMsgId: null, sender: 'alice', body: `m${seq}`, ts: seq, mine: false, state: 'sent', attachment: null, ...over });

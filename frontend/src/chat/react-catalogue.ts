@@ -1,5 +1,5 @@
 import type { Engine } from './adapters/server/engine';
-import type { ReactCatalogue } from './application/react-catalogue';
+import type { ReactCatalogue } from './application/reactions/react-catalogue';
 
 export interface ReactCatalogueWiring {
   /** Puts the catalogue on the connection: the delta since the stored cursor (GET /reacts) on every connect. */

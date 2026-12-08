@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ackSeqs, foldLogRows, type LogRow, type MsgReactRows } from '../../../src/chat/application/react-apply';
+import { ackSeqs, foldLogRows, type LogRow, type MsgReactRows } from '../../../src/chat/application/reactions/react-apply';
 import { reactViewRows } from '../../../src/shared/domain/react-state';
 
 // The receiver's rule: a message's counts are the sum of its log rows, applied in seq order. The stores run this same fold inside

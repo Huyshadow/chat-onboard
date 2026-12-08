@@ -1,6 +1,6 @@
 import { createObserver, observeFromSearch, type ReactObserver } from '@shared/observe/event';
 import { createHttpSink, type HttpSinkOptions } from '@shared/observe/sink';
-import { MAX_PENDING_PER_CHAT } from '@renderer/features/chat/application/message-submission';
+import { MAX_PENDING_PER_CHAT } from '@renderer/features/chat/application/send/message-submission';
 import { createPerfSampler } from '@renderer/observe/perf-sampler';
 import { setPageProbe } from '@renderer/observe/probe';
 import { watchPageErrors, type ErrorTarget } from '@renderer/observe/error-watch';

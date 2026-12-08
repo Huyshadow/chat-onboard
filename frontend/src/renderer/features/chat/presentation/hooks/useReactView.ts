@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react';
-import type { PageReacts } from '@renderer/features/chat/application/page-reacts';
+import type { PageReacts } from '@renderer/features/chat/application/reactions/page-reacts';
 
 /**
  * A number that changes whenever a message of this chat draws its reactions differently (a tap of mine, an ACK, a saved

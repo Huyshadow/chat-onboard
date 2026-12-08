@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
-import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
-import type { PageReacts } from '../features/chat/application/page-reacts';
+import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/access/browser-chat';
+import type { PageReacts } from '../features/chat/application/reactions/page-reacts';
 import { CustomReactControls } from '../features/chat/presentation/reactions/components/CustomReactControls';
 import type { CustomReactSubmit } from '../features/chat/presentation/reactions/components/CustomReactDialog';
 import { ReactStillUrl } from '../features/chat/presentation/reactions/components/ReactIcon';

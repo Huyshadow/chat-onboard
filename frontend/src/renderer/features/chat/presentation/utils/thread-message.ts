@@ -1,6 +1,6 @@
 import type { ChatViewMessage } from '@shared/domain/chat-view';
-import type { MessageRef } from '@renderer/features/chat/application/page-reacts';
-import type { ViewAttachment, ViewMessage } from '@renderer/features/chat/application/history-model';
+import type { MessageRef } from '@renderer/features/chat/application/reactions/page-reacts';
+import type { ViewAttachment, ViewMessage } from '@renderer/features/chat/application/history/history-model';
 import { rowKey } from './model';
 
 /** An attachment drawn in the row, on the desktop and in the browser alike. */

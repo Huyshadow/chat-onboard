@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { BrowserChatView } from '../features/chat/application/browser-chat';
-import type { PageReacts } from '../features/chat/application/page-reacts';
-import type { DirectoryPort } from '../features/chat/application/directory-port';
+import type { BrowserChatView } from '../features/chat/application/access/browser-chat';
+import type { PageReacts } from '../features/chat/application/reactions/page-reacts';
+import type { DirectoryPort } from '../features/chat/application/directory/directory-port';
 import { ConversationRail } from '../features/chat/presentation/conversations/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/conversations/NewConversationDialog';
 import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';

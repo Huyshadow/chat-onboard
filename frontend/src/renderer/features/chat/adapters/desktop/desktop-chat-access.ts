@@ -1,10 +1,10 @@
 import type { DesktopApi } from '@shared/desktop-api';
-import type { DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
-import type { DirectoryPort } from '@renderer/features/chat/application/directory-port';
-import { withOfflineTitles, type TitleCache } from '@renderer/features/chat/application/offline-directory';
+import type { DesktopChatAccess } from '@renderer/features/chat/application/access/chat-access';
+import type { DirectoryPort } from '@renderer/features/chat/application/directory/directory-port';
+import { withOfflineTitles, type TitleCache } from '@renderer/features/chat/application/directory/offline-directory';
 import { createDesktopDirectory } from './desktop-directory';
-import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/message-submission';
-import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/page-reacts';
+import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/send/message-submission';
+import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/reactions/page-reacts';
 import { createPageObserver, withObserverIdentity } from '../page-observer';
 import { noteSignalAt } from '@renderer/observe/probe';
 import type { ChatStatus } from '@shared/ipc/channels/chat';

@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
-import type { BrowserChatAccess } from '@renderer/features/chat/application/chat-access';
+import type { BrowserChatAccess } from '@renderer/features/chat/application/access/chat-access';
 import { useBrowserChat } from '@renderer/features/chat/presentation/hooks/useBrowserChat';
 
 const snapshotOf = (user: string, conversations: number[] = []): ChatViewSnapshot => ({ state: 'online', user, server: 'localhost:7001', node: 'cs', conversations, messages: [] });

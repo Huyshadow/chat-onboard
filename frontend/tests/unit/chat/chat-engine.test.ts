@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createEngine } from '../../../src/chat/adapters/server/engine';
-import type { SendStageFields } from '../../../src/chat/application/chat-engine';
+import type { SendStageFields } from '../../../src/chat/application/engine/chat-engine';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
-import { IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
+import { IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine/engine';
 import { fakeDifference, pushOf } from '../../helpers/memory-sync';
 
 const msg = (conv_id: number, seq: number, sender = 'alice') => ({

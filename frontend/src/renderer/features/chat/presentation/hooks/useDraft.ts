@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createDraftCoordinator, type DraftCoordinator, type DraftStore } from '@renderer/features/chat/application/drafts';
+import { createDraftCoordinator, type DraftCoordinator, type DraftStore } from '@renderer/features/chat/application/history/drafts';
 
 /** React binding for the draft coordinator; the composer text stays React state. */
 export function useDraft(store: DraftStore, convId: number): [string, (text: string) => void] {

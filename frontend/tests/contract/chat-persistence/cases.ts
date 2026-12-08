@@ -1,10 +1,10 @@
 // Framework-free conformance cases: they run under Vitest (SQLite and fake-indexeddb) and in a real browser page.
 // Where SQLite and IndexedDB disagree, SQLite is correct and the case or the adapter is wrong, never the DAL.
 import type { ConvState, LogRow, StoredMessage, UnsentRow } from '@shared/domain/chat-domain';
-import type { ChatHistory, HistoryPage } from '@chat/application/history';
-import type { SyncStorage } from '@chat/application/sync-storage';
-import type { ReactionCache } from '@chat/application/reaction-cache';
-import { createPersistenceCoordinator, type AppendBatch, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type UnsentStorage } from '@chat/application/persistence';
+import type { ChatHistory, HistoryPage } from '@chat/application/sync/history';
+import type { SyncStorage } from '@chat/application/sync/sync-storage';
+import type { ReactionCache } from '@chat/application/reactions/reaction-cache';
+import { createPersistenceCoordinator, type AppendBatch, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type UnsentStorage } from '@chat/application/engine/persistence';
 
 export type Store = ChatPersistence & ChatHistory & SyncStorage & UnsentStorage;
 

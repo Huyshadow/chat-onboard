@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeLatest, oldestSeq, prependOlder, type ViewMessage } from '../../src/renderer/features/chat/application/history-model';
+import { mergeLatest, oldestSeq, prependOlder, type ViewMessage } from '../../src/renderer/features/chat/application/history/history-model';
 import { avatarInitial, continuesGroup, describeStatus, GROUP_GAP_MS, hueOf, identityOf, listTime, rowKey, statusTone } from '../../src/renderer/features/chat/presentation/utils/model';
 
 const sent = (seq: number): ViewMessage => ({ convId: 1, seq, clientMsgId: null, sender: 'alice', body: `m${seq}`, ts: seq, mine: false, state: 'sent', attachment: null });

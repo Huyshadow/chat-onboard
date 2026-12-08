@@ -1,5 +1,5 @@
 import type { ChatViewMessage, ReactLast } from '@shared/domain/chat-view';
-import type { ConversationTitle } from '@renderer/features/chat/application/directory-port';
+import type { ConversationTitle } from '@renderer/features/chat/application/directory/directory-port';
 
 /** What a platform knows of a conversation from its messages. */
 export interface KnownConversation {

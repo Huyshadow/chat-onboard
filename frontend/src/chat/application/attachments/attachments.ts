@@ -1,4 +1,4 @@
-import { backoffDelay } from './backoff';
+import { backoffDelay } from '../engine/backoff';
 import type { AttachmentDeps, AttachmentUpload } from './attachment-ports';
 
 export const MAX_ATTACHMENT_RETRIES = 4;

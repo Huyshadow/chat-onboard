@@ -1,6 +1,6 @@
 import type { Logger } from '../platform/logger';
 import { conversationRecordOf, conversationTitleOf, reactUploadViewOf, reactViewOf, type MessageReacts, type ReactRecord, type StoredMessage } from '../shared/domain/chat-domain';
-import type { OutboxEntry } from './application/persistence';
+import type { OutboxEntry } from './application/engine/persistence';
 import type { ChatViewMessage, ChatViewSnapshot, ReactLast } from '../shared/domain/chat-view';
 import { CHAT_PAGE, MAX_REACT_BYTES, MAX_REACT_STILL_BYTES } from '../shared/limits';
 import { attachmentKind, MAX_UPLOAD_BYTES, mimeForName } from '../shared/media';
@@ -16,18 +16,18 @@ import { createBlobSourceRegistry, type BlobSourceRegistry } from './adapters/st
 import { openChatSessionStore, type ChatSessionRecord, type ChatSessionStore } from './adapters/storage/chat-session-store';
 import { openIndexedDbStore, type IndexedDbStore } from './adapters/storage/indexeddb-store';
 import type { FromChat } from './adapters/port/port-protocol';
-import { WEB_SESSION_LIMITS } from './application/web-session';
-import { createChatSession, SessionFailure, type ChatSession } from './application/session';
-import type { SessionResources } from './application/session-ports';
+import { WEB_SESSION_LIMITS } from './application/session/web-session';
+import { createChatSession, SessionFailure, type ChatSession } from './application/session/session';
+import type { SessionResources } from './application/session/session-ports';
 import { createSessionResources, type AttachmentWiring } from './session-wiring';
-import type { ObserveSwitch } from './application/react-observe';
+import type { ObserveSwitch } from './application/reactions/react-observe';
 import { createCustomReactClient, createReactsClient } from './adapters/server/reacts-api';
 import { createReactLogClient } from './adapters/server/react-log-api';
 import { hashBlob, readBlobChunk } from './adapters/media/blob-chunks';
-import { isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from './application/react-uploads';
+import { isPngHead, REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from './application/reactions/react-uploads';
 import { createDifferenceClient } from './adapters/server/difference-api';
-import type { DifferencePort } from './application/chat-engine';
-import { HISTORY_PAGE } from './application/history-sync';
+import type { DifferencePort } from './application/engine/chat-engine';
+import { HISTORY_PAGE } from './application/sync/history-sync';
 import { writtenReacts } from './react-written';
 
 export interface BrowserRuntimeDeps {

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAttachmentCoordinator } from '../../../src/chat/application/attachments';
-import type { AttachmentUpload } from '../../../src/chat/application/attachment-ports';
+import { createAttachmentCoordinator } from '../../../src/chat/application/attachments/attachments';
+import type { AttachmentUpload } from '../../../src/chat/application/attachments/attachment-ports';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
-import { createChatEngine } from '../../../src/chat/application/engine';
-import type { ChatCommand } from '../../../src/chat/application/chat-engine';
+import { createChatEngine } from '../../../src/chat/application/engine/engine';
+import type { ChatCommand } from '../../../src/chat/application/engine/chat-engine';
 
 const attachment = { source: 'token', name: 'a.png', size: 1, mime: 'image/png' };
 function gate<T>() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPageSubmission, MAX_PENDING_PER_CHAT, type PageMessage } from '../../src/renderer/features/chat/application/message-submission';
+import { createPageSubmission, MAX_PENDING_PER_CHAT, type PageMessage } from '../../src/renderer/features/chat/application/send/message-submission';
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 

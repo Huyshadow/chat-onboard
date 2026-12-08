@@ -3,8 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { createEngine } from '../../../src/chat/adapters/server/engine';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
-import { DELIVERED_BATCH_MS, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
-import type { DifferencePageIn } from '../../../src/chat/application/chat-engine';
+import { DELIVERED_BATCH_MS, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine/engine';
+import type { DifferencePageIn } from '../../../src/chat/application/engine/chat-engine';
 import { fakeDifference, pushOf } from '../../helpers/memory-sync';
 
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };

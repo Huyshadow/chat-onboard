@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatViewMessage, ChatViewSnapshot } from '@shared/domain/chat-view';
-import type { ConversationTitle, DirectoryPort } from '@renderer/features/chat/application/directory-port';
-import { createKnownConversations } from '@renderer/features/chat/application/known-conversations';
+import type { ConversationTitle, DirectoryPort } from '@renderer/features/chat/application/directory/directory-port';
+import { createKnownConversations } from '@renderer/features/chat/application/directory/known-conversations';
 import { knownFromLoaded, mergeRows, type RailRow } from '@renderer/features/chat/presentation/utils/rail-rows';
 import { useConversationTitles } from './useConversationTitles';
 import { usePresence } from './usePresence';

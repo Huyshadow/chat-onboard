@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import type { Receipt } from '@chat/application/chat-engine';
-import type { Update } from '@chat/application/inbound-queue';
+import type { Receipt } from '@chat/application/engine/chat-engine';
+import type { Update } from '@chat/application/engine/inbound-queue';
 import type { StoredMessage } from '@shared/domain/chat-domain';
 import { deviceIdentity, readCapped } from '../media/media-api';
 import { messageFromWire, updateFromWire } from './engine';

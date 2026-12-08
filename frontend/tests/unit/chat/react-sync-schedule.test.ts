@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createReactQueues } from '../../../src/chat/application/react-queues';
+import { createReactQueues } from '../../../src/chat/application/reactions/react-queues';
 import {
   createReactSyncSchedule, REACT_SYNC_CHATS, REACT_SYNC_EVERY_MS, REACT_SYNC_FIRST_MS,
-} from '../../../src/chat/application/react-sync-schedule';
-import type { ReactPuller } from '../../../src/chat/application/react-pull';
+} from '../../../src/chat/application/reactions/react-sync-schedule';
+import type { ReactPuller } from '../../../src/chat/application/reactions/react-pull';
 import type { AppliedReact } from '../../../src/shared/domain/chat-domain';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createChatSession, SessionFailure, SessionOpenUnavailable } from '../../../src/chat/application/session';
-import type { SessionResources } from '../../../src/chat/application/session-ports';
-import { createChatEngine } from '../../../src/chat/application/engine';
-import { STORAGE_FULL } from '../../../src/chat/application/persistence';
+import { createChatSession, SessionFailure, SessionOpenUnavailable } from '../../../src/chat/application/session/session';
+import type { SessionResources } from '../../../src/chat/application/session/session-ports';
+import { createChatEngine } from '../../../src/chat/application/engine/engine';
+import { STORAGE_FULL } from '../../../src/chat/application/engine/persistence';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const identity = { user: 'bob', device: 'pc', servers: [{ host: '127.0.0.1', port: 7001 }] };

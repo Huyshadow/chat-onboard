@@ -1,6 +1,6 @@
 import { mergeReceipts, type ChatViewReceipts } from '@shared/domain/chat-view';
 import { CHAT_PAGE } from '@shared/limits';
-import type { DesktopChatAccess } from './chat-access';
+import type { DesktopChatAccess } from '../access/chat-access';
 import { mergeLatest, oldestSeq, PAGE, prependOlder, trimOldest, type ViewMessage } from './history-model';
 
 /** A burst of changes (a catch-up delivers one per message) reloads the conversation once. */

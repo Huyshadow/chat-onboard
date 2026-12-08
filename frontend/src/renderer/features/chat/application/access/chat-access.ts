@@ -1,7 +1,7 @@
-import type { PageReacts } from './page-reacts';
+import type { PageReacts } from '../reactions/page-reacts';
 import type { ChatViewAction, ChatViewEngineEvent, ChatViewMessage, ReactEvent, ChatViewReceipts, ChatViewSnapshot } from '@shared/domain/chat-view';
-import type { DraftStore } from './drafts';
-import type { ViewMessage } from './history-model';
+import type { DraftStore } from '../history/drafts';
+import type { ViewMessage } from '../history/history-model';
 import type { ReactObserver } from '@shared/observe/event';
 
 export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };

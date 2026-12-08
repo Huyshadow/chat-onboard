@@ -4,7 +4,7 @@ import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { mediaBaseUrl } from '../../../src/chat/adapters/media/base-url';
 import { parseInbound } from '../../../src/chat/adapters/server/protocol';
 import { createChatRuntime } from '../../../src/chat/runtime';
-import type { ChatPersistence } from '../../../src/chat/application/persistence';
+import type { ChatPersistence } from '../../../src/chat/application/engine/persistence';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';
 import { createLogger } from '../../../src/platform/logger';
 import { MAX_UPLOAD_BYTES } from '../../../src/shared/media';

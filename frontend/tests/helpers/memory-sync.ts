@@ -1,6 +1,6 @@
-import type { DifferencePageIn, DifferencePort } from '../../src/chat/application/chat-engine';
-import type { HistoryPageIn } from '../../src/chat/application/history-sync';
-import type { SyncStorage } from '../../src/chat/application/sync-storage';
+import type { DifferencePageIn, DifferencePort } from '../../src/chat/application/engine/chat-engine';
+import type { HistoryPageIn } from '../../src/chat/application/sync/history-sync';
+import type { SyncStorage } from '../../src/chat/application/sync/sync-storage';
 import type { ReceiptRow, StoredMessage, SyncPage } from '../../src/shared/domain/chat-domain';
 
 /** The v1 sync tables in memory, for fakes of a session store: what was applied is kept in `pages`. */

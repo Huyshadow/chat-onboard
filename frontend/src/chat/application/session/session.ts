@@ -1,5 +1,5 @@
 import { reactUploadViewOf, reactViewOf } from '@shared/domain/chat-domain';
-import { StorageFull, type OutboxEntry } from './persistence';
+import { StorageFull, type OutboxEntry } from '../engine/persistence';
 import type { SessionCommand, SessionDeps, SessionIdentity, SessionReply, SessionResources } from './session-ports';
 
 export const STORE_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;

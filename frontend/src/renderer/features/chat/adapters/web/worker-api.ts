@@ -5,7 +5,7 @@ import { mergeReceipts, type ChatViewEngineEvent, type ChatViewMessage, type Cha
 import { observeFromSearch } from '@shared/observe/event';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
-import type { TitleCache } from '@renderer/features/chat/application/offline-directory';
+import type { TitleCache } from '@renderer/features/chat/application/directory/offline-directory';
 import type { WebChatApi } from './api';
 import { reactStillUrls, type ReactStillUrls } from './react-still-urls';
 

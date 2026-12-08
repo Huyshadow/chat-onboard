@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDalProbe, observeApply } from '../../../src/chat/application/dal-observe';
+import { createDalProbe, observeApply } from '../../../src/chat/application/observe/dal-observe';
 
 // The chat process's two storage rows for the harness: `perf.sample {dal_q}` once a second (the writer queue's depth and oldest wait),
 // and `apply.batch` for each page of incoming updates the store applies.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createKnownConversations } from '@renderer/features/chat/application/known-conversations';
+import { createKnownConversations } from '@renderer/features/chat/application/directory/known-conversations';
 
 describe('known conversations', () => {
   it('starts empty', () => {

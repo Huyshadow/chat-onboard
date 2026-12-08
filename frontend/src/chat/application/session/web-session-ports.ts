@@ -1,7 +1,7 @@
 import type { StoredMessage } from '@shared/domain/chat-domain';
-import type { OutboxEntry } from './persistence';
+import type { OutboxEntry } from '../engine/persistence';
 import type { ChatViewAttachment, ChatViewState } from '@shared/domain/chat-view';
-import type { ChatEngine } from './chat-engine';
+import type { ChatEngine } from '../engine/chat-engine';
 
 export type WebSessionEngine = Pick<ChatEngine, 'convs' | 'outbox' | 'submit' | 'retry'>;
 

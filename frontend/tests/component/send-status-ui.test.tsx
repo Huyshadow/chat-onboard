@@ -9,7 +9,7 @@ import { WebChat } from '../../src/renderer/web/WebChat';
 import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';
 import type { WebChatApi } from '../../src/renderer/features/chat/adapters/web/api';
 import type { WebAuthApi } from '../../src/renderer/features/chat/adapters/web/auth-api';
-import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
+import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
 import type { ChatViewEngineEvent, ChatViewMessage } from '../../src/shared/domain/chat-view';
 import type { WebChatSnapshot } from '../../src/shared/web-chat';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';

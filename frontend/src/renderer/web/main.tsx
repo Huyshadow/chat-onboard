@@ -7,7 +7,7 @@ import { createWebAuthApi } from '../features/chat/adapters/web/auth-api';
 import { createWebDirectory } from '../features/chat/adapters/web/directory-api';
 import { createWorkerChatApi } from '../features/chat/adapters/web/worker-api';
 import { createRespawningWorker } from '../features/chat/adapters/web/respawning-worker';
-import { withOfflineTitles } from '../features/chat/application/offline-directory';
+import { withOfflineTitles } from '../features/chat/application/directory/offline-directory';
 import { ReactionRendererFactory } from '../lib/reaction-anim/core/renderer-factory';
 import { loadBenchRenderers } from '../lib/reaction-anim/bench/register-renderers';
 import { ReactionFactoryContext } from '../features/chat/presentation/reactions/renderer-context';

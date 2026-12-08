@@ -5,7 +5,7 @@ import {
   pendingReactsKey,
   type PendingOp,
   type PendingReactsStorage,
-} from '../../../src/renderer/features/chat/application/pending-reacts';
+} from '../../../src/renderer/features/chat/application/reactions/pending-reacts';
 
 const KEY = pendingReactsKey('alice', 'dev-1');
 const NOW = 1_800_000_000_000;

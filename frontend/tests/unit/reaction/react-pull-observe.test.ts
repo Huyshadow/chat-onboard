@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createReactPuller, REACT_DIVERGE_MS, type ReactLogPort, type ReactPullDeps } from '../../../src/chat/application/react-pull';
-import { createReactSyncSchedule } from '../../../src/chat/application/react-sync-schedule';
-import { createReactQueues } from '../../../src/chat/application/react-queues';
+import { createReactPuller, REACT_DIVERGE_MS, type ReactLogPort, type ReactPullDeps } from '../../../src/chat/application/reactions/react-pull';
+import { createReactSyncSchedule } from '../../../src/chat/application/reactions/react-sync-schedule';
+import { createReactQueues } from '../../../src/chat/application/reactions/react-queues';
 import { foldLogRows, type MsgReactRows } from '../../../src/shared/domain/react-state';
 import { noopObserver, type ReactObserver } from '../../../src/shared/observe/event';
 import type { AppliedReact, LogPage, LogRow } from '../../../src/shared/domain/chat-domain';

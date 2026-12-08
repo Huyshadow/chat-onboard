@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { backoffDelay } from '../../../src/chat/application/backoff';
-import { AHEAD_MAX, createInboundQueue, FAR_GAP, GAP_MS, type Update } from '../../../src/chat/application/inbound-queue';
+import { backoffDelay } from '../../../src/chat/application/engine/backoff';
+import { AHEAD_MAX, createInboundQueue, FAR_GAP, GAP_MS, type Update } from '../../../src/chat/application/engine/inbound-queue';
 import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
 
 const RANDOM = 0.9;

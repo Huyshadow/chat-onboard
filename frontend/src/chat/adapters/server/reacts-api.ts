@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import type { CatalogueReact, ReactsApi } from '@chat/application/react-catalogue';
-import type { CustomReactApi } from '@chat/application/react-uploads';
+import type { CatalogueReact, ReactsApi } from '@chat/application/reactions/react-catalogue';
+import type { CustomReactApi } from '@chat/application/reactions/react-uploads';
 import { deviceIdentity, readCapped } from '../media/media-api';
 
-export type { CatalogueReact, CataloguePage, ReactsApi } from '@chat/application/react-catalogue';
+export type { CatalogueReact, CataloguePage, ReactsApi } from '@chat/application/reactions/react-catalogue';
 
 // The v1 react catalogue over HTTP (spec §6.5, §8.14), on the core's public base next to /difference and /media, with
 // the same Bearer device token. SRC/backend internal/core/adapters/http/chat/reacts.go is the other side.

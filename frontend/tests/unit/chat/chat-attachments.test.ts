@@ -6,7 +6,7 @@ import { MediaError, type MediaClient } from '../../../src/chat/adapters/media/m
 import type { UploadOptions } from '../../../src/chat/adapters/media/uploader';
 import type { FromChat } from '../../../src/chat/adapters/port/port-protocol';
 import { createChatRuntime, MAX_UPLOAD_RETRIES, type ChatRuntimeDeps } from '../../../src/chat/runtime';
-import type { ChatPersistence, OutboxEntry as ApplicationOutboxEntry, PersistenceSnapshot } from '../../../src/chat/application/persistence';
+import type { ChatPersistence, OutboxEntry as ApplicationOutboxEntry, PersistenceSnapshot } from '../../../src/chat/application/engine/persistence';
 import type { AttachmentSourceRegistry } from '../../../src/chat/adapters/media/attachment-source-registry';
 import { openPersistenceHarness as openDalStore } from '../../helpers/persistence-harness';
 import { DAL_PORT_ID, fakeDalPort } from '../../helpers/fake-dal-port';

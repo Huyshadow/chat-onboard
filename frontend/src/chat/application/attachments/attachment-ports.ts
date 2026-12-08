@@ -1,4 +1,4 @@
-import type { OutboxEntry } from './persistence';
+import type { OutboxEntry } from '../engine/persistence';
 
 export type AttachmentUpload =
   | { ok: true; mediaId: string }

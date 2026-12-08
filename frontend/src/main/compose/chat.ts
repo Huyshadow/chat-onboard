@@ -9,7 +9,7 @@ import type { Logger } from '@platform/logger';
 import { createAuthClient } from '@chat/adapters/auth/auth-client';
 import { createDirectoryClient } from '@chat/adapters/directory/directory-client';
 import type { ChatServerAddress } from '@shared/domain/chat-session-domain';
-import { createTokenKeeper } from '@chat/application/token-keeper';
+import { createTokenKeeper } from '@chat/application/session/token-keeper';
 import { createDesktopAuth, type DesktopAuth } from '../application/desktop-auth';
 import { codeOf } from '../application/desktop-auth-ports';
 import { createRefreshStore } from '../adapters/auth/refresh-store';

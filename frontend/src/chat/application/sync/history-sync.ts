@@ -1,5 +1,5 @@
 import type { StoredMessage } from '@shared/domain/chat-domain';
-import type { Receipt } from './chat-engine';
+import type { Receipt } from '../engine/chat-engine';
 import type { SyncStorage } from './sync-storage';
 
 /** The server's history page (GET /history): at most 50, so a shorter page means nothing older is left. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createClientIdClock } from '../../src/renderer/features/chat/application/client-id';
+import { createClientIdClock } from '../../src/renderer/features/chat/application/send/client-id';
 
 describe('client id clock', () => {
   it('mints the current millisecond as a decimal string', () => {

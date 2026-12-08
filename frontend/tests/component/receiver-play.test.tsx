@@ -5,7 +5,7 @@ import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../.
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { ReactChip } from '../../src/renderer/features/chat/presentation/reactions/components/ReactChip';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
-import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
+import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
 import { ReceiveBudgetContext, createReceiveBudget } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
 import { ScrollGateContext, StartPacerContext, createScrollGate, createStartPacer, type ScrollGate, type StartPacer } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';

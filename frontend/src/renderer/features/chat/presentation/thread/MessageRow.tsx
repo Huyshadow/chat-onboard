@@ -3,7 +3,7 @@ import { AttachmentView } from '../attachments/AttachmentView';
 import { FramePicker } from '../reactions/components/FramePicker';
 import { ReactChip, type ReactFlash } from '../reactions/components/ReactChip';
 import type { UploadProgress } from '../utils/attachment-display';
-import type { MessageRef } from '@renderer/features/chat/application/page-reacts';
+import type { MessageRef } from '@renderer/features/chat/application/reactions/page-reacts';
 import type { ThreadMessage } from '../utils/thread-message';
 import { avatarInitial, clockTime, hueOf } from '../utils/model';
 import { bubbleStatus } from '../utils/send-status';

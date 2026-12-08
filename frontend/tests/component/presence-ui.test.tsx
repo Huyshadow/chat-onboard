@@ -9,7 +9,7 @@ import type { RailRow } from '../../src/renderer/features/chat/presentation/util
 import { WebChat } from '../../src/renderer/web/WebChat';
 import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';
 import type { WebAuthApi } from '../../src/renderer/features/chat/adapters/web/auth-api';
-import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
+import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
 import type { WebChatSnapshot } from '../../src/shared/web-chat';
 
 

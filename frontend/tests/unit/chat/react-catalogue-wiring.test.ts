@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactRecord } from '../../../src/shared/domain/chat-domain';
-import type { ReactCatalogue } from '../../../src/chat/application/react-catalogue';
+import type { ReactCatalogue } from '../../../src/chat/application/reactions/react-catalogue';
 import type { Engine } from '../../../src/chat/adapters/server/engine';
 import { wireReactCatalogue } from '../../../src/chat/react-catalogue';
 

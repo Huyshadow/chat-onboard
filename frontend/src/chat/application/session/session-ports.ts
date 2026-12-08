@@ -1,8 +1,8 @@
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
-import type { ReactUploads } from './react-uploads';
-import type { ReactCatalogue } from './react-catalogue';
+import type { ReactUploads } from '../reactions/react-uploads';
+import type { ReactCatalogue } from '../reactions/react-catalogue';
 import type { OutboxAttachment, ReactOpWire, ReactView } from '@shared/domain/chat-domain';
-import type { ChatEngine, PeerReceipts } from './chat-engine';
+import type { ChatEngine, PeerReceipts } from '../engine/chat-engine';
 
 export interface SessionIdentity {
   user: string;

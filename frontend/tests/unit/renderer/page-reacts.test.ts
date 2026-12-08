@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createPageReacts, type MessageRef, type PageReacts } from '../../../src/renderer/features/chat/application/page-reacts';
-import { pendingReactsKey, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
+import { createPageReacts, type MessageRef, type PageReacts } from '../../../src/renderer/features/chat/application/reactions/page-reacts';
+import { pendingReactsKey, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/reactions/pending-reacts';
 import type { ReactAck, ReactEvent, ReactOpWire, ReactView } from '../../../src/shared/domain/chat-domain';
 import type { ChatViewReacts } from '../../../src/shared/domain/chat-view';
 

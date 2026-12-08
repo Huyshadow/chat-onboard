@@ -1,6 +1,6 @@
 import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserChatAccess } from './chat-access';
-import { createPageSubmission, type PageMessage } from './message-submission';
+import { createPageSubmission, type PageMessage } from '../send/message-submission';
 
 export type BrowserAction =
   | { type: 'configure'; user: string }

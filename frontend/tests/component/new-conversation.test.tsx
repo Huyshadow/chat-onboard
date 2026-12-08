@@ -4,7 +4,7 @@ import { fail, fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, conv, desktopAccess, flush, signedIn } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 import { defaultGroupTitle, NewConversationDialog } from '../../src/renderer/features/chat/presentation/conversations/NewConversationDialog';
-import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
+import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
 
 
 beforeEach(() => {

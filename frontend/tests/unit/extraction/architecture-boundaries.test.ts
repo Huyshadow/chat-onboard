@@ -6,9 +6,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 // protect the codebase are the ones under test. Only the two boundary rules are inspected.
 const BOUNDARY_RULES = new Set(['no-restricted-imports', 'no-restricted-syntax']);
 
-const CHAT_APPLICATION = 'src/chat/application/web-session.ts';
+const CHAT_APPLICATION = 'src/chat/application/session/web-session.ts';
 const MAIN_APPLICATION = 'src/main/application/settings.ts';
-const RENDERER_APPLICATION = 'src/renderer/features/chat/application/conversation.ts';
+const RENDERER_APPLICATION = 'src/renderer/features/chat/application/history/conversation.ts';
 const PLAIN_SHARED = 'src/shared/domain/chat-view.ts';
 const SCHEMA = 'src/shared/web-chat.ts';
 
@@ -48,24 +48,27 @@ describe('chat application (src/chat/application)', () => {
   forbidden(CHAT_APPLICATION, 'a framework', `import { z } from 'zod';\nexport const a = z;`);
   forbidden(CHAT_APPLICATION, 'a Node builtin', `import { readFileSync } from 'node:fs';\nexport const a = readFileSync;`);
   forbidden(CHAT_APPLICATION, 'a type-only Node import', `import type { Buffer } from 'node:buffer';\nexport type A = Buffer;`);
-  forbidden(CHAT_APPLICATION, 'an adapter', `import { createChatClient } from '../client';\nexport const a = createChatClient;`);
-  forbidden(CHAT_APPLICATION, 'a type-only adapter import', `import type { ChatClient } from '../client';\nexport type A = ChatClient;`);
-  forbidden(CHAT_APPLICATION, 'another process application', `import type { SettingsPorts } from '../../main/application/settings-ports';\nexport type A = SettingsPorts;`);
-  forbidden(CHAT_APPLICATION, 'a schema module', `import type { WebChatSnapshot } from '../../shared/web-chat';\nexport type A = WebChatSnapshot;`);
-  forbidden(CHAT_APPLICATION, 'a path that escapes and re-enters', `import { createEngine } from '../application/engine';\nexport const a = createEngine;`);
-  forbidden(CHAT_APPLICATION, 'a path with an embedded escape', `import { x } from './nested/../../client';\nexport const a = x;`);
+  forbidden(CHAT_APPLICATION, 'an adapter', `import { createChatClient } from '../../client';\nexport const a = createChatClient;`);
+  forbidden(CHAT_APPLICATION, 'a type-only adapter import', `import type { ChatClient } from '../../client';\nexport type A = ChatClient;`);
+  forbidden(CHAT_APPLICATION, 'another process application', `import type { SettingsPorts } from '../../../main/application/settings-ports';\nexport type A = SettingsPorts;`);
+  forbidden(CHAT_APPLICATION, 'a schema module', `import type { WebChatSnapshot } from '../../../shared/web-chat';\nexport type A = WebChatSnapshot;`);
+  forbidden(CHAT_APPLICATION, 'a path that escapes and re-enters', `import { createEngine } from '../../application/engine/engine';\nexport const a = createEngine;`);
+  forbidden(CHAT_APPLICATION, 'a path with an embedded escape', `import { x } from './nested/../../../client';\nexport const a = x;`);
   forbidden(CHAT_APPLICATION, 'a dynamic import', `export const load = () => import('node:fs');`);
   forbidden(CHAT_APPLICATION, 'a dynamic import of an allowed path', `export const load = () => import('./engine');`);
-  forbidden(CHAT_APPLICATION, 'an import type expression', `export type A = import('../client').ChatClient;`);
-  forbidden(CHAT_APPLICATION, 'a star re-export of an adapter', `export * from '../client';`);
+  forbidden(CHAT_APPLICATION, 'an import type expression', `export type A = import('../../client').ChatClient;`);
+  forbidden(CHAT_APPLICATION, 'a star re-export of an adapter', `export * from '../../client';`);
   forbidden(CHAT_APPLICATION, 'a named re-export of a framework', `export { useState } from 'react';`);
-  forbidden(CHAT_APPLICATION, 'a type re-export of an adapter', `export type { ChatClient } from '../client';`);
-  forbidden(CHAT_APPLICATION, 'a plain module of another process', `import type { DesktopChatStatus } from '../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
+  forbidden(CHAT_APPLICATION, 'a type re-export of an adapter', `export type { ChatClient } from '../../client';`);
+  forbidden(CHAT_APPLICATION, 'a plain module of another process', `import type { DesktopChatStatus } from '../../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
+  allowed(CHAT_APPLICATION, 'a module in another feature folder', `import { createEngine } from '../engine/engine';\nexport const a = createEngine;`);
+  forbidden(CHAT_APPLICATION, 'a feature path that climbs out', `import { x } from '../engine/../../client';\nexport const a = x;`);
+  forbidden(MAIN_APPLICATION, 'a root module reaching out of the application', `import { x } from '../adapters/app/x';\nexport const a = x;`);
   allowed(CHAT_APPLICATION, 'a sibling application module', `import { createEngine } from './engine';\nexport const a = createEngine;`);
   allowed(CHAT_APPLICATION, 'a type-only sibling import', `import type { ChatEngine } from './chat-engine';\nexport type A = ChatEngine;`);
   allowed(CHAT_APPLICATION, 'a sibling type re-export', `export type { ChatEngine } from './chat-engine';`);
-  allowed(CHAT_APPLICATION, 'the chat domain', `import type { StoredMessage } from '../../shared/domain/chat-domain';\nexport type A = StoredMessage;`);
-  allowed(CHAT_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
+  allowed(CHAT_APPLICATION, 'the chat domain', `import type { StoredMessage } from '../../../shared/domain/chat-domain';\nexport type A = StoredMessage;`);
+  allowed(CHAT_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
 });
 
 describe('chat adapters (src/chat/adapters)', () => {
@@ -76,10 +79,10 @@ describe('chat adapters (src/chat/adapters)', () => {
   forbidden(adapter, 'the main process', `import type { ChatHost } from '../../../main/chat/chat-host';\nexport type A = ChatHost;`);
   forbidden(adapter, 'the renderer', `import { x } from '../../../renderer/lib/errors';\nexport const a = x;`);
   forbidden(adapter, 'the database worker', `import { openDatabase } from '../../../db/database';\nexport const a = openDatabase;`);
-  allowed(adapter, 'the chat application', `import { createEngine } from '../../application/engine';\nexport const a = createEngine;`);
+  allowed(adapter, 'the chat application', `import { createEngine } from '../../application/engine/engine';\nexport const a = createEngine;`);
   allowed(adapter, 'the plain chat values', `import type { StoredMessage } from '../../../shared/domain/chat-domain';\nexport type A = StoredMessage;`);
   allowed(adapter, 'a sibling adapter', `import { encodeFrame } from '../server/frame';\nexport const a = encodeFrame;`);
-  forbidden(CHAT_APPLICATION, 'an adapter folder', `import { createChatClient } from '../adapters/server/client';\nexport const a = createChatClient;`);
+  forbidden(CHAT_APPLICATION, 'an adapter folder', `import { createChatClient } from '../../adapters/server/client';\nexport const a = createChatClient;`);
 });
 
 describe('db adapters (src/db/adapters)', () => {
@@ -118,11 +121,11 @@ describe('renderer chat adapters (src/renderer/features/chat/adapters)', () => {
   forbidden(adapter, 'the preload script', `import '../../../../../preload/preload';`);
   forbidden(adapter, 'Electron', `import { ipcRenderer } from 'electron';\nexport const a = ipcRenderer;`);
   forbidden(adapter, 'a Node builtin', `import { readFileSync } from 'node:fs';\nexport const a = readFileSync;`);
-  allowed(adapter, 'the renderer chat application', `import type { DraftStore } from '../../application/drafts';\nexport type A = DraftStore;`);
+  allowed(adapter, 'the renderer chat application', `import type { DraftStore } from '../../application/history/drafts';\nexport type A = DraftStore;`);
   allowed(adapter, 'the plain shared values', `import { foldTerm } from '../../../../../shared/text/fold';\nexport const a = foldTerm;`);
   allowed(adapter, 'an adapter in another folder', `import { createBrowserChatAccess } from '../web/chat-access';\nexport const a = createBrowserChatAccess;`);
   allowed(adapter, 'a renderer library module', `import { trustedWorkerUrl } from '../../../../lib/trusted-worker';\nexport const a = trustedWorkerUrl;`);
-  forbidden(RENDERER_APPLICATION, 'an adapter folder', `import { createDesktopChatAccess } from '../adapters/desktop/desktop-chat-access';\nexport const a = createDesktopChatAccess;`);
+  forbidden(RENDERER_APPLICATION, 'an adapter folder', `import { createDesktopChatAccess } from '../../adapters/desktop/desktop-chat-access';\nexport const a = createDesktopChatAccess;`);
 });
 
 describe('desktop application (src/main/application)', () => {
@@ -142,17 +145,18 @@ describe('desktop application (src/main/application)', () => {
 describe('renderer application (src/renderer/features/chat/application)', () => {
   forbidden(RENDERER_APPLICATION, 'React', `import { useState } from 'react';\nexport const a = useState;`);
   forbidden(RENDERER_APPLICATION, 'a Node builtin', `import path from 'node:path';\nexport const a = path;`);
-  forbidden(RENDERER_APPLICATION, 'the desktop global', `import { desktop } from '../../../lib/desktop';\nexport const a = desktop;`);
-  forbidden(RENDERER_APPLICATION, 'a view helper', `import { rowKey } from '../utils/model';\nexport const a = rowKey;`);
-  forbidden(RENDERER_APPLICATION, 'an IPC schema', `import type { ChatMessage } from '../../../../shared/ipc/channels/chat';\nexport type A = ChatMessage;`);
-  forbidden(RENDERER_APPLICATION, 'a web schema module', `import type { WebChatSnapshot } from '../../../../shared/web-chat';\nexport type A = WebChatSnapshot;`);
+  forbidden(RENDERER_APPLICATION, 'the desktop global', `import { desktop } from '../../../../lib/desktop';\nexport const a = desktop;`);
+  forbidden(RENDERER_APPLICATION, 'a view helper', `import { rowKey } from '../../utils/model';\nexport const a = rowKey;`);
+  forbidden(RENDERER_APPLICATION, 'an IPC schema', `import type { ChatMessage } from '../../../../../shared/ipc/channels/chat';\nexport type A = ChatMessage;`);
+  forbidden(RENDERER_APPLICATION, 'a web schema module', `import type { WebChatSnapshot } from '../../../../../shared/web-chat';\nexport type A = WebChatSnapshot;`);
   forbidden(RENDERER_APPLICATION, 'a dynamic import', `export const load = () => import('./history-model');`);
-  forbidden(RENDERER_APPLICATION, 'a re-export of a hook', `export { useDraft } from '../hooks/useDraft';`);
-  forbidden(RENDERER_APPLICATION, 'a path with an embedded escape', `import { x } from './sub/../../utils/model';\nexport const a = x;`);
-  forbidden(RENDERER_APPLICATION, 'the desktop session domain', `import type { DesktopChatStatus } from '../../../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
+  forbidden(RENDERER_APPLICATION, 'a re-export of a hook', `export { useDraft } from '../../hooks/useDraft';`);
+  forbidden(RENDERER_APPLICATION, 'a path with an embedded escape', `import { x } from './sub/../../../utils/model';\nexport const a = x;`);
+  forbidden(RENDERER_APPLICATION, 'the desktop session domain', `import type { DesktopChatStatus } from '../../../../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
+  allowed(RENDERER_APPLICATION, 'a module in another feature folder', `import type { ChatAccess } from '../access/chat-access';\nexport type A = ChatAccess;`);
   allowed(RENDERER_APPLICATION, 'a sibling module', `import type { ViewMessage } from './history-model';\nexport type A = ViewMessage;`);
   allowed(RENDERER_APPLICATION, 'a sibling type re-export', `export type { ViewMessage } from './history-model';`);
-  allowed(RENDERER_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
+  allowed(RENDERER_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../../../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
 });
 
 describe('plain shared values and schemas', () => {
@@ -182,7 +186,7 @@ describe('path aliases preserve architecture boundaries', () => {
   forbidden('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased presentation module', `import '@renderer/features/chat/presentation/hooks/useDraft';`);
   forbidden('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased renderer entry', `import '@renderer/main';`);
   forbidden('src/shared/web-chat.ts', 'an aliased platform module from shared', `import '@platform/logger';`);
-  forbidden('src/platform/logger.ts', 'an aliased chat module from platform', `import '@chat/application/engine';`);
-  allowed('src/chat/adapters/server/client.ts', 'an aliased chat application', `import '@chat/application/engine';`);
+  forbidden('src/platform/logger.ts', 'an aliased chat module from platform', `import '@chat/application/engine/engine';`);
+  allowed('src/chat/adapters/server/client.ts', 'an aliased chat application', `import '@chat/application/engine/engine';`);
   allowed('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased renderer library', `import '@renderer/lib/trusted-worker';`);
 });

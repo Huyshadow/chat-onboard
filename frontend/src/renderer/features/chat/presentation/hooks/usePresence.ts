@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { DirectoryPort } from '@renderer/features/chat/application/directory-port';
+import type { DirectoryPort } from '@renderer/features/chat/application/directory/directory-port';
 
 /** How often the answer is refreshed. The registry's TTL is 30 s, so a person who goes away shows as offline within ~30 s plus one poll. */
 export const PRESENCE_POLL_MS = 20_000;

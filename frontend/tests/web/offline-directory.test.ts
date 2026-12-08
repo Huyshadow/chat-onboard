@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ConversationTitle, DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
-import { withOfflineTitles, type TitleCache } from '../../src/renderer/features/chat/application/offline-directory';
+import type { ConversationTitle, DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
+import { withOfflineTitles, type TitleCache } from '../../src/renderer/features/chat/application/directory/offline-directory';
 
 const titles: ConversationTitle[] = [
   { convId: 1, kind: 'direct', title: null, peer: 'Bob', memberCount: 2 },

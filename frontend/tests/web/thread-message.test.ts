@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatViewMessage } from '../../src/shared/domain/chat-view';
-import type { ViewMessage } from '../../src/renderer/features/chat/application/history-model';
+import type { ViewMessage } from '../../src/renderer/features/chat/application/history/history-model';
 import { continuesGroup, GROUP_GAP_MS, rowKey } from '../../src/renderer/features/chat/presentation/utils/model';
 import { fromChatViewMessage, fromViewMessage, keepSame, keepUnchanged, type ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
 

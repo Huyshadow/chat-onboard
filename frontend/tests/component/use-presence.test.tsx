@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
+import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
 import { PRESENCE_CHUNK, PRESENCE_POLL_MS, usePresence } from '../../src/renderer/features/chat/presentation/hooks/usePresence';
 
 const ok = (online: string[]) => ({ ok: true as const, data: { online } });

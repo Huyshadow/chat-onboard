@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConversationTitle } from '@shared/ipc/channels/chat';
-import type { DirectoryPort } from '@renderer/features/chat/application/directory-port';
+import type { DirectoryPort } from '@renderer/features/chat/application/directory/directory-port';
 
 /** What to call each conversation, from the account service. They are not in the chat process's own list: it knows a
  * conversation from its messages, and a new one has none. A failed load keeps the last answer, so a row never goes back

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { PendingOp } from '../../../src/renderer/features/chat/application/pending-reacts';
-import { mergePending } from '../../../src/renderer/features/chat/application/react-merge-ops';
+import type { PendingOp } from '../../../src/renderer/features/chat/application/reactions/pending-reacts';
+import { mergePending } from '../../../src/renderer/features/chat/application/reactions/react-merge-ops';
 
 // The merge note of the sender lane (A3): what is sent is the shortest list that ends in the same state. `mine` is what
 // I already have on the message: the local DB, the ACKed ops and the ops in flight.

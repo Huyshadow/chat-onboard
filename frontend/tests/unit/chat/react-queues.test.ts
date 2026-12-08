@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createReactQueues, REACT_BACKGROUND_GAP_MS } from '../../../src/chat/application/react-queues';
+import { createReactQueues, REACT_BACKGROUND_GAP_MS } from '../../../src/chat/application/reactions/react-queues';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 // The two pull queues (spec §6 queues): priority work runs at once and blocks the resend; background work is one job at a time,

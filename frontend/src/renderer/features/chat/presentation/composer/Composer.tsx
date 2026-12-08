@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import type { DesktopRendererAccess, DesktopSendResult } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
-import type { PageMessage } from '@renderer/features/chat/application/message-submission';
+import type { PageMessage } from '@renderer/features/chat/application/send/message-submission';
 import { composerHint } from '../utils/attachment-display';
-import type { LocalSends } from '@renderer/features/chat/application/conversation';
+import type { LocalSends } from '@renderer/features/chat/application/history/conversation';
 import { chatMessageFor } from '../utils/ui-copy';
 import { toastFor, type Toast } from '../utils/send-status';
 import { useDraft } from '../hooks/useDraft';

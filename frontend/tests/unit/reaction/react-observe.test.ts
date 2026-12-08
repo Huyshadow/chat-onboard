@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createObserver, makeEvent, noopObserver, observeFromEnv, observeFromSearch, stripObserveEnv, type ObserveEvent } from '../../../src/shared/observe/event';
-import { createReactObserver } from '../../../src/chat/application/react-observe';
+import { createReactObserver } from '../../../src/chat/application/reactions/react-observe';
 import { createLogger } from '../../../src/platform/logger';
 import { FromWorker, ToWorker } from '../../../src/shared/web-worker-protocol';
 import { ReactEventWire } from '../../../src/shared/ipc/channels/chat';
