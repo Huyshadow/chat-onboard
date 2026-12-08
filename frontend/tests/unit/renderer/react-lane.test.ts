@@ -271,9 +271,9 @@ describe('sender lane: ACK', () => {
     expect(t.lane.state('r1')).toBe('A6');
   });
 
-  it('ACK OK removes ops from pending and keeps the overlay until the message has applied the ACK seq (reaction_rev >= seq)', () => {
+  it('ACK OK keeps the op in pending with its seq and keeps the overlay until the message has applied the ACK seq (reaction_rev >= seq)', () => {
     t.lane.onAck(ok(1, ['r1'], 5));
-    expect(t.pending.load(t.clock.now())).toEqual([]);
+    expect(t.pending.load(t.clock.now())).toMatchObject([{ clientReactId: 'r1', ackSeq: 5 }]);
     expect(t.lane.overlay(1, 100)).toEqual([{ reactKey: '❤️', op: 'add', delta: 1 }]);
     expect(t.lane.state('r1')).toBe('A8');
     t.lane.observed(1, 100, 4);
@@ -283,6 +283,7 @@ describe('sender lane: ACK', () => {
     expect(t.lane.overlay(1, 100)).toEqual([]);
     expect(t.changed).toEqual([1]);
     expect(t.lane.state('r1')).toBe('A0');
+    expect(t.pending.load(t.clock.now())).toEqual([]);
   });
 
   it('the overlay stays while the page reads another message, or the same message below the seq', () => {
@@ -293,12 +294,34 @@ describe('sender lane: ACK', () => {
     expect(t.lane.overlay(1, 100)).toHaveLength(1);
   });
 
-  it('an overlay no page read ever clears is not drawn for ever', () => {
+  it('an ACKed tap the store never reads (its pull keeps failing) stays drawn: no timer rolls it back', () => {
     t.lane.onAck(ok(1, ['r1'], 5));
-    t.clock.advance(4_999);
-    expect(t.lane.overlay(1, 100)).toHaveLength(1);
-    t.clock.advance(1);
-    expect(t.lane.overlay(1, 100)).toEqual([]);
+    t.clock.advance(60 * 60_000);
+    expect(t.lane.overlay(1, 100)).toEqual([{ reactKey: '❤️', op: 'add', delta: 1 }]);
+    expect(t.lane.state('r1')).toBe('A8');
+  });
+
+  it('an ACKed tap survives a restart: drawn as +1 at once, never resent, gone when the store reads its seq', async () => {
+    t.lane.onAck(ok(1, ['r1'], 5));
+    const again = setup({}, t.pending.load(t.clock.now()));
+    again.lane.hydrate();
+    expect(again.lane.state('r1')).toBe('A8');
+    expect(again.lane.overlay(1, 100)).toEqual([{ reactKey: '❤️', op: 'add', delta: 1 }]);
+    expect(again.lane.sendingMark(1, 100)).toBe(false);
+    await again.lane.onAppStart();
+    again.clock.advance(10_000);
+    expect(again.sent).toEqual([]);
+    again.lane.observed(1, 100, 5);
+    expect(again.lane.overlay(1, 100)).toEqual([]);
+    expect(again.pending.load(again.clock.now())).toEqual([]);
+  });
+
+  it('an ACKed tap older than 1 day is not restored', () => {
+    t.lane.onAck(ok(1, ['r1'], 5));
+    const saved = t.pending.load(t.clock.now()).map((p) => ({ ...p, at: p.at - PENDING_REACT_TTL_MS - 1 }));
+    const again = setup({}, saved);
+    again.lane.hydrate();
+    expect(again.lane.overlay(1, 100)).toEqual([]);
   });
 
   it('an ACK after the page already read the message past its seq clears the overlay at that read (the pull got there first)', () => {
@@ -500,6 +523,8 @@ describe('sender lane: disconnect, reconnect, app start', () => {
     t.lane.onDisconnect();
     await t.lane.onReconnect();
     t.lane.onAck(ok(1, ['r1'], 2));
+    expect(t.lane.state('r1')).toBe('A8');
+    t.lane.observed(1, 100, 2);
     expect(t.pending.load(t.clock.now())).toEqual([]);
   });
 
@@ -521,6 +546,7 @@ describe('sender lane: disconnect, reconnect, app start', () => {
     expect(t.lane.sendingMark(1, 100)).toBe(true);
     t.lane.onAck(ok(1, ['old1', 'old2'], 4));
     expect(t.lane.sendingMark(1, 100)).toBe(false);
+    t.lane.observed(1, 100, 5);
     expect(t.pending.load(t.clock.now())).toEqual([]);
   });
 

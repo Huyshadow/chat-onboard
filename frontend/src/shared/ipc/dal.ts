@@ -153,10 +153,14 @@ export const dalMarkReactionPlayed = dalChannel('dal:markReactionPlayed',
 const AppliedReactWire = z
   .object({ conv: ConvId, serverId: z.number().int().positive(), rev: Revision, added: z.array(z.string().min(1).max(64)).max(MAX_REACT_ROWS), mismatch: z.number().int().positive().optional() })
   .strict() satisfies z.ZodType<DomainAppliedReact>;
-/** One page of the react log (a chat's rows after its cursor): the rows of GET /reacts/log. */
+/**
+ * One page of the react log (a chat's rows after its cursor): the rows of GET /reacts/log. `key` may be "": a clear-all that removed
+ * nothing is one row with no react (amount 0). The store's checkLogRow refuses "" on any other row; refusing it here refused the whole
+ * page, and the chat's cursor never got past it.
+ */
 const LogRowWire = z
   .object({
-    seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), msg: z.number().int().positive(), user: UserId, key: z.string().min(1).max(64),
+    seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), msg: z.number().int().positive(), user: UserId, key: z.string().max(64),
     op: z.enum(['add', 'clear']), amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), at: z.string().max(64),
   })
   .strict();
