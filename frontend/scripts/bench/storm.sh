@@ -8,7 +8,7 @@
 #   pnpm bench:storm                          24 own messages, 12 devices x 15 Hz = 180 reactions a second, 3 runs a side
 #   BENCH_STORM_TARGETS=12 STORM_REPEATS=1    the first, smaller storm
 #   BENCH_STORM_HZ=19 pnpm bench:storm        the most the CS lets one device send (20/s)
-#   STORM_CLIENTS="web desktop"               which clients (OKR_CLIENT); default web then the desktop app
+#   STORM_CLIENTS="web desktop"               which clients (OKR_CLIENT); they alternate within each repeat
 #   STORM_COMPARE=cooldown                    before = no rest between a pill's plays, after = 2 s (REACTION_RECEIVE_COOLDOWN_MS),
 #                                             both with the new receive rules and a fixed pool; results in .run/bench/storm-cooldown
 #   STORM_COMPARE=workers                     before = a fixed pool of 2 workers, after = adaptive up to 4 (REACTION_WORKERS_MAX),
@@ -27,8 +27,8 @@
 #                                             scroll = cycles of fast flings (3000 px/s) that take the flooded messages off
 #                                             screen and back, a slow reading scroll (400 px/s), a short bounce and a rest.
 #                                             Each run writes storm-<client>-<scenario>-<side>-r<n>.
-#   STORM_WEB_HEADED=1                        web runs open a visible Chromium window that fills the screen (to watch or demo a run),
-#                                             like the desktop app's window; 0 = headless with a page tall enough for every message
+#   STORM_WEB_HEADED=0|1                      default 1: web runs open a visible Chromium window that fills the screen, like the
+#                                             desktop app's window; 0 = headless with a page tall enough for every message
 #   STORM_SIDES=after                         run only these sides (default "before after"); after = today's defaults, for a quick demo
 #   STORM_RESUME=1                            keep runs that already have an ok result (finish a stopped bench)
 #   At the end the HTML report of every storm run in .run/bench (storm-report.mjs) is written to .run/bench/storm-report.html;
@@ -57,13 +57,15 @@ scenarios=${STORM_SCENARIOS:-${BENCH_SCENARIO:-idle}}
 bash scripts/test-live.sh up
 status=0
 built=0
-for client in $clients; do
-export OKR_CLIENT=$client
-# Web: a visible window to watch (HEADED=1, see drive.ts) when STORM_WEB_HEADED=1; the desktop app always shows its window.
-if [ "$client" = web ] && [ "${STORM_WEB_HEADED:-0}" = 1 ]; then export HEADED=1; else unset HEADED; fi
+# Clients alternate inside each repeat (web before, web after, desktop before, desktop after, then the next repeat), so both
+# show on screen within the first runs and a busy stretch of the machine hits both alike.
 for scenario in $scenarios; do
 export BENCH_SCENARIO=$scenario
 for ((r = 1; r <= repeats; r++)); do
+for client in $clients; do
+export OKR_CLIENT=$client
+# Web: a visible window that fills the screen (HEADED=1, see drive.ts) unless STORM_WEB_HEADED=0; the desktop app always shows its window.
+if [ "$client" = web ] && [ "${STORM_WEB_HEADED:-1}" = 1 ]; then export HEADED=1; else unset HEADED; fi
   for side in ${STORM_SIDES:-before after}; do
     # The receive rules of this branch are on unless a side turns them off (the default modes measure other things with them on).
     export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1 REACTION_START_STAGGER_MS=80
