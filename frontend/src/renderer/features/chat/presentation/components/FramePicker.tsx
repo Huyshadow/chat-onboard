@@ -9,8 +9,7 @@ import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { useReceiveBudget } from '../reactions/receive-budget';
 import { playableAt, restMs, useScrollGate, useStartPacer } from '../reactions/receive-rules';
-import { useReactionRenderer } from '../reactions/renderer-context';
-import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
+import { useReactionConfig, useReactionRenderer } from '../reactions/renderer-context';
 
 /**
  * The six seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
@@ -102,7 +101,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const reactKey = unplayed?.reactKey ?? null;
   const big = unplayed?.effect === 'big';
   const at = unplayed?.at;
-  const config = ReactionRendererFactory.config();
+  const config = useReactionConfig();
   const { receivePlay, receiveCooldownMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
   const gate = useScrollGate(config.scrollSpeedLimitPxS);
   const pacer = useStartPacer(config.startStaggerMs);
@@ -188,7 +187,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
  * arrive while the pill rests. Not on the first draw, and not when it shrinks; prefers-reduced-motion turns the bump off in CSS.
  */
 function useCountBump(total: number): number {
-  const { countBump } = ReactionRendererFactory.config();
+  const { countBump } = useReactionConfig();
   const [bump, setBump] = useState(0);
   const last = useRef(total);
   useEffect(() => {

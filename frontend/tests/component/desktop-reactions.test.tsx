@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, createFakeCache, msg, openConversation, page, rows, signedIn, type FakeCache } from './chat-fixtures';
@@ -6,7 +6,7 @@ import { createDesktopChatAccess } from '../../src/renderer/features/chat/adapte
 import { pendingReactsKey } from '../../src/renderer/features/chat/application/pending-reacts';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
 import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/components/FramePicker';
-import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 
 const env = vi.hoisted(() => ({ cache: null as FakeCache | null }));
@@ -40,7 +40,7 @@ describe('multi-react on the desktop', () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1), msg(2, { seq: null, clientMsgId: '1700000000002', mine: true, sender: 'bob', state: 'pending' })]));
     api.chat.reactBatch.mockResolvedValue(ok({ sent: true }));
-    render(<ChatPanel access={access()} />);
+    renderWithReactions(<ChatPanel access={access()} />);
     await openConversation(1);
     const [sent, pending] = rows();
     expect(within(pending!).getByRole('button', { name: 'React to message' })).toBeTruthy();
@@ -59,7 +59,7 @@ describe('multi-react on the desktop', () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1, { reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }], pending: false, failed: false }, reactionRev: 4 })]));
     api.chat.reactBatch.mockResolvedValue(ok({ sent: true }));
-    render(<ChatPanel access={access()} />);
+    renderWithReactions(<ChatPanel access={access()} />);
     await openConversation(1);
     expect(chip()?.textContent).toBe('2');
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
@@ -91,7 +91,7 @@ describe('multi-react on the desktop', () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1, { reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }], pending: false, failed: false }, reactionRev: 4 })]));
     api.chat.reactBatch.mockResolvedValue(ok({ sent: true }));
-    render(<ChatPanel access={access()} />);
+    renderWithReactions(<ChatPanel access={access()} />);
     await openConversation(1);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
     fireEvent.click(screen.getByRole('menuitem', { name: HEART.label }));
@@ -108,7 +108,7 @@ describe('multi-react on the desktop', () => {
     localStorage.setItem(KEY, JSON.stringify([{ clientReactId: 'old-1', conv: 1, serverId: 1, emoji: 'heart', op: 'add', at: Date.now() - 60_000, seq: 1 }]));
     api.chat.messages.mockResolvedValue(page([msg(1, { reacts: { rows: [{ userId: 'alice', reactKey: 'heart', count: 2 }], pending: false, failed: false }, reactionRev: 4 })]));
     api.chat.reactBatch.mockResolvedValue(ok({ sent: true }));
-    render(<ChatPanel access={access()} />);
+    renderWithReactions(<ChatPanel access={access()} />);
     await openConversation(1);
     expect(chip()?.textContent).toBe('2');
     expect(screen.queryByText(/sending/)).toBeNull();
@@ -119,7 +119,7 @@ describe('multi-react on the desktop', () => {
 
   it('my message\'s unplayed tap is marked played through the chat process once its pill is seen', async () => {
     // Rev 5 follows rev 4 at once here; the rest between a pill's received plays has its own tests (receiver-play).
-    ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0 });
+    setReactionConfig({ ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0 });
     // Every pill is fully on screen, and the window is visible and focused.
     vi.stubGlobal('IntersectionObserver', class {
       constructor(private readonly cb: IntersectionObserverCallback) {}
@@ -136,7 +136,7 @@ describe('multi-react on the desktop', () => {
         msg(2, { reacts: { rows: [{ userId: 'carol', reactKey: 'heart', count: 1 }], pending: false, failed: false }, reactionRev: 2 }),
       ]));
       api.chat.markReactionPlayed.mockResolvedValue(ok({ played: true }));
-      render(<ChatPanel access={access()} />);
+      renderWithReactions(<ChatPanel access={access()} />);
       await openConversation(1);
       // Someone else's message with an unplayed tap is not mine to play.
       act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 2, 2)));
@@ -151,7 +151,7 @@ describe('multi-react on the desktop', () => {
       await act(async () => undefined);
       expect(screen.queryByRole('alert')).toBeNull();
     } finally {
-      ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
+      setReactionConfig(DEFAULT_REACTION_CONFIG);
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
     }

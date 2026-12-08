@@ -1,10 +1,8 @@
-import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererKind, RendererOptions, RendererStats } from './renderer';
+import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type ReactionRenderer, type RendererKind, type RendererOptions, type RendererStats } from './renderer';
 
 // The bookkeeping every benchmark renderer shares with ThorvgWorkerRenderer (renderer benchmark spec, "All renderers keep the
 // existing contract"): at most 40 small plays, one big group at a time, `play()` never throws, `done` never rejects, a failure
 // counted every time and logged once per reason. A subclass only starts a play and reports its frames through the context.
-
-export const SMALL_CAP = 40;
 
 /** What a subclass hands back for a started play. `stop` tears its surface down; nothing may be drawn after it. */
 export interface Running {
@@ -39,13 +37,12 @@ interface Book {
   resolve(result: PlayResult): void;
 }
 
-const harness = () => (globalThis as { __REACTION_LOAD_E2E__?: boolean }).__REACTION_LOAD_E2E__ === true;
-
 export abstract class PlayBook implements ReactionRenderer {
   abstract readonly kind: RendererKind;
   protected readonly reducedMotion: () => boolean;
   protected readonly dpr: () => number;
   protected readonly log: (event: string, f?: object) => void;
+  private readonly harness: boolean;
   private readonly books = new Map<number, Book>();
   private readonly logged = new Set<string>();
   private lastId = 0;
@@ -57,6 +54,7 @@ export abstract class PlayBook implements ReactionRenderer {
     this.reducedMotion = opts.reducedMotion ?? (() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
     this.dpr = opts.dpr ?? (() => globalThis.devicePixelRatio || 1);
     this.log = opts.log ?? ((event, f) => console.warn(event, f));
+    this.harness = opts.harness ?? false;
   }
 
   /** Start drawing `r`; throw (or call ctx.failed) when it cannot. */
@@ -78,7 +76,7 @@ export abstract class PlayBook implements ReactionRenderer {
     const done = new Promise<PlayResult>((res) => { resolve = res; });
     const book: Book = {
       id, size: r.size, group: r.group, running: null, frames: 0, firstAt: null, lastAt: null, maxGapMs: 0,
-      frameTimes: harness() ? [] : null, resolve,
+      frameTimes: this.harness ? [] : null, resolve,
     };
     this.books.set(id, book);
     const live = () => this.books.get(id) === book;

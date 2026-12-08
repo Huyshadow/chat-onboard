@@ -81,8 +81,9 @@ describe('thorvg-main', () => {
 
 describe('REACTION_WORKERS', () => {
   it('workers 0 makes thorvg-worker draw on the main thread (thorvg-main)', () => {
-    expect(ReactionRendererFactory.create('thorvg-worker', { workers: 0 }).kind).toBe('thorvg-main');
-    expect(ReactionRendererFactory.create('thorvg-main').kind).toBe('thorvg-main');
+    const factory = new ReactionRendererFactory();
+    expect(factory.create('thorvg-worker', { workers: 0 }).kind).toBe('thorvg-main');
+    expect(factory.create('thorvg-main').kind).toBe('thorvg-main');
   });
 
   it('workers 5 starts up to five workers, lazily', () => {

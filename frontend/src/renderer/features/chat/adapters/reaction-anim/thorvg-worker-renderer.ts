@@ -2,7 +2,7 @@ import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
 import { MAX_REACT_STILL_BYTES } from '@shared/limits';
 import type { WorkerPort } from './in-page-port';
 import { WorkerReply, type WorkerRequest } from './protocol';
-import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererOptions, RendererStats } from './renderer';
+import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type ReactionRenderer, type RendererOptions, type RendererStats } from './renderer';
 // `?worker&url`, as in search-client.ts: the only syntax Vite bundles a worker for that still lets the URL go
 // through the Trusted Types policy before `new Worker()`.
 import animationWorkerUrl from './reaction-lottie.worker.ts?worker&url';
@@ -44,7 +44,6 @@ export async function renderLottieStill(file: File, signal: AbortSignal): Promis
   return new File([png], file.name.replace(/\.json$/i, '') + '.png', { type: 'image/png' });
 }
 
-const SMALL_CAP = 40;
 /** Adaptive pool (maxWorkers above poolSize): a worker is added when every running one carries this many plays' worth of load. */
 export const WORKER_GROW_AT = 8;
 /** A big play (long press, 160 px) weighs this many small ones. */

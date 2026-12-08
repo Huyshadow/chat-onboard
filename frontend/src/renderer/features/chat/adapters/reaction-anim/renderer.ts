@@ -1,5 +1,5 @@
 // One interface for every way of drawing a reaction animation. ThorVG in a worker is the default; others (a CSS
-// renderer, for benchmarking) are classes behind the same interface, made by `ReactionRendererFactory`, so a
+// renderer, for benchmarking) are classes behind the same interface, made by a `ReactionRendererFactory`, so a
 // renderer can be swapped without touching the components.
 
 import type { RendererKind } from '@shared/reaction-config';
@@ -53,6 +53,9 @@ export interface RendererStats {
   busy?: number;
 }
 
+/** At most this many small plays run at once in any renderer; a play past it is refused (null). */
+export const SMALL_CAP = 40;
+
 export interface ReactionRenderer {
   readonly kind: RendererKind;
   /** null = not played (reduced motion, cap reached, renderer unavailable): show the static image. Never throws. */
@@ -69,4 +72,6 @@ export interface RendererOptions {
   workers?: number;
   /** REACTION_WORKERS_MAX: above `workers`, the pool grows under a wave of plays up to this many and shrinks when idle. */
   maxWorkers?: number;
+  /** The load/bench harness (window.__REACTION_LOAD_E2E__, read by the page entry): main-thread renderers record each frame's time in `PlayResult.frameTimes`. */
+  harness?: boolean;
 }

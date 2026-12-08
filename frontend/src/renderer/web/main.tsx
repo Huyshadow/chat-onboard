@@ -10,21 +10,25 @@ import { createRespawningWorker } from '../features/chat/adapters/web/respawning
 import { withOfflineTitles } from '../features/chat/application/offline-directory';
 import { ReactionRendererFactory } from '../features/chat/adapters/reaction-anim/renderer-factory';
 import { loadBenchRenderers } from '../features/chat/presentation/reactions/register-renderers';
-import { reactionConfigOf } from '@shared/reaction-config';
+import { ReactionFactoryContext } from '../features/chat/presentation/reactions/renderer-context';
+import { DEFAULT_REACTION_CONFIG, reactionConfigOf } from '@shared/reaction-config';
 
 // REACTION_* from the web server (frontend/.env), before anything can make the page's reaction renderer. A failed fetch
 // keeps the default; the chat worker fetches /api/config itself for the servers.
+let reactionConfig = DEFAULT_REACTION_CONFIG;
 try {
   const config = await (await fetch('/api/config', { cache: 'no-store' })).json() as { reaction?: unknown };
-  ReactionRendererFactory.configure(reactionConfigOf(config.reaction));
+  reactionConfig = reactionConfigOf(config.reaction);
 } catch {
   // default config
 }
-await loadBenchRenderers();
+// The load/bench harness flag: main-thread renderers then record each frame's time.
+const reactions = new ReactionRendererFactory(reactionConfig, { harness: window.__REACTION_LOAD_E2E__ === true });
+await loadBenchRenderers(reactions);
 
 // The reaction animation load seam (spec 5.7): only a page the load e2e opened carries the flag.
 if (window.__REACTION_LOAD_E2E__) {
-  void import('../features/chat/presentation/reactions/load-bench').then(({ startReactionLoadBench }) => startReactionLoadBench());
+  void import('../features/chat/presentation/reactions/load-bench').then(({ startReactionLoadBench }) => startReactionLoadBench(reactions));
 }
 
 const root = createRoot(document.getElementById('root')!);
@@ -33,4 +37,4 @@ const worker = createRespawningWorker(() => new Worker(new URL('../../chat/web/c
   respawned: () => api.reattach(),
 });
 const api = createWorkerChatApi(worker);
-root.render(<WorkerGate api={api}><WebChat access={createBrowserChatAccess(api)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate>);
+root.render(<ReactionFactoryContext.Provider value={reactions}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate></ReactionFactoryContext.Provider>);

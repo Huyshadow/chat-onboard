@@ -19,6 +19,6 @@ const poolSize = (opts: RendererOptions) => Math.max(1, opts.workers ?? 2);
 export const lottieWorkerRenderer = (opts: RendererOptions) =>
   new ThorvgWorkerRenderer({ ...opts, kind: 'lottie-worker', poolSize: poolSize(opts), makeWorker: start(lottieWebWorkerUrl) });
 export const rawMainRenderer = (opts: RendererOptions) =>
-  new ThorvgWorkerRenderer({ ...opts, kind: 'raw-main', poolSize: 1, makeWorker: () => createInPagePort({ create: (config) => new RawLottie(config) }) });
+  new ThorvgWorkerRenderer({ ...opts, kind: 'raw-main', poolSize: 1, makeWorker: () => createInPagePort({ create: (config) => new RawLottie(config), recordFrames: opts.harness ?? false }) });
 export const rawWorkerRenderer = (opts: RendererOptions) => (opts.workers === 0 ? rawMainRenderer(opts)
   : new ThorvgWorkerRenderer({ ...opts, kind: 'raw-worker', poolSize: poolSize(opts), makeWorker: start(rawLottieWorkerUrl) }));

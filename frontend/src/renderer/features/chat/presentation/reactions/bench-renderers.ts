@@ -2,7 +2,7 @@ import { CachedBlitRenderer } from '../../adapters/reaction-anim/cached-blit-ren
 import { lottieWorkerRenderer, rawMainRenderer, rawWorkerRenderer } from '../../adapters/reaction-anim/engine-workers';
 import { JsSpriteRenderer } from '../../adapters/reaction-anim/js-sprite-renderer';
 import { LottieWebRenderer } from '../../adapters/reaction-anim/lottie-web-renderer';
-import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
+import type { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
 import { TLottieRenderer } from '../../adapters/reaction-anim/tlottie-renderer';
 
 /**
@@ -25,12 +25,14 @@ export function reactionSprite(key: string, file: 'hover.json' | 'center.json' |
   return sheet && manifest ? { sheet, manifest } : null;
 }
 
-ReactionRendererFactory.register('cached-blit-shared', (opts) => new CachedBlitRenderer(opts));
-ReactionRendererFactory.register('tlottie', (opts) => new TLottieRenderer(opts));
-ReactionRendererFactory.register('lottie-svg', (opts) => new LottieWebRenderer({ ...opts, mode: 'svg' }));
-ReactionRendererFactory.register('lottie-canvas', (opts) => new LottieWebRenderer({ ...opts, mode: 'canvas' }));
-ReactionRendererFactory.register('lottie-worker', lottieWorkerRenderer);
-ReactionRendererFactory.register('raw-worker', rawWorkerRenderer);
-ReactionRendererFactory.register('raw-main', rawMainRenderer);
-// js-sprite needs this build's asset lookup, which an adapter may not import: registered here, in the presentation layer.
-ReactionRendererFactory.register('js-sprite', (opts) => new JsSpriteRenderer({ ...opts, sprite: reactionSprite }));
+export function registerBenchRenderers(factory: ReactionRendererFactory): void {
+  factory.register('cached-blit-shared', (opts) => new CachedBlitRenderer(opts));
+  factory.register('tlottie', (opts) => new TLottieRenderer(opts));
+  factory.register('lottie-svg', (opts) => new LottieWebRenderer({ ...opts, mode: 'svg' }));
+  factory.register('lottie-canvas', (opts) => new LottieWebRenderer({ ...opts, mode: 'canvas' }));
+  factory.register('lottie-worker', lottieWorkerRenderer);
+  factory.register('raw-worker', rawWorkerRenderer);
+  factory.register('raw-main', rawMainRenderer);
+  // js-sprite needs this build's asset lookup, which an adapter may not import: registered here, in the presentation layer.
+  factory.register('js-sprite', (opts) => new JsSpriteRenderer({ ...opts, sprite: reactionSprite }));
+}

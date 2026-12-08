@@ -17,6 +17,8 @@ export interface WorkerPort {
 export interface InPagePortDeps {
   create?: (config: LottieConfig) => LottieAnimation;
   fetch?: LottiePlayerDeps['fetch'];
+  /** The harness (RendererOptions.harness): send each frame's time in `ended.frame_times`. */
+  recordFrames?: boolean;
 }
 
 type Create = (config: LottieConfig) => LottieAnimation;
@@ -30,8 +32,6 @@ const loadDotLottie = (): Promise<Create> => (loading ??= Promise.all([
   DotLottie.setWasmUrl(wasmUrl);
   return (config) => new DotLottie(config) as unknown as LottieAnimation;
 }));
-
-const harness = () => (globalThis as { __REACTION_LOAD_E2E__?: boolean }).__REACTION_LOAD_E2E__ === true;
 
 export function createInPagePort(deps: InPagePortDeps = {}): WorkerPort {
   let create: Create | null = deps.create ?? null;
@@ -59,7 +59,7 @@ export function createInPagePort(deps: InPagePortDeps = {}): WorkerPort {
     now: () => performance.now(),
     // A loaded clip's own canvas: a detached page canvas, which every page has (the plays copy from it).
     offscreen: (width, height) => Object.assign(document.createElement('canvas'), { width, height }) as unknown as OffscreenCanvas,
-    recordFrames: harness(),
+    recordFrames: deps.recordFrames ?? false,
   });
   if (!create) {
     loadDotLottie().then((made) => {

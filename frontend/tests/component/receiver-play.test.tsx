@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewReacts } from '../../src/shared/domain/chat-view';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
@@ -8,7 +8,7 @@ import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
 import { ReceiveBudgetContext, createReceiveBudget } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
 import { ScrollGateContext, StartPacerContext, createScrollGate, createStartPacer, type ScrollGate, type StartPacer } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
-import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 import { RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
@@ -86,7 +86,7 @@ function setWindow(next: Partial<typeof win>) {
 const NO_COOLDOWN = { ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0, scrollRules: false, adaptiveRest: false };
 
 beforeEach(() => {
-  ReactionRendererFactory.configure(NO_COOLDOWN);
+  setReactionConfig(NO_COOLDOWN);
   io.observers = [];
   io.ratio = 0;
   Object.assign(win, { visible: true, focused: true });
@@ -98,7 +98,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
+  setReactionConfig(DEFAULT_REACTION_CONFIG);
   assets.urls.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -117,7 +117,7 @@ function mount(r: ChatViewReacts, opts: { sender?: string; renderer?: FakeRender
       <ReactChip reacts={x} viewer="bob" sender={opts.sender ?? 'bob'} onUnplayedSeen={onUnplayedSeen} />
     </ReactionRendererContext.Provider>
   );
-  const view = render(chip(r));
+  const view = renderWithReactions(chip(r));
   return { ...view, renderer, onUnplayedSeen, update: (x: ChatViewReacts) => view.rerender(chip(x)) };
 }
 
@@ -203,7 +203,7 @@ describe('receiver: an unplayed tap plays once when the pill is seen', () => {
   });
 
   it('without onUnplayedSeen the pill observes nothing', () => {
-    render(<ReactChip reacts={reacts({ reactKey: 'heart', rev: 7 })} viewer="bob" />);
+    renderWithReactions(<ReactChip reacts={reacts({ reactKey: 'heart', rev: 7 })} viewer="bob" />);
     expect(io.observers).toHaveLength(0);
   });
 });
@@ -229,7 +229,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     const renderer = new FakeRenderer();
     const budget = createReceiveBudget({ small: 2, big: 1 });
     const seen = vi.fn();
-    render(
+    renderWithReactions(
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={renderer}>
           {[1, 2, 3].map((i) => <ReactChip key={i} reacts={reacts({ reactKey: 'heart', rev: 10 + i })} viewer="bob" sender="bob" onUnplayedSeen={seen} />)}
@@ -259,7 +259,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
   });
 
   it('REACTION_RECEIVE_PLAY=restart: a newer tap stops the play and starts at once (the old behavior)', () => {
-    ReactionRendererFactory.configure({ ...NO_COOLDOWN, receivePlay: 'restart' });
+    setReactionConfig({ ...NO_COOLDOWN, receivePlay: 'restart' });
     try {
       const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
       showPill(1);
@@ -267,14 +267,14 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
       expect(renderer.plays).toHaveLength(2);
       expect(onUnplayedSeen.mock.calls.map((c) => c[0])).toEqual([7, 8]);
     } finally {
-      ReactionRendererFactory.configure(NO_COOLDOWN);
+      setReactionConfig(NO_COOLDOWN);
     }
   });
 
   it('after a play ends, the pill waits the cooldown, then plays only the newest tap', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      ReactionRendererFactory.configure({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
+      setReactionConfig({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
       const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
       showPill(1);
       await act(async () => renderer.plays[0]!.finish('ended'));
@@ -294,7 +294,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
   it('a tap after the cooldown has passed plays at once', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      ReactionRendererFactory.configure({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
+      setReactionConfig({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
       const { renderer, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
       showPill(1);
       await act(async () => renderer.plays[0]!.finish('ended'));
@@ -308,7 +308,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
 
   it('an unmounted pill gives its slot back', () => {
     const budget = createReceiveBudget({ small: 1, big: 1 });
-    const view = render(
+    const view = renderWithReactions(
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={new FakeRenderer()}>
           <ReactChip reacts={reacts({ reactKey: 'heart', rev: 7 })} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
@@ -343,13 +343,13 @@ describe('scroll rules: when a seen pill starts its received play (9b, 9c) and w
         </StartPacerContext.Provider>
       </ScrollGateContext.Provider>
     );
-    const view = render(chip(r));
+    const view = renderWithReactions(chip(r));
     return { renderer, budget, onUnplayedSeen, update: (x: ChatViewReacts) => view.rerender(chip(x)) };
   }
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    ReactionRendererFactory.configure(RULES);
+    setReactionConfig(RULES);
     gate = createScrollGate(800, null);
     pacer = createStartPacer(RULES.startStaggerMs);
   });
@@ -358,7 +358,7 @@ describe('scroll rules: when a seen pill starts its received play (9b, 9c) and w
   /** `n` of my messages' pills on one page, each with an unplayed tap, sharing the gate, the pacer, the renderer and the share. */
   function mountMany(n: number, renderer = new FakeRenderer(), budget = createReceiveBudget()) {
     const onUnplayedSeen = vi.fn();
-    render(
+    renderWithReactions(
       <ScrollGateContext.Provider value={gate}>
         <StartPacerContext.Provider value={pacer}>
           <ReceiveBudgetContext.Provider value={budget}>
@@ -513,7 +513,7 @@ describe('scroll rules: when a seen pill starts its received play (9b, 9c) and w
   });
 
   it('REACTION_SCROLL_RULES=0: plays as soon as half of it is seen, even while scrolling fast, and runs off screen (the old rules)', () => {
-    ReactionRendererFactory.configure({ ...RULES, scrollRules: false });
+    setReactionConfig({ ...RULES, scrollRules: false });
     const { renderer } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
     fast();
     showPill(1);
@@ -552,13 +552,13 @@ describe('rest after a received play follows the load when it ends (18)', () => 
   const REST = { ...DEFAULT_REACTION_CONFIG, scrollRules: false };
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    ReactionRendererFactory.configure(REST);
+    setReactionConfig(REST);
   });
   afterEach(() => vi.useRealTimers());
 
   /** Plays rev 7 to its end with this load, puts rev 8 waiting, and says how long the pill rested before playing it. */
   async function restAfter(load: { busy?: number; held?: number }, config = REST) {
-    ReactionRendererFactory.configure(config);
+    setReactionConfig(config);
     const renderer = new FakeRenderer();
     const budget = createReceiveBudget({ small: 32, big: 1 });
     for (let i = 0; i < (load.held ?? 0); i += 1) budget.take('small');
@@ -569,7 +569,7 @@ describe('rest after a received play follows the load when it ends (18)', () => 
         </ReactionRendererContext.Provider>
       </ReceiveBudgetContext.Provider>
     );
-    const view = render(chip(reacts({ reactKey: 'heart', rev: 7, at: Date.now() })));
+    const view = renderWithReactions(chip(reacts({ reactKey: 'heart', rev: 7, at: Date.now() })));
     showPill(1);
     renderer.busy = load.busy ?? 0;
     await act(async () => renderer.plays[0]!.finish('ended'));
@@ -623,7 +623,7 @@ describe('the count bumps when it grows', () => {
         </ReactionRendererContext.Provider>
       </ReceiveBudgetContext.Provider>
     );
-    const view = render(chip(r));
+    const view = renderWithReactions(chip(r));
     return { view, renderer, take, update: (x: ChatViewReacts) => view.rerender(chip(x)) };
   }
 
@@ -642,7 +642,7 @@ describe('the count bumps when it grows', () => {
   });
 
   it('a pill resting after a received play still bumps its count', async () => {
-    ReactionRendererFactory.configure({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
+    setReactionConfig({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
     const { view, renderer, take, update } = mountCount(counted(4, { reactKey: 'heart', rev: 7 }));
     showPill(1);
     await act(async () => renderer.plays[0]!.finish('ended'));
@@ -657,7 +657,7 @@ describe('the count bumps when it grows', () => {
     update(counted(3));
     expect(totalOf(view).classList.contains('chat-react-bump')).toBe(false);
     cleanup();
-    ReactionRendererFactory.configure({ ...NO_COOLDOWN, countBump: false });
+    setReactionConfig({ ...NO_COOLDOWN, countBump: false });
     const off = mountCount(counted(4));
     off.update(counted(5));
     expect(totalOf(off.view).classList.contains('chat-react-bump')).toBe(false);
@@ -695,7 +695,7 @@ describe('a received long press puts the message in the spotlight', () => {
         <ReactChip reacts={r} viewer="bob" sender="bob" flash={flash} onUnplayedSeen={() => undefined} onSpotlight={onSpotlight} />
       </ReactionRendererContext.Provider>
     );
-    const view = render(chip(reacts({ reactKey: 'heart', rev: 7 })));
+    const view = renderWithReactions(chip(reacts({ reactKey: 'heart', rev: 7 })));
     showPill(1);
     expect(onSpotlight).not.toHaveBeenCalled();
     view.rerender(chip(reacts(null), { reactKey: 'heart', size: 'big', nonce: 1 }));
@@ -713,7 +713,7 @@ describe('a received long press puts the message in the spotlight', () => {
     };
     const snapshot: ChatViewSnapshot = { state: 'online', user: 'bob', server: 's', node: 'n', conversations: [2], messages: [message] };
     const { lane } = laneWith([{ serverId: 1, rev: 9, effect: 'big' }]);
-    render(
+    renderWithReactions(
       <ReactionRendererContext.Provider value={new FakeRenderer()}>
         <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
           busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act: async () => true, send: async () => undefined, sendFile: async () => undefined }}
@@ -752,7 +752,7 @@ describe('receiver in the browser thread', () => {
     const act = vi.fn(async () => true);
     const { lane, markPlayed } = laneWith([{ serverId: 1, rev: 6 }, { serverId: 2, rev: 6 }]);
     const snapshot: ChatViewSnapshot = { state: 'online', user: 'bob', server: 's', node: 'n', conversations: [2], messages: [message(1, 'bob'), message(2, 'alice')] };
-    render(
+    renderWithReactions(
       <ReactionRendererContext.Provider value={new FakeRenderer()}>
         <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
           busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act, send: async () => undefined, sendFile: async () => undefined }}

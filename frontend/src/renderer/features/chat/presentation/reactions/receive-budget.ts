@@ -1,7 +1,8 @@
 import { createContext, useContext } from 'react';
 import { RECEIVE_PLAYS_BIG, RECEIVE_PLAYS_SMALL } from '@shared/limits';
-import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
+import type { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
 import { benchReceive } from './bench-hooks';
+import { useReactionFactory } from './renderer-context';
 
 // The page's share of plays for other members' taps (receiver plays, spec 5.6). The renderer's own cap (40 small, one big group,
 // play-book.ts) is shared by the picker's hover loops, my own taps and received ones: a flood of received taps on many messages
@@ -51,19 +52,22 @@ export function createReceiveBudget(limits: Record<PlaySize, number> = { small: 
 
 export const unlimitedReceiveBudget = (): ReceiveBudget => createReceiveBudget({ small: Infinity, big: Infinity });
 
-let pageBudget: ReceiveBudget | null = null;
+const pageBudgets = new WeakMap<ReactionRendererFactory, ReceiveBudget>();
 
-/** One budget per page; the bench reads its stats. */
-const pageDefault = () => {
-  if (pageBudget) return pageBudget;
-  pageBudget = ReactionRendererFactory.config().receiveLimit ? createReceiveBudget() : unlimitedReceiveBudget();
-  benchReceive(pageBudget);
-  return pageBudget;
+/** One budget per page (per factory); the bench reads its stats. */
+const pageDefault = (factory: ReactionRendererFactory) => {
+  const made = pageBudgets.get(factory);
+  if (made) return made;
+  const budget = factory.config.receiveLimit ? createReceiveBudget() : unlimitedReceiveBudget();
+  benchReceive(budget);
+  pageBudgets.set(factory, budget);
+  return budget;
 };
 
 /** Tests provide their own budget; everyone else gets the page's one. */
 export const ReceiveBudgetContext = createContext<ReceiveBudget | null>(null);
 
 export function useReceiveBudget(): ReceiveBudget {
-  return useContext(ReceiveBudgetContext) ?? pageDefault();
+  const factory = useReactionFactory();
+  return useContext(ReceiveBudgetContext) ?? pageDefault(factory);
 }
