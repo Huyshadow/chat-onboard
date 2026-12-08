@@ -49,7 +49,9 @@
     "bench:renderers": "bash scripts/test-live.sh bench",
     "bench:storm": "bash scripts/bench/storm.sh",
     "bench:gate": "bash scripts/test-live.sh bench --only gate",
-    "bench:bytes": "node scripts/bench/bytes.mjs"
+    "bench:bytes": "node scripts/bench/bytes.mjs",
+    "assets:lottie": "node scripts/import-reaction-assets.mjs --format lottie && rm -rf .vite out .run/web-chat",
+    "test:live:clear": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-clear.spec.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
