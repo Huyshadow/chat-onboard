@@ -28,6 +28,7 @@
   ],
   "exclude": [
     "src/chat/adapters/storage/indexeddb-*.ts",
+    "src/chat/adapters/storage/indexeddb/**",
     "src/chat/adapters/storage/chat-session-store.ts",
     "src/chat/adapters/server/ws-socket.ts",
     "src/chat/browser-runtime.ts",
