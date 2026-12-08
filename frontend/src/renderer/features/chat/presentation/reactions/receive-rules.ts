@@ -8,6 +8,8 @@ import { createContext, useContext } from 'react';
 //                     fast scroll event. A slow reading scroll never closes the gate.
 //   9c  dwell         half of the pill on screen DWELL ms without a break, counted from when it was seen or from when the scroll got
 //                     slow, whichever is later: the dwell and the settle run at the same time, not one after the other.
+//       stagger       the pills that may play start one at a time, START_STAGGER ms apart (a page-wide queue): the plays held back by a
+//                     fast scroll fan out when it stops instead of all starting in the same frame. A turn that starts nothing passes at once.
 //   19  off screen    a running received play whose pill is fully off screen OFFSCREEN_STOP ms stops; its slot is freed, it never replays.
 //   18  rest          after a received play ends, the pill rests restMs(): REST_MIN when the workers are calm, up to the most
 //                     (REACTION_RECEIVE_COOLDOWN_MS) when they are busy or the page's share is nearly full, linear between.
@@ -87,4 +89,59 @@ export function useScrollGate(speedLimitPxS: number): ScrollGate {
     pageGates.set(speedLimitPxS, gate);
   }
   return gate;
+}
+
+export interface StartPacer {
+  /**
+   * Runs `start` at this pill's turn: at once when the last play started `staggerMs` ago or more, else after the turns asked before it.
+   * `start` says whether it started a play; a turn that started nothing (refused, stale, held back again) lets the next run at once.
+   * The returned function gives the turn up (the pill left the screen or its tap changed).
+   */
+  request(start: () => boolean): () => void;
+}
+
+/** The page's queue of received-play starts (stagger). One timer at most, for the head of the queue. */
+export function createStartPacer(staggerMs: number, now = () => Date.now()): StartPacer {
+  let lastStart = -Infinity;
+  const queue: { start: () => boolean }[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const drain = () => {
+    timer = undefined;
+    while (queue.length > 0) {
+      const wait = lastStart + staggerMs - now();
+      if (wait > 0) {
+        timer = setTimeout(drain, wait);
+        return;
+      }
+      const turn = queue.shift()!;
+      if (turn.start()) lastStart = now();
+    }
+  };
+  return {
+    request(start) {
+      const turn = { start };
+      queue.push(turn);
+      if (timer === undefined) drain();
+      return () => {
+        const i = queue.indexOf(turn);
+        if (i >= 0) queue.splice(i, 1);
+      };
+    },
+  };
+}
+
+const pagePacers = new Map<number, StartPacer>();
+
+/** Tests provide their own pacer; everyone else gets the page's one (one per stagger, made on first use). */
+export const StartPacerContext = createContext<StartPacer | null>(null);
+
+export function useStartPacer(staggerMs: number): StartPacer {
+  const provided = useContext(StartPacerContext);
+  if (provided) return provided;
+  let pacer = pagePacers.get(staggerMs);
+  if (!pacer) {
+    pacer = createStartPacer(staggerMs);
+    pagePacers.set(staggerMs, pacer);
+  }
+  return pacer;
 }

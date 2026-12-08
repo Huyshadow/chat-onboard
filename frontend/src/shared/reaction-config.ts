@@ -20,6 +20,8 @@
 //   REACTION_DWELL_MS=<0..2000>               default 100; half of the pill on screen this long, counted from when the scroll got slow
 //   REACTION_OFFSCREEN_STOP_MS=<100..5000>    default 100; a received play whose pill is fully off screen this long stops (an
 //                                             overscroll bounce is shorter, hence the floor)
+//   REACTION_START_STAGGER_MS=<0..1000>       default 80; the pills that may play start one at a time, this far apart, so the plays a
+//                                             fast scroll held back do not all start together when it stops; 0 = all at once
 //   REACTION_ADAPTIVE_REST=0|1                default 1; 0 = the rest is always REACTION_RECEIVE_COOLDOWN_MS
 //   REACTION_RECEIVE_REST_MIN_MS=<0..500>     default 300; the rest when the workers are calm (REACTION_RECEIVE_COOLDOWN_MS is the most)
 //   REACTION_REST_BUSY_THRESHOLD=<0..1>       default 0.7; workers this busy (or more) rest the most
@@ -56,6 +58,8 @@ export interface ReactionConfig {
   scrollSettleMs: number;
   dwellMs: number;
   offscreenStopMs: number;
+  /** Received plays start one at a time, this far apart (scroll rules only); 0 = no stagger. */
+  startStaggerMs: number;
   /** The rest follows the load when a play ends (receiveRestMinMs calm .. receiveCooldownMs busy); off = always receiveCooldownMs. */
   adaptiveRest: boolean;
   receiveRestMinMs: number;
@@ -69,7 +73,7 @@ export type ReceivePlay = (typeof RECEIVE_PLAYS)[number];
 
 export const DEFAULT_REACTION_CONFIG: ReactionConfig = {
   renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000,
-  scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100,
+  scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
   adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true,
 };
 
@@ -97,6 +101,7 @@ const KEYS: { [K in keyof ReactionConfig]: Key } = {
   scrollSettleMs: int('REACTION_SCROLL_SETTLE_MS', 80, 2_000),
   dwellMs: int('REACTION_DWELL_MS', 0, 2_000),
   offscreenStopMs: int('REACTION_OFFSCREEN_STOP_MS', 100, 5_000),
+  startStaggerMs: int('REACTION_START_STAGGER_MS', 0, 1_000),
   adaptiveRest: flag('REACTION_ADAPTIVE_REST'),
   receiveRestMinMs: int('REACTION_RECEIVE_REST_MIN_MS', 0, 500),
   restBusyThreshold: share('REACTION_REST_BUSY_THRESHOLD'),

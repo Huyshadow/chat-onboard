@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { createScrollGate, playableAt, restMs } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createScrollGate, createStartPacer, playableAt, restMs } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
 
 const RULE = { minMs: 300, maxMs: 2_000, busyThreshold: 0.7, budgetThreshold: 0.75 };
 
@@ -70,5 +70,62 @@ describe('rest after a received play (18)', () => {
 
   it('REST_MIN 0: calm means no rest', () => {
     expect(restMs({ busy: 0, budget: 0 }, { ...RULE, minMs: 0 })).toBe(0);
+  });
+});
+
+describe('start pacer: received plays start one at a time (stagger)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }));
+  afterEach(() => vi.useRealTimers());
+
+  it('the first start runs at once; the next ones wait their turn, STAGGER ms apart, in the order asked', () => {
+    const pacer = createStartPacer(80);
+    const started: number[] = [];
+    const t0 = Date.now();
+    for (const id of [1, 2, 3]) pacer.request(() => { started.push(id); return true; });
+    expect(started).toEqual([1]);
+    vi.advanceTimersByTime(79);
+    expect(started).toEqual([1]);
+    vi.advanceTimersByTime(1);
+    expect(started).toEqual([1, 2]);
+    vi.advanceTimersByTime(80);
+    expect(started).toEqual([1, 2, 3]);
+    expect(Date.now() - t0).toBe(160);
+  });
+
+  it('a pill that gives up its turn does not hold the next one back', () => {
+    const pacer = createStartPacer(80);
+    const started: number[] = [];
+    pacer.request(() => { started.push(1); return true; });
+    const cancel = pacer.request(() => { started.push(2); return true; });
+    pacer.request(() => { started.push(3); return true; });
+    cancel();
+    vi.advanceTimersByTime(80);
+    expect(started).toEqual([1, 3]);
+  });
+
+  it('a turn that started nothing (refused, stale, waiting again) lets the next one start at once', () => {
+    const pacer = createStartPacer(80);
+    const started: number[] = [];
+    pacer.request(() => { started.push(1); return true; });
+    pacer.request(() => { started.push(2); return false; });
+    pacer.request(() => { started.push(3); return true; });
+    vi.advanceTimersByTime(80);
+    expect(started).toEqual([1, 2, 3]);
+  });
+
+  it('a start long after the last one runs at once', () => {
+    const pacer = createStartPacer(80);
+    const started: number[] = [];
+    pacer.request(() => { started.push(1); return true; });
+    vi.advanceTimersByTime(500);
+    pacer.request(() => { started.push(2); return true; });
+    expect(started).toEqual([1, 2]);
+  });
+
+  it('REACTION_START_STAGGER_MS=0: every start runs at once (the old rules)', () => {
+    const pacer = createStartPacer(0);
+    const started: number[] = [];
+    for (const id of [1, 2, 3]) pacer.request(() => { started.push(id); return true; });
+    expect(started).toEqual([1, 2, 3]);
   });
 });

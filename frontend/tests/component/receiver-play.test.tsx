@@ -7,7 +7,7 @@ import { ReactChip } from '../../src/renderer/features/chat/presentation/compone
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
 import { ReceiveBudgetContext, createReceiveBudget } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
-import { ScrollGateContext, createScrollGate, type ScrollGate } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
+import { ScrollGateContext, StartPacerContext, createScrollGate, createStartPacer, type ScrollGate, type StartPacer } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
 import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 import { RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
@@ -325,6 +325,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
 describe('scroll rules: when a seen pill starts its received play (9b, 9c) and when it stops (19)', () => {
   const RULES = { ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0 };
   let gate: ScrollGate;
+  let pacer: StartPacer;
   const fast = () => gate.step(20, 16, Date.now()); // 1250 px/s
   const slow = () => gate.step(8, 16, Date.now()); // 500 px/s: reading
   const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
@@ -333,11 +334,13 @@ describe('scroll rules: when a seen pill starts its received play (9b, 9c) and w
     const onUnplayedSeen = vi.fn();
     const chip = (x: ChatViewReacts) => (
       <ScrollGateContext.Provider value={gate}>
-        <ReceiveBudgetContext.Provider value={budget}>
-          <ReactionRendererContext.Provider value={renderer}>
-            <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} />
-          </ReactionRendererContext.Provider>
-        </ReceiveBudgetContext.Provider>
+        <StartPacerContext.Provider value={pacer}>
+          <ReceiveBudgetContext.Provider value={budget}>
+            <ReactionRendererContext.Provider value={renderer}>
+              <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} />
+            </ReactionRendererContext.Provider>
+          </ReceiveBudgetContext.Provider>
+        </StartPacerContext.Provider>
       </ScrollGateContext.Provider>
     );
     const view = render(chip(r));
@@ -348,8 +351,77 @@ describe('scroll rules: when a seen pill starts its received play (9b, 9c) and w
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     ReactionRendererFactory.configure(RULES);
     gate = createScrollGate(800, null);
+    pacer = createStartPacer(RULES.startStaggerMs);
   });
   afterEach(() => vi.useRealTimers());
+
+  /** `n` of my messages' pills on one page, each with an unplayed tap, sharing the gate, the pacer, the renderer and the share. */
+  function mountMany(n: number, renderer = new FakeRenderer(), budget = createReceiveBudget()) {
+    const onUnplayedSeen = vi.fn();
+    render(
+      <ScrollGateContext.Provider value={gate}>
+        <StartPacerContext.Provider value={pacer}>
+          <ReceiveBudgetContext.Provider value={budget}>
+            <ReactionRendererContext.Provider value={renderer}>
+              {Array.from({ length: n }, (_, i) => (
+                <ReactChip key={i} reacts={reacts({ reactKey: 'heart', rev: i + 1, at: Date.now() })} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} />
+              ))}
+            </ReactionRendererContext.Provider>
+          </ReceiveBudgetContext.Provider>
+        </StartPacerContext.Provider>
+      </ScrollGateContext.Provider>,
+    );
+    return { renderer, budget, onUnplayedSeen };
+  }
+
+  it('stagger: plays held back by a fast scroll start one at a time, 80 ms apart, not all at once when it stops', () => {
+    const { renderer } = mountMany(6);
+    showPill(1);
+    for (let i = 0; i < 10; i += 1) { fast(); wait(16); }
+    expect(renderer.plays).toHaveLength(0);
+    wait(84); // 100 ms after the last fast step: the first turn
+    expect(renderer.plays).toHaveLength(1);
+    for (let k = 2; k <= 6; k += 1) {
+      wait(79);
+      expect(renderer.plays).toHaveLength(k - 1);
+      wait(1);
+      expect(renderer.plays).toHaveLength(k);
+    }
+  });
+
+  it('stagger: a pill scrolled away while it waits its turn gives the turn up (no play, not marked played)', () => {
+    const { renderer, onUnplayedSeen } = mountMany(3);
+    showPill(1);
+    wait(100);
+    expect(renderer.plays).toHaveLength(1);
+    showPill(0);
+    wait(1_000);
+    expect(renderer.plays).toHaveLength(1);
+    expect(onUnplayedSeen).toHaveBeenCalledTimes(1);
+  });
+
+  it('stagger: a fast scroll while a pill waits its turn holds it back again', () => {
+    const { renderer } = mountMany(2);
+    showPill(1);
+    wait(100);
+    expect(renderer.plays).toHaveLength(1);
+    wait(40);
+    fast(); // 40 ms before the second turn
+    wait(40);
+    expect(renderer.plays).toHaveLength(1);
+    wait(59);
+    expect(renderer.plays).toHaveLength(1);
+    wait(1); // 100 ms after the fast step
+    expect(renderer.plays).toHaveLength(2);
+  });
+
+  it('REACTION_START_STAGGER_MS=0: every held-back play starts together (#279 before the stagger)', () => {
+    pacer = createStartPacer(0);
+    const { renderer } = mountMany(6);
+    showPill(1);
+    wait(100);
+    expect(renderer.plays).toHaveLength(6);
+  });
 
   it('9b: no new play while the thread scrolls at 800 px/s or more; it starts 100 ms after the last fast step', () => {
     const { renderer, onUnplayedSeen } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));

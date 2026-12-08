@@ -8,7 +8,7 @@ import { usePillSeen } from '../hooks/use-pill-seen';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { useReceiveBudget } from '../reactions/receive-budget';
-import { playableAt, restMs, useScrollGate } from '../reactions/receive-rules';
+import { playableAt, restMs, useScrollGate, useStartPacer } from '../reactions/receive-rules';
 import { useReactionRenderer } from '../reactions/renderer-context';
 import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
 
@@ -78,7 +78,8 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * every pill would animate without a break. The rest follows the load when the play ends: 300 ms when the workers are calm, up
  * to REACTION_RECEIVE_COOLDOWN_MS (2 s) when they are busy or the page's share is nearly full (receive-rules.ts, step 18).
  * Scroll rules (receive-rules.ts): no play starts while the thread scrolls fast (9b), the pill must stay half seen a moment
- * first (9c), and a play whose pill has left the screen stops (19).
+ * first (9c), the pills that may play start one at a time, REACTION_START_STAGGER_MS apart (stagger), and a play whose pill
+ * has left the screen stops (19).
  * REACTION_RECEIVE_PLAY=restart is the old behavior (a newer revision stops the play and starts at once); REACTION_RECEIVE_LIMIT=0 lifts the share;
  * REACTION_SCROLL_RULES=0 and REACTION_ADAPTIVE_REST=0 are the rules before 9b/9c/19 and the load-based rest.
  */
@@ -104,6 +105,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const config = ReactionRendererFactory.config();
   const { receivePlay, receiveCooldownMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
   const gate = useScrollGate(config.scrollSpeedLimitPxS);
+  const pacer = useStartPacer(config.startStaggerMs);
   // The end of the last received play's rest; a timer clears it so the newest tap waiting then plays.
   const [restUntil, setRestUntil] = useState(0);
   useEffect(() => {
@@ -131,15 +133,32 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     }
     if (seenSince === null) return;
     // 9b + 9c: the gate's last fast scroll is read when the wait ends, so a scroll costs nothing here; a newer one waits again.
+    // Then the pill waits its turn in the page's pacer (stagger); a fast scroll that came meanwhile sends it back to waiting.
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let giveUp: (() => void) | undefined;
+    const waitMs = () => playableAt(seenSince, gate.lastFastAt(), dwellMs, scrollSettleMs) - Date.now();
     const check = () => {
-      const wait = playableAt(seenSince, gate.lastFastAt(), dwellMs, scrollSettleMs) - Date.now();
-      if (wait <= 0) start();
-      else timer = setTimeout(check, wait);
+      const wait = waitMs();
+      if (wait > 0) {
+        timer = setTimeout(check, wait);
+        return;
+      }
+      giveUp = pacer.request(() => {
+        giveUp = undefined;
+        if (waitMs() > 0) {
+          check();
+          return false;
+        }
+        start();
+        return slot.current !== null;
+      });
     };
     check();
-    return () => clearTimeout(timer);
-  }, [seen, seenSince, reactKey, rev, big, at, waits, budget, free, scrollRules, gate, dwellMs, scrollSettleMs]);
+    return () => {
+      clearTimeout(timer);
+      giveUp?.();
+    };
+  }, [seen, seenSince, reactKey, rev, big, at, waits, budget, free, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
   useEffect(() => free, [free]);
   const done = useCallback(() => {
     free();
