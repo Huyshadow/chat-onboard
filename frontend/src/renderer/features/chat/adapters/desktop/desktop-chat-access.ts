@@ -1,6 +1,4 @@
 import type { DesktopApi } from '@shared/desktop-api';
-import type { DesktopChatAccess } from '@renderer/features/chat/application/access/chat-access';
-import type { DirectoryPort } from '@renderer/features/chat/application/directory/directory-port';
 import { withOfflineTitles, type TitleCache } from '@renderer/features/chat/application/directory/offline-directory';
 import { createDesktopDirectory } from './desktop-directory';
 import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/send/message-submission';
@@ -8,19 +6,7 @@ import { createPageReacts, type PageReacts } from '@renderer/features/chat/appli
 import { createPageObserver, withObserverIdentity } from '../page-observer';
 import { noteSignalAt } from '@renderer/observe/probe';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
-
-export type DesktopSendResult = Awaited<ReturnType<DesktopApi['chat']['send']>>;
-
-/** Desktop access for the renderer: the application ports plus the operations the panel calls directly. */
-export interface DesktopRendererAccess extends DesktopChatAccess {
-  chat: DesktopApi['chat'];
-  settings: DesktopApi['settings'];
-  directory: DirectoryPort;
-  /** v1/2: the Page's client_msg_id clock and held queue (R13: one per window), armed by ENGINE_READY. */
-  sender: PageSubmission<DesktopSendResult>;
-  /** v1/4: the Page's reaction lane, pending_reacts and overlay (§6.5, R8: one per window). */
-  reacts: PageReacts;
-}
+import type { DesktopRendererAccess, DesktopSendResult } from '../../ports/desktop-access';
 
 /** The window's localStorage, or null when the browser blocks it (pending_reacts then lives in memory). */
 function windowStorage(): Storage | null {

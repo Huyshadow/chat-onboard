@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 
 function sameStatus(a: ChatStatus, b: ChatStatus): boolean {
   return a.state === b.state && a.node === b.node && a.user === b.user && a.device === b.device && a.pending === b.pending;

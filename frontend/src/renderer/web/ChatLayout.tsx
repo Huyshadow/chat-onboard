@@ -25,9 +25,10 @@ interface ChatLayoutProps {
   loadOlder?(beforeShow: () => void): Promise<void>;
   /** v1/4: the page's reaction lane. */
   reacts?: PageReacts;
+  stillUrl?: ((mediaId: string) => string | null) | undefined;
 }
 
-export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder, reacts }: ChatLayoutProps) {
+export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder, reacts, stillUrl }: ChatLayoutProps) {
   const { snapshot, loaded, selected, busy, progress } = chat;
   useOpenConvObserve(selected);
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
@@ -84,7 +85,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
         </div>
       ) : (
         <BrowserThread key={selected} snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
-          older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }} reacts={reacts}
+          older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }} reacts={reacts} stillUrl={stillUrl}
           conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}
       {creating && (

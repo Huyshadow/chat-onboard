@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 
 /** Whether the chat process reports `online`, from its status events. False until the first one. */
 export function useDesktopOnline(access: Pick<DesktopRendererAccess, 'chat'>): boolean {

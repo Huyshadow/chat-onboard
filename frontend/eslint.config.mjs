@@ -116,6 +116,27 @@ export default tseslint.config(
     },
   },
   {
+    // UI code gets adapters injected by the entries (main.tsx, web/main.tsx) and names them through features/chat/ports.
+    files: ['src/renderer/features/chat/presentation/**/*.{ts,tsx}', 'src/renderer/app/**/*.{ts,tsx}', 'src/renderer/web/**/*.{ts,tsx}'],
+    ignores: ['src/renderer/web/main.tsx'],
+    rules: {
+      'no-restricted-imports': restrict([
+        { group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' },
+        { group: ['**/features/chat/adapters/**', '../adapters/**', '../../adapters/**', '../../../adapters/**'], message: 'UI code never imports an adapter: take it from the entry that composes the page, and name its type from features/chat/ports.' },
+      ]),
+    },
+  },
+  {
+    // The contracts between UI and adapters: application ports and shared schemas only.
+    files: ['src/renderer/features/chat/ports/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrict([
+        { group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' },
+        { group: ['**/adapters/**', '**/presentation/**', 'react', 'react-dom', 'react-dom/*'], message: 'A port names what UI and adapters agree on; it imports neither of them.' },
+      ]),
+    },
+  },
+  {
     files: ['src/shared/**/*.ts'],
     rules: {
       'no-restricted-imports': restrict([{ group: ['electron', 'electron/*', ...node], message: 'src/shared runs in every process, the renderer included.' }, { group: ['**/main/**', '**/renderer/**', '**/platform/**', '**/preload/**', '**/chat/*', '**/indexer/*'], message: 'src/shared imports nothing above it.' }]),

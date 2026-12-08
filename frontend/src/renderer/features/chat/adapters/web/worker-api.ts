@@ -5,27 +5,11 @@ import { mergeReceipts, type ChatViewEngineEvent, type ChatViewMessage, type Cha
 import { observeFromSearch } from '@shared/observe/event';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
-import type { TitleCache } from '@renderer/features/chat/application/directory/offline-directory';
-import type { WebChatApi } from './api';
+import type { WorkerChatApi } from '../../ports/web-chat-api';
 import { reactStillUrls, type ReactStillUrls } from './react-still-urls';
 
 type StatusMessage = Extract<FromWorker, { type: 'status' }>;
 type ProgressMessage = Extract<FromWorker, { type: 'progress' }>;
-
-export interface WorkerChatApi extends WebChatApi {
-  /** Calls `cb` at once with the latest status, if there is one, and again on every change. */
-  onStatus(cb: (s: StatusMessage) => void): () => void;
-  useHere(): void;
-  /** Every upload progress post from the Worker, as it comes. */
-  onProgress(cb: (p: ProgressMessage) => void): () => void;
-  onEngine(cb: (e: ChatViewEngineEvent) => void): () => void;
-  /** v1/4: what the Worker's engine tells the page's reaction lane, as it comes. */
-  onReact(cb: (e: ReactEvent) => void): () => void;
-  /** A new Worker replaced a crashed one: attach the signed-in account to it again. */
-  reattach(): void;
-  /** The chat list kept in the Worker's store, for the offline chat list. */
-  titleCache(): TitleCache;
-}
 
 /** The page's copy of the Worker's view: it answers `snapshot` locally and mirrors the Worker's snapshots and deltas. */
 export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>, stills: ReactStillUrls = reactStillUrls): WorkerChatApi {

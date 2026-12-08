@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import type { WebAuthApi } from '../features/chat/adapters/web/auth-api';
+import type { WebAuthApi } from '../features/chat/ports/web-auth';
 import type { BrowserChatAccess } from '../features/chat/application/access/chat-access';
 import type { BrowserAction } from '../features/chat/application/access/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory/directory-port';
@@ -18,9 +18,11 @@ export interface WebChatProps {
   createDirectory(onSessionEnded: () => void): DirectoryPort;
   pollMs?: number;
   themes?: ThemeStore;
+  /** The blob URL of a custom react still the Worker downloaded (web); null before its bytes arrived. */
+  stillUrl?: (mediaId: string) => string | null;
 }
 
-export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = themeStore }: WebChatProps) {
+export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = themeStore, stillUrl }: WebChatProps) {
   const { theme, changeTheme } = useThemeChoice(themes);
   const chat = useBrowserChat(access, pollMs);
   const [draft, setDraft] = useState('');
@@ -83,7 +85,7 @@ export function WebChat({ access, auth, createDirectory, pollMs = 500, themes = 
         theme={theme}
         onThemeChange={changeTheme}
       >
-        <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory} markRead={access.markRead} front={access.front} reacts={access.reacts}
+        <ChatLayout user={snapshot.user ?? ''} chat={chat.view} select={select} setDirectoryIds={chat.setDirectoryIds} directory={directory} markRead={access.markRead} front={access.front} reacts={access.reacts} stillUrl={stillUrl}
           loadOlder={chat.coordinator ? (beforeShow) => chat.coordinator!.loadOlder(beforeShow) : undefined}
           controls={{ draft, setDraft, act, send, sendFile, toasts: chat.toasts }} />
       </ChatShell>

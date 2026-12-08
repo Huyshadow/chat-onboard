@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { DesktopRendererAccess, DesktopSendResult } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { DesktopRendererAccess, DesktopSendResult } from '@renderer/features/chat/ports/desktop-access';
 import type { PageMessage } from '@renderer/features/chat/application/send/message-submission';
 import { composerHint } from '../shared/attachment-display';
 import type { LocalSends } from '@renderer/features/chat/application/history/conversation';

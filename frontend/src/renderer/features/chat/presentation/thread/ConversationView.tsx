@@ -4,7 +4,7 @@ import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import type { ViewMessage } from '@renderer/features/chat/application/history/history-model';
 import type { IpcResult } from '@shared/ipc/errors';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import type { UploadProgress } from '../shared/attachment-display';
 import { CustomReactControls } from '../reactions/components/CustomReactControls';
 import type { CustomReactSubmit } from '../reactions/components/CustomReactDialog';

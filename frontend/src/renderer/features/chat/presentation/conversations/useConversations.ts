@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Conversation } from '@shared/ipc/channels/chat';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import { trailing } from '@renderer/lib/trailing';
 
 /** The conversation list of the chat process, kept current from its change and status events. */

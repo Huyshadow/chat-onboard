@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WorkerGate } from '../../src/renderer/web/WorkerGate';
-import type { WorkerChatApi } from '../../src/renderer/features/chat/adapters/web/worker-api';
+import type { WorkerChatApi } from '../../src/renderer/features/chat/ports/web-chat-api';
 import { SIGNED_OUT } from '../../src/shared/web-chat';
 import type { FromWorker } from '../../src/shared/web-worker-protocol';
 

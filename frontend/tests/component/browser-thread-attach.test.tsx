@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebChat } from '../../src/renderer/web/WebChat';
-import type { WebChatApi } from '../../src/renderer/features/chat/adapters/web/api';
+import type { WebChatApi } from '../../src/renderer/features/chat/ports/web-chat-api';
 import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';
-import type { WebAuthApi } from '../../src/renderer/features/chat/adapters/web/auth-api';
+import type { WebAuthApi } from '../../src/renderer/features/chat/ports/web-auth';
 import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
 import type { ChatViewMessage } from '../../src/shared/domain/chat-view';
 import { MAX_UPLOAD_BYTES } from '../../src/shared/media';

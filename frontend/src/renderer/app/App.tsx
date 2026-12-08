@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ChatPanel } from '../features/chat/presentation/shell/ChatPanel';
-import type { DesktopRendererAccess } from '../features/chat/adapters/desktop/desktop-chat-access';
+import type { DesktopRendererAccess } from '../features/chat/ports/desktop-access';
 import { readyReporter } from '../lib/perf';
 
 export function App({ access }: { access: DesktopRendererAccess }) {

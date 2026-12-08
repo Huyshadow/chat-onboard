@@ -1,6 +1,6 @@
 import type { BrowserChatAccess } from '@renderer/features/chat/application/access/chat-access';
 import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/reactions/page-reacts';
-import type { WebChatApi } from './api';
+import type { WebChatApi } from '@renderer/features/chat/ports/web-chat-api';
 import { createPageObserver, withObserverIdentity } from '../page-observer';
 import { noteSignalAt } from '@renderer/observe/probe';
 

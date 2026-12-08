@@ -7,8 +7,8 @@ import { TOAST_MS, useToasts } from '../../src/renderer/features/chat/presentati
 import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/thread/thread-message';
 import { WebChat } from '../../src/renderer/web/WebChat';
 import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';
-import type { WebChatApi } from '../../src/renderer/features/chat/adapters/web/api';
-import type { WebAuthApi } from '../../src/renderer/features/chat/adapters/web/auth-api';
+import type { WebChatApi } from '../../src/renderer/features/chat/ports/web-chat-api';
+import type { WebAuthApi } from '../../src/renderer/features/chat/ports/web-auth';
 import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
 import type { ChatViewEngineEvent, ChatViewMessage } from '../../src/shared/domain/chat-view';
 import type { WebChatSnapshot } from '../../src/shared/web-chat';

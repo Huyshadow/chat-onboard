@@ -10,6 +10,7 @@
 | `features/chat/presentation/reactions/` | Reaction UI in `components/` (pill, who-reacted dialog, picker, icons, Lottie, custom reacts) and its context providers (renderer, factory, receive budget) and receive rules |
 | `features/chat/presentation/shared/` | What several areas use: `shared.css` (visual classes every area and the browser use), `model.ts` (message model), `ui-copy.ts`, `attachment-display.ts` |
 | `features/chat/application/` | Plain asynchronous data policy by feature: `access/` (the `ChatAccess` ports, browser polling), `history/` (conversation, drafts, pure history rules), `directory/`, `send/` (submission, client ids), `reactions/` (sender lane, pending reacts). No React, DOM, desktop global, IndexedDB or IPC schema |
+| `features/chat/ports/` | Type-only contracts UI and adapters share: `desktop-access.ts` (`DesktopRendererAccess`), `web-auth.ts`, `web-chat-api.ts` (`WebChatApi`, `WorkerChatApi`). UI imports these, never `adapters/` (ESLint enforces it) |
 | `features/chat/adapters/desktop/`, `adapters/web/` | Desktop access (preload API: history, drafts and search in the chat database) and browser access (Worker snapshot and actions) behind the application's `ChatAccess` ports |
 | `lib/` | Renderer utilities used across features. `main.tsx` and `web/main.tsx` are the composition roots |
 | `lib/reaction-anim/` | Reaction animation library, no chat code (ESLint enforces it): `core/` (renderer interface, factory, worker protocol, play bookkeeping, receive budget), `page-wiring.ts` (the page's renderer and budget, composed with the decorators and bench hooks on first use), `engines/` (ThorVG worker, lottie-web, raw Lottie, tlottie, sprite, cached blit, SVG still), `workers/` (worker entries, pools, in-page port), `decorators/` (observer, interaction stop), `frames/` (frame cache, ticker, shared canvas), `assets/` (the reaction file index), `bench/` (renderer benchmark; a shipped build stubs `bench-renderers.ts`) |
@@ -31,8 +32,8 @@ Tokens live in `app/theme.css` and use the ZaUI names the design canvas uses (`-
 `--online`, ...) keep their names. `--background` must equal `WINDOW_BACKGROUND` in `src/main/adapters/shell/theme.ts`
 (a unit test checks it).
 
-Access is injected, never imported: `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
-`web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`. Desktop access
+Access is injected, never imported (UI names its types from `features/chat/ports/`): `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
+`web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`, with the Worker's custom react stills as `stillUrl`. Desktop access
 owns history, read marking, drafts, search and the preload chat API; browser access owns only a snapshot, the
 messages the page holds and the login/logout/send/retry actions, so the browser never acquires a desktop-only capability.
 Both platforms give the conversation list and the New chat dialog a `DirectoryPort` (IPC on desktop, the bridge's

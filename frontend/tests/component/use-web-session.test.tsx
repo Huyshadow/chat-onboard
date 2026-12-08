@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SESSION_ENDED } from '@shared/domain/auth-copy';
-import type { WebAccount, WebAuthApi } from '@renderer/features/chat/adapters/web/auth-api';
+import type { WebAccount, WebAuthApi } from '@renderer/features/chat/ports/web-auth';
 import type { BrowserAction, BrowserChatCoordinator } from '@renderer/features/chat/application/access/browser-chat';
 import { useWebSession, type WebSessionInput } from '@renderer/features/chat/presentation/shell/useWebSession';
 

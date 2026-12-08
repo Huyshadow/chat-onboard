@@ -35,8 +35,8 @@ describe('the repository itself', () => {
   it('has no boundary violation in any application folder, chat, db, desktop or renderer adapter folder or domain module', async () => {
     // This check runs first on purpose. The fixtures below lint other text at these same paths, and the linter can
     // keep the last text it saw for a path, so running it afterwards reported fixture imports as repository violations.
-    const folders = ['src/chat/application', 'src/chat/adapters', 'src/db/adapters', 'src/main/application', 'src/main/adapters', 'src/renderer/features/chat/adapters', 'src/renderer/features/chat/application', 'src/shared/domain'];
-    const files = folders.flatMap((folder) => readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.ts')).map((name) => `${folder}/${name}`));
+    const folders = ['src/chat/application', 'src/chat/adapters', 'src/db/adapters', 'src/main/application', 'src/main/adapters', 'src/renderer/features/chat/adapters', 'src/renderer/features/chat/application', 'src/renderer/features/chat/ports', 'src/renderer/features/chat/presentation', 'src/renderer/lib/reaction-anim', 'src/shared/domain'];
+    const files = folders.flatMap((folder) => readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx?$/.test(name)).map((name) => `${folder}/${name}`));
     const results = await Promise.all(files.map(async (file) => (await eslint.lintText(readFileSync(file, 'utf8'), { filePath: file }))[0]!));
     const violations = results.flatMap((r) => r.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => `${r.filePath}: ${m.message}`));
     expect(violations).toEqual([]);
@@ -157,6 +157,27 @@ describe('renderer application (src/renderer/features/chat/application)', () => 
   allowed(RENDERER_APPLICATION, 'a sibling module', `import type { ViewMessage } from './history-model';\nexport type A = ViewMessage;`);
   allowed(RENDERER_APPLICATION, 'a sibling type re-export', `export type { ViewMessage } from './history-model';`);
   allowed(RENDERER_APPLICATION, 'the plain view values', `import type { ChatViewSnapshot } from '../../../../../shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
+});
+
+describe('renderer UI, ports and the reaction animation library', () => {
+  const ui = 'src/renderer/features/chat/presentation/shell/ChatPanel.tsx';
+  const webUi = 'src/renderer/web/BrowserThread.tsx';
+  const port = 'src/renderer/features/chat/ports/desktop-access.ts';
+  const lib = 'src/renderer/lib/reaction-anim/core/renderer.ts';
+  forbidden(ui, 'an adapter', `import { createDesktopChatAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';\nexport const a = createDesktopChatAccess;`);
+  forbidden(ui, 'a type-only adapter import', `import type { WebAuthApi } from '../../adapters/web/auth-api';\nexport type A = WebAuthApi;`);
+  forbidden(webUi, 'an adapter from the browser page', `import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';\nexport const a = reactStillUrls;`);
+  allowed(ui, 'a port', `import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';\nexport type A = DesktopRendererAccess;`);
+  allowed(ui, 'the reaction animation library', `import type { ReactionRenderer } from '@renderer/lib/reaction-anim/core/renderer';\nexport type A = ReactionRenderer;`);
+  allowed('src/renderer/web/main.tsx', 'an adapter from the composition root', `import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';\nexport const a = reactStillUrls;`);
+  forbidden(port, 'an adapter', `import type { WebChatApi } from '../adapters/web/worker-api';\nexport type A = WebChatApi;`);
+  forbidden(port, 'the presentation layer', `import type { ChatPanelProps } from '../presentation/shell/ChatPanel';\nexport type A = ChatPanelProps;`);
+  forbidden(port, 'React', `import type { ReactNode } from 'react';\nexport type A = ReactNode;`);
+  allowed(port, 'an application port', `import type { DesktopChatAccess } from '../application/access/chat-access';\nexport type A = DesktopChatAccess;`);
+  forbidden(lib, 'the chat feature', `import type { PageReacts } from '@renderer/features/chat/application/reactions/page-reacts';\nexport type A = PageReacts;`);
+  forbidden(lib, 'the chat worker', `import '@chat/application/engine/engine';`);
+  allowed(lib, 'a renderer library', `import '@renderer/lib/trusted-worker';`);
+  allowed(lib, 'a shared value', `import type { ReactionConfig } from '@shared/reaction-config';\nexport type A = ReactionConfig;`);
 });
 
 describe('plain shared values and schemas', () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
+import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import { loginFailureCopy, SESSION_ENDED } from '@shared/domain/auth-copy';
 import { ChatBody } from './ChatBody';
 import { ChatShell } from './ChatShell';
