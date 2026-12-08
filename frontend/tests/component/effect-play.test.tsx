@@ -4,6 +4,8 @@ import type { ChatViewReacts } from '../../src/shared/domain/chat-view';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { ReactChip, type ReactFlash } from '../../src/renderer/features/chat/presentation/components/FramePicker';
+import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 
 // `react.effect_play`'s hook: ReactionLottie's `onEffect`, passed up by ReactChip as `onEffectPlay` with the source of the play. The probe
 // (`pageEffectPlay`) that turns it into an event is tested in tests/unit/observe/probe-effect.test.ts.
@@ -34,12 +36,15 @@ class SeenEverything {
 }
 
 beforeEach(() => {
+  // The effect report, not when a seen pill starts: no dwell or scroll gate here (receiver-play.test.tsx has those).
+  ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, scrollRules: false });
   vi.stubGlobal('IntersectionObserver', SeenEverything);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 });
 afterEach(() => {
   cleanup();
+  ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
   assets.urls.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

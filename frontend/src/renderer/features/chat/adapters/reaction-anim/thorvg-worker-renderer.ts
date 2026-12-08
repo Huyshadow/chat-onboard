@@ -184,7 +184,10 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   }
 
   stats(): RendererStats {
-    return { small: this.count('small'), big: this.count('big'), refused: this.refused, failed: this.failed, workers: this.pool.filter(Boolean).length, peakWorkers: this.peakWorkers };
+    return {
+      small: this.count('small'), big: this.count('big'), refused: this.refused, failed: this.failed, workers: this.pool.filter(Boolean).length,
+      peakWorkers: this.peakWorkers, busy: this.busy(),
+    };
   }
 
   dispose(): void {
@@ -229,6 +232,13 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     const slot = this.next % this.pool.length;
     this.next++;
     return this.startAt(slot);
+  }
+
+  /** Every running play's weight over what the largest pool carries before it would grow (maxPool × WORKER_GROW_AT), 0..1. */
+  private busy(): number {
+    let n = 0;
+    for (const p of this.plays.values()) n += p.size === 'big' ? BIG_WEIGHT : 1;
+    return Math.min(1, n / (this.maxPool * WORKER_GROW_AT));
   }
 
   /** The play's weight on a worker: what it runs now. */

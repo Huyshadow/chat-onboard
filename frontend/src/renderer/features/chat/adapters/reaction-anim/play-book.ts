@@ -111,7 +111,7 @@ export abstract class PlayBook implements ReactionRenderer {
   }
 
   stats(): RendererStats {
-    return { small: this.count('small'), big: this.count('big'), refused: this.refused, failed: this.failed };
+    return { small: this.count('small'), big: this.count('big'), refused: this.refused, failed: this.failed, busy: Math.min(1, this.count('small') / SMALL_CAP) };
   }
 
   dispose(): void {

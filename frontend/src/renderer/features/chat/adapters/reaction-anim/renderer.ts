@@ -47,7 +47,11 @@ export interface PlayHandle {
 }
 /** Plays running now (`small`, `big`) and refusals/failures since the renderer was made. */
 /** `workers` / `peakWorkers`: the worker pool now and at its largest (worker renderers only). */
-export interface RendererStats { small: number; big: number; refused: number; failed: number; workers?: number; peakWorkers?: number }
+export interface RendererStats {
+  small: number; big: number; refused: number; failed: number; workers?: number; peakWorkers?: number;
+  /** How busy the drawing is now, 0..1: the worker pool's load over what its largest size carries, or the small cap's use on the main thread. */
+  busy?: number;
+}
 
 export interface ReactionRenderer {
   readonly kind: RendererKind;

@@ -109,7 +109,7 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     write({
       status: 'ok', startedAt, durationMs: Date.now() - startedAt, measures, missing,
       shots,
-      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu, receivePlay: process.env.REACTION_RECEIVE_PLAY ?? 'trailing', receiveLimit: process.env.REACTION_RECEIVE_LIMIT ?? '1', workersMax: process.env.REACTION_WORKERS_MAX ?? '4', receiveCooldownMs: process.env.REACTION_RECEIVE_COOLDOWN_MS ?? '2000' },
+      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu, receivePlay: process.env.REACTION_RECEIVE_PLAY ?? 'trailing', receiveLimit: process.env.REACTION_RECEIVE_LIMIT ?? '1', workersMax: process.env.REACTION_WORKERS_MAX ?? '4', receiveCooldownMs: process.env.REACTION_RECEIVE_COOLDOWN_MS ?? '2000', scrollRules: process.env.REACTION_SCROLL_RULES ?? '1', adaptiveRest: process.env.REACTION_ADAPTIVE_REST ?? '1', countBump: process.env.REACTION_COUNT_BUMP ?? '1' },
       // storm: the page's received plays (receive-budget.ts): started, dropped (share full), the most at once.
       receive: bench.receive,
       // The renderer's pool: workers now and at its largest (REACTION_WORKERS_MAX above REACTION_WORKERS grows it under load).

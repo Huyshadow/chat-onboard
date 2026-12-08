@@ -22,6 +22,8 @@ export interface ReceiveBudget {
   /** A slot for one received play, or null when the page's share is full. The release frees it once, however often it is called. */
   take(size: PlaySize): (() => void) | null;
   stats(): ReceiveStats;
+  /** How full the small share is now, 0..1 (0 without a share): the rest after a received play grows with it (receive-rules.ts). */
+  load(): number;
 }
 
 export function createReceiveBudget(limits: Record<PlaySize, number> = { small: RECEIVE_PLAYS_SMALL, big: RECEIVE_PLAYS_BIG }): ReceiveBudget {
@@ -43,6 +45,7 @@ export function createReceiveBudget(limits: Record<PlaySize, number> = { small: 
       };
     },
     stats: () => ({ played: s.played, dropped: s.dropped, active: { ...s.active }, peak: { ...s.peak } }),
+    load: () => (Number.isFinite(limits.small) && limits.small > 0 ? Math.min(1, s.active.small / limits.small) : 0),
   };
 }
 

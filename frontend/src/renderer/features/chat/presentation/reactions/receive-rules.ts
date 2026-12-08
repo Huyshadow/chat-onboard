@@ -1,0 +1,90 @@
+import { createContext, useContext } from 'react';
+
+// When another member's tap may play on my pill (receiver plays, spec 5.6), on top of "seen" (use-pill-seen.ts) and the page's
+// share (receive-budget.ts). All values come from the reaction config (reaction-config.ts); REACTION_SCROLL_RULES=0 and
+// REACTION_ADAPTIVE_REST=0 turn them off for an A/B run.
+//
+//   9b  scroll gate   no new play while the thread scrolls at SPEED_LIMIT px/s or faster; plays may start SETTLE ms after the last
+//                     fast scroll event. A slow reading scroll never closes the gate.
+//   9c  dwell         half of the pill on screen DWELL ms without a break, counted from when it was seen or from when the scroll got
+//                     slow, whichever is later: the dwell and the settle run at the same time, not one after the other.
+//   19  off screen    a running received play whose pill is fully off screen OFFSCREEN_STOP ms stops; its slot is freed, it never replays.
+//   18  rest          after a received play ends, the pill rests restMs(): REST_MIN when the workers are calm, up to the most
+//                     (REACTION_RECEIVE_COOLDOWN_MS) when they are busy or the page's share is nearly full, linear between.
+
+/** When a pill seen since `seenSince` may start a play (9b + 9c). `lastFastAt` is -Infinity when nothing scrolled fast. */
+export function playableAt(seenSince: number, lastFastAt: number, dwellMs: number, settleMs: number): number {
+  return Math.max(Math.max(seenSince, lastFastAt) + dwellMs, lastFastAt + settleMs);
+}
+
+export interface RestLoad {
+  /** The renderer's drawing load now, 0..1 (RendererStats.busy). */
+  busy: number;
+  /** The page's small received share in use now, 0..1 (ReceiveBudget.load). */
+  budget: number;
+}
+
+export interface RestRule { minMs: number; maxMs: number; busyThreshold: number; budgetThreshold: number }
+
+/** The rest after a received play ends (18): `minMs` with no load, `maxMs` at either threshold or above, linear between. maxMs 0 = no rest. */
+export function restMs(load: RestLoad, rule: RestRule): number {
+  if (rule.maxMs <= 0) return 0;
+  const min = Math.min(rule.minMs, rule.maxMs);
+  const f = Math.min(1, Math.max(0, load.busy / rule.busyThreshold, load.budget / rule.budgetThreshold));
+  return Math.round(min + (rule.maxMs - min) * f);
+}
+
+export interface ScrollGate {
+  /** The time of the last scroll event at the speed limit or above; -Infinity when there was none. */
+  lastFastAt(): number;
+  /** One scroll step of `px` on one scroll box, `dtMs` after its previous step. */
+  step(px: number, dtMs: number, at: number): void;
+  dispose(): void;
+}
+
+// A scroll event comes at most once a frame: two steps closer than that are measured over one frame.
+const FRAME_MS = 16;
+
+/**
+ * The page's scroll speed. Every scroll on the page (any scroll box, capture phase, passive) is measured against that box's previous
+ * scroll event: distance over time. Only the time of the last fast step is kept; the pills read it when they would start a play,
+ * so a scroll costs no React work.
+ */
+export function createScrollGate(speedLimitPxS: number, root: Document | null = typeof document === 'undefined' ? null : document, now = () => Date.now()): ScrollGate {
+  let lastFast = -Infinity;
+  const last = new WeakMap<object, { top: number; left: number; at: number }>();
+  const gate: ScrollGate = {
+    lastFastAt: () => lastFast,
+    step(px, dtMs, at) {
+      if ((Math.abs(px) * 1000) / Math.max(FRAME_MS, dtMs) >= speedLimitPxS) lastFast = at;
+    },
+    dispose: () => root?.removeEventListener('scroll', onScroll, { capture: true }),
+  };
+  const onScroll = (event: Event) => {
+    const target = event.target as Partial<Element> | null;
+    const box = target && typeof target.scrollTop === 'number' ? (target as Element) : root?.scrollingElement;
+    if (!box) return;
+    const at = now();
+    const prev = last.get(box);
+    last.set(box, { top: box.scrollTop, left: box.scrollLeft, at });
+    if (prev) gate.step(Math.hypot(box.scrollTop - prev.top, box.scrollLeft - prev.left), at - prev.at, at);
+  };
+  root?.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  return gate;
+}
+
+const pageGates = new Map<number, ScrollGate>();
+
+/** Tests provide their own gate; everyone else gets the page's one (one per speed limit, made on first use). */
+export const ScrollGateContext = createContext<ScrollGate | null>(null);
+
+export function useScrollGate(speedLimitPxS: number): ScrollGate {
+  const provided = useContext(ScrollGateContext);
+  if (provided) return provided;
+  let gate = pageGates.get(speedLimitPxS);
+  if (!gate) {
+    gate = createScrollGate(speedLimitPxS);
+    pageGates.set(speedLimitPxS, gate);
+  }
+  return gate;
+}

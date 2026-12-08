@@ -13,11 +13,22 @@
 #                                             both with the new receive rules and a fixed pool; results in .run/bench/storm-cooldown
 #   STORM_COMPARE=workers                     before = a fixed pool of 2 workers, after = adaptive up to 4 (REACTION_WORKERS_MAX),
 #                                             both with the new receive rules; results in .run/bench/storm-workers
+#   STORM_COMPARE=rules                       before = the rules of #277 (no scroll gate, dwell or off-screen stop, a fixed 2 s rest,
+#                                             no count bump), after = the defaults (REACTION_SCROLL_RULES, REACTION_ADAPTIVE_REST,
+#                                             REACTION_COUNT_BUMP); both thorvg-worker, pool 2 -> 4; results in .run/bench/storm-rules
+#   STORM_NOISE=storm|heavy                   storm (default) = the reaction flood on the viewer's own messages; heavy = the message
+#                                             storm (new messages followed at the bottom, reactions on them, two other busy chats);
+#                                             a heavy run's results go in .run/bench/<dir>-heavy
+#   The renderer is REACTION_RENDERER (default thorvg-worker, the app's default).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 compare=${STORM_COMPARE:-receive}
+noise=${STORM_NOISE:-storm}
+case $noise in storm|heavy) ;; *) echo "STORM_NOISE=$noise is not storm or heavy" >&2; exit 2 ;; esac
 run_dir=storm; [ "$compare" != receive ] && run_dir=storm-$compare
-export BENCH_NOISE=storm BENCH_RUN=$run_dir BENCH_SCENARIO=${BENCH_SCENARIO:-idle} BENCH_STORM_TARGETS=${BENCH_STORM_TARGETS:-24}
+[ "$noise" = heavy ] && run_dir=$run_dir-heavy
+export REACTION_RENDERER=${REACTION_RENDERER:-thorvg-worker}
+export BENCH_KIND=$REACTION_RENDERER BENCH_NOISE=$noise BENCH_RUN=$run_dir BENCH_SCENARIO=${BENCH_SCENARIO:-idle} BENCH_STORM_TARGETS=${BENCH_STORM_TARGETS:-24}
 # Like the renderer bench (renderers.mjs): web draws on the Mac's GPU (not SwiftShader), and the desktop app's CPU, GPU % and memory
 # come from its perf.sample lines, through the observe collector (started here when none answers).
 export BENCH_WEB_GPU=real CHAT_OBSERVE=1 CHAT_OBSERVE_URL=${CHAT_OBSERVE_URL:-http://127.0.0.1:7090} OKR_RUN_ID=bench-storm
@@ -35,7 +46,12 @@ for client in $clients; do
 export OKR_CLIENT=$client
 for ((r = 1; r <= repeats; r++)); do
   for side in before after; do
-    if [ "$compare" = workers ]; then
+    # The receive rules of this branch are on unless a side turns them off (the default modes measure other things with them on).
+    export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1
+    if [ "$compare" = rules ]; then
+      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
+      if [ "$side" = before ]; then export REACTION_SCROLL_RULES=0 REACTION_ADAPTIVE_REST=0 REACTION_COUNT_BUMP=0; fi
+    elif [ "$compare" = workers ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=0 REACTION_WORKERS=2
       if [ "$side" = before ]; then export REACTION_WORKERS_MAX=2; else export REACTION_WORKERS_MAX=4; fi
     elif [ "$compare" = cooldown ]; then
