@@ -25,6 +25,7 @@
 #                                             scroll = cycles of fast flings (3000 px/s) that take the flooded messages off
 #                                             screen and back, a slow reading scroll (400 px/s), a short bounce and a rest.
 #                                             Each run writes storm-<client>-<scenario>-<side>-r<n>.
+#   STORM_RESUME=1                            keep runs that already have an ok result (finish a stopped bench)
 #   At the end the HTML report of every storm run in .run/bench (storm-report.mjs) is written to .run/bench/storm-report.html;
 #   STORM_OPEN=1 opens it.
 set -euo pipefail
@@ -73,6 +74,8 @@ for ((r = 1; r <= repeats; r++)); do
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=0 REACTION_WORKERS_MAX=2
     fi
     export BENCH_RUN_ID="storm-$client-$scenario-$side-r$r" BENCH_REPEAT=$r
+    # STORM_RESUME=1: a run that already has an ok result is kept, not run again.
+    if [ "${STORM_RESUME:-0}" = 1 ] && grep -q '"status": "ok"' ".run/bench/$run_dir/$BENCH_RUN_ID/result.json" 2>/dev/null; then continue; fi
     bash scripts/test-live.sh ui tests/e2e/reaction/renderer-bench.spec.ts || status=$?
   done
 done

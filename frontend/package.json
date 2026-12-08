@@ -51,6 +51,7 @@
     "bench:storm:rules": "STORM_COMPARE=rules STORM_CLIENTS=${STORM_CLIENTS:-'web desktop'} STORM_SCENARIOS='idle interaction scroll' STORM_OPEN=${STORM_OPEN:-1} bash scripts/bench/storm.sh",
     "bench:storm:messages": "STORM_COMPARE=rules STORM_NOISE=heavy STORM_CLIENTS=${STORM_CLIENTS:-'web desktop'} STORM_SCENARIOS='idle interaction scroll' STORM_OPEN=${STORM_OPEN:-1} bash scripts/bench/storm.sh",
     "bench:storm:both": "bash scripts/bench/storm-both.sh",
+    "bench:storm:quick": "STORM_COMPARE=rules STORM_CLIENTS=${STORM_CLIENTS:-'web desktop'} STORM_SCENARIOS='idle scroll' STORM_REPEATS=${STORM_REPEATS:-2} STORM_RESUME=${STORM_RESUME:-1} STORM_OPEN=${STORM_OPEN:-1} bash scripts/bench/storm.sh",
     "bench:storm:report": "node scripts/bench/storm-report.mjs --open",
     "bench:gate": "bash scripts/test-live.sh bench --only gate",
     "bench:bytes": "node scripts/bench/bytes.mjs"
