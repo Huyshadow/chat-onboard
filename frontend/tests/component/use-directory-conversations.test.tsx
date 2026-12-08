@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationTitle, DirectoryPort } from '@renderer/features/chat/application/directory/directory-port';
-import { useDirectoryConversations, type DirectoryConversationsInput } from '@renderer/features/chat/presentation/hooks/useDirectoryConversations';
+import { useDirectoryConversations, type DirectoryConversationsInput } from '@renderer/features/chat/presentation/conversations/useDirectoryConversations';
 
 afterEach(cleanup);
 

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { DirectoryPort, NewConversationRequest, Person } from '@renderer/features/chat/application/directory/directory-port';
-import { avatarInitial, hueOf } from '../utils/model';
-import { newConversationMessageFor } from '../utils/ui-copy';
+import { avatarInitial, hueOf } from '../shared/model';
+import { newConversationMessageFor } from '../shared/ui-copy';
 
 export const MIN_QUERY = 2;
 /** The wait after the last keystroke before a search goes out. */

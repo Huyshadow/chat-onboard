@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { PresenceLabel } from './PresenceLabel';
-import { avatarInitial, hueOf } from '../utils/model';
-import { unreadText } from '../utils/rail-rows';
+import { avatarInitial, hueOf } from '../shared/model';
+import { unreadText } from '../conversations/rail-rows';
 
 export interface ThreadHeaderProps {
   convId: number;

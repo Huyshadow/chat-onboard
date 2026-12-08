@@ -6,13 +6,11 @@
 | --- | --- |
 | `app/` | Desktop app shell and shared web/desktop theme |
 | `web/` | Browser page and entry point; imports the shared theme and chat styles |
-| `features/chat/presentation/{shell,conversations,thread,composer,attachments}/` | Chat UI by screen area, each component with its stylesheet: `shell/` (panel, app rail, login, loading, error, theme menu), `conversations/` (conversation list, new chat), `thread/` (conversation view, header, message list and rows, banners), `composer/`, `attachments/` |
+| `features/chat/presentation/{shell,conversations,thread,composer,attachments}/` | Chat UI by screen area, each component with its stylesheet and the hooks and pure helpers only that area uses: `shell/` (panel, app rail, login, loading, error, theme menu), `conversations/` (conversation list, new chat), `thread/` (conversation view, header, message list and rows, banners), `composer/`, `attachments/` |
 | `features/chat/presentation/reactions/` | Reaction UI in `components/` (pill, who-reacted dialog, picker, icons, Lottie, custom reacts) and its page wiring (renderer and factory context, receive budget and rules) |
-| `features/chat/presentation/shared/` | `shared.css`: visual classes every area and the browser use |
+| `features/chat/presentation/shared/` | What several areas use: `shared.css` (visual classes every area and the browser use), `model.ts` (message model), `ui-copy.ts`, `attachment-display.ts` |
 | `features/chat/application/` | Plain asynchronous data policy by feature: `access/` (the `ChatAccess` ports, browser polling), `history/` (conversation, drafts, pure history rules), `directory/`, `send/` (submission, client ids), `reactions/` (sender lane, pending reacts). No React, DOM, desktop global, IndexedDB or IPC schema |
-| `features/chat/presentation/hooks/` | React bindings: state, visibility and scroll refs around the coordinators |
 | `features/chat/adapters/desktop/`, `adapters/web/` | Desktop access (preload API: history, drafts and search in the chat database) and browser access (Worker snapshot and actions) behind the application's `ChatAccess` ports |
-| `features/chat/presentation/utils/` | Message model, UI copy, attachment display and scroll calculations |
 | `lib/` | Renderer utilities used across features. `main.tsx` and `web/main.tsx` are the composition roots |
 | `lib/reaction-anim/` | Reaction animation library, no chat code (ESLint enforces it): `core/` (renderer interface, factory, worker protocol, play bookkeeping), `engines/` (ThorVG worker, lottie-web, raw Lottie, tlottie, sprite, cached blit, SVG still), `workers/` (worker entries, pools, in-page port), `decorators/` (observer, interaction stop), `frames/` (frame cache, ticker, shared canvas), `assets/` (the reaction file index), `bench/` (renderer benchmark; a shipped build stubs `bench-renderers.ts`) |
 
@@ -40,4 +38,4 @@ messages the page holds and the login/logout/send/retry actions, so the browser 
 Both platforms give the conversation list and the New chat dialog a `DirectoryPort` (IPC on desktop, the bridge's
 `/api/directory/*` routes in the browser).
 
-For the browser flow, start with `web/WebChat.tsx`, then the hooks in `features/chat/presentation/hooks/` (`useBrowserChat`, `useWebSession`, `useDirectoryConversations`), then `application/access/browser-chat.ts`, `application/directory/known-conversations.ts` and `web/api.ts`.
+For the browser flow, start with `web/WebChat.tsx`, then the hooks `presentation/shell/useBrowserChat.ts`, `shell/useWebSession.ts` and `conversations/useDirectoryConversations.ts`, then `application/access/browser-chat.ts`, `application/directory/known-conversations.ts` and `web/api.ts`.

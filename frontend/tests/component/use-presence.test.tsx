@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
-import { PRESENCE_CHUNK, PRESENCE_POLL_MS, usePresence } from '../../src/renderer/features/chat/presentation/hooks/usePresence';
+import { PRESENCE_CHUNK, PRESENCE_POLL_MS, usePresence } from '../../src/renderer/features/chat/presentation/conversations/usePresence';
 
 const ok = (online: string[]) => ({ ok: true as const, data: { online } });
 const failed = () => ({ ok: false as const, error: { code: 'E_CHAT_UNAVAILABLE' } });

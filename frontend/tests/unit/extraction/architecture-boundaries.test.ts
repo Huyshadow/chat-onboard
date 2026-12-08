@@ -113,7 +113,7 @@ describe('desktop adapters (src/main/adapters)', () => {
 
 describe('renderer chat adapters (src/renderer/features/chat/adapters)', () => {
   const adapter = 'src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts';
-  forbidden(adapter, 'the presentation layer', `import { useDraft } from '../../presentation/hooks/useDraft';\nexport const a = useDraft;`);
+  forbidden(adapter, 'the presentation layer', `import { useDraft } from '../../presentation/composer/useDraft';\nexport const a = useDraft;`);
   forbidden(adapter, 'a type-only presentation import', `import type { ChatPanelProps } from '../../presentation/components/ChatPanel';\nexport type A = ChatPanelProps;`);
   forbidden(adapter, 'the renderer entry', `import '../../../../main';`);
   forbidden(adapter, 'the browser entry', `import '../../../../web/main';`);
@@ -146,12 +146,12 @@ describe('renderer application (src/renderer/features/chat/application)', () => 
   forbidden(RENDERER_APPLICATION, 'React', `import { useState } from 'react';\nexport const a = useState;`);
   forbidden(RENDERER_APPLICATION, 'a Node builtin', `import path from 'node:path';\nexport const a = path;`);
   forbidden(RENDERER_APPLICATION, 'the desktop global', `import { desktop } from '../../../../lib/desktop';\nexport const a = desktop;`);
-  forbidden(RENDERER_APPLICATION, 'a view helper', `import { rowKey } from '../../utils/model';\nexport const a = rowKey;`);
+  forbidden(RENDERER_APPLICATION, 'a view helper', `import { rowKey } from '../../presentation/shared/model';\nexport const a = rowKey;`);
   forbidden(RENDERER_APPLICATION, 'an IPC schema', `import type { ChatMessage } from '../../../../../shared/ipc/channels/chat';\nexport type A = ChatMessage;`);
   forbidden(RENDERER_APPLICATION, 'a web schema module', `import type { WebChatSnapshot } from '../../../../../shared/web-chat';\nexport type A = WebChatSnapshot;`);
   forbidden(RENDERER_APPLICATION, 'a dynamic import', `export const load = () => import('./history-model');`);
-  forbidden(RENDERER_APPLICATION, 'a re-export of a hook', `export { useDraft } from '../../hooks/useDraft';`);
-  forbidden(RENDERER_APPLICATION, 'a path with an embedded escape', `import { x } from './sub/../../../utils/model';\nexport const a = x;`);
+  forbidden(RENDERER_APPLICATION, 'a re-export of a hook', `export { useDraft } from '../../presentation/composer/useDraft';`);
+  forbidden(RENDERER_APPLICATION, 'a path with an embedded escape', `import { x } from './sub/../../../presentation/shared/model';\nexport const a = x;`);
   forbidden(RENDERER_APPLICATION, 'the desktop session domain', `import type { DesktopChatStatus } from '../../../../../shared/domain/chat-session-domain';\nexport type A = DesktopChatStatus;`);
   allowed(RENDERER_APPLICATION, 'a module in another feature folder', `import type { ChatAccess } from '../access/chat-access';\nexport type A = ChatAccess;`);
   allowed(RENDERER_APPLICATION, 'a sibling module', `import type { ViewMessage } from './history-model';\nexport type A = ViewMessage;`);
@@ -183,7 +183,7 @@ describe('path aliases preserve architecture boundaries', () => {
   forbidden('src/db/adapters/crypto/crypto.ts', 'an aliased db composition root', `import '@db/runtime';`);
   forbidden('src/main/adapters/lifecycle/disposables.ts', 'an aliased desktop composition root', `import '@main/compose/chat';`);
   forbidden('src/main/adapters/lifecycle/disposables.ts', 'an aliased preload', `import '@preload/preload';`);
-  forbidden('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased presentation module', `import '@renderer/features/chat/presentation/hooks/useDraft';`);
+  forbidden('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased presentation module', `import '@renderer/features/chat/presentation/composer/useDraft';`);
   forbidden('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased renderer entry', `import '@renderer/main';`);
   forbidden('src/shared/web-chat.ts', 'an aliased platform module from shared', `import '@platform/logger';`);
   forbidden('src/platform/logger.ts', 'an aliased chat module from platform', `import '@chat/application/engine/engine';`);

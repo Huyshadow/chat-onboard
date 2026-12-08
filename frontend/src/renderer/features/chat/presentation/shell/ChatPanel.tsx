@@ -4,10 +4,10 @@ import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/des
 import { loginFailureCopy, SESSION_ENDED } from '@shared/domain/auth-copy';
 import { ChatBody } from './ChatBody';
 import { ChatShell } from './ChatShell';
-import { BLOCKED_STATES, chatMessageFor, chatStateCopy, chatStateScreen, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
+import { BLOCKED_STATES, chatMessageFor, chatStateCopy, chatStateScreen, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../shared/ui-copy';
 import { ErrorScreen } from './ErrorScreen';
-import { describeStatus, identityOf, statusTone } from '../utils/model';
-import { useChatStatus } from '../hooks/useChatStatus';
+import { describeStatus, identityOf, statusTone } from '../shared/model';
+import { useChatStatus } from './useChatStatus';
 import { LoadingState } from './LoadingState';
 import type { ThemeChoice } from './ThemeMenu';
 

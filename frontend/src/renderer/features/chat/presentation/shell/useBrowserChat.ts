@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SIGNED_OUT } from '@shared/web-chat';
 import type { BrowserChatAccess } from '@renderer/features/chat/application/access/chat-access';
-import { chatMessageFor } from '../utils/ui-copy';
-import { toastFor, type Toast } from '../utils/send-status';
-import { useToasts } from './useToasts';
+import { chatMessageFor } from '../shared/ui-copy';
+import { toastFor, type Toast } from '../thread/send-status';
+import { useToasts } from '../thread/useToasts';
 import { createBrowserChatCoordinator, type BrowserAction, type BrowserChatCoordinator, type BrowserChatView } from '@renderer/features/chat/application/access/browser-chat';
 
 const INITIAL_VIEW: BrowserChatView = { snapshot: SIGNED_OUT, loaded: [], selected: undefined, error: null, outage: null, busy: false, progress: new Map(), hasOlder: false };

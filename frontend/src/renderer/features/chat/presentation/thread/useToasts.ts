@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Toast } from '../utils/send-status';
+import type { Toast } from './send-status';
 
 /** How long a toast stays. */
 export const TOAST_MS = 4_000;

@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { usePopover } from '../hooks/usePopover';
+import { usePopover } from './usePopover';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
 

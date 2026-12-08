@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
-import { avatarInitial, capCount, hueOf } from '../../utils/model';
+import { avatarInitial, capCount, hueOf } from '@renderer/features/chat/presentation/shared/model';
 import { ReactIcon } from './ReactIcon';
 import { OTHERS, labelOf, totalsOf } from './react-totals';
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { createPortal } from 'react-dom';
 import { RECEIVE_PLAY_TTL_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
-import { capCount } from '../../utils/model';
+import { capCount } from '@renderer/features/chat/presentation/shared/model';
 import { usePillSeen } from '../use-pill-seen';
 import { ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';

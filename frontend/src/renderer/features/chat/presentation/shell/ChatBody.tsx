@@ -3,11 +3,11 @@ import type { ChatSearchHit, ChatStatus, Conversation, ConversationTitle } from 
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { trailing } from '@renderer/lib/trailing';
 import { ConversationView } from '../thread/ConversationView';
-import { mergeRows, totalUnread } from '../utils/rail-rows';
-import { useConversationTitles } from '../hooks/useConversationTitles';
-import { useDesktopOnline } from '../hooks/useDesktopOnline';
-import { useOpenConvObserve } from '../hooks/useOpenConvObserve';
-import { usePresence } from '../hooks/usePresence';
+import { mergeRows, totalUnread } from '../conversations/rail-rows';
+import { useConversationTitles } from '../conversations/useConversationTitles';
+import { useDesktopOnline } from './useDesktopOnline';
+import { useOpenConvObserve } from './useOpenConvObserve';
+import { usePresence } from '../conversations/usePresence';
 import { NewConversationDialog } from '../conversations/NewConversationDialog';
 import { ConversationRail } from '../conversations/ConversationRail';
 

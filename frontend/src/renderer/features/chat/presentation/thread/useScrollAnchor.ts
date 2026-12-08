@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, type RefObject, type UIEvent } from 'react';
-import { anchoredScrollTop, isNearBottom } from '../utils/scroll';
+import { anchoredScrollTop, isNearBottom } from './scroll';
 
 export interface ScrollAnchor {
   readonly atBottom: { readonly current: boolean };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterRows, totalUnread, unreadText, type RailRow } from '../../src/renderer/features/chat/presentation/utils/rail-rows';
+import { filterRows, totalUnread, unreadText, type RailRow } from '../../src/renderer/features/chat/presentation/conversations/rail-rows';
 
 const row = (convId: number, over: Partial<RailRow> = {}): RailRow => ({
   convId, title: `c${convId}`, kind: 'direct', peer: null, preview: null, lastTs: null, unread: 0, ...over,

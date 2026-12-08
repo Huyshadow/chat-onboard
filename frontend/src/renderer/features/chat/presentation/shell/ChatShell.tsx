@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { avatarInitial, type statusTone } from '../utils/model';
+import { avatarInitial, type statusTone } from '../shared/model';
 import { LoadingState } from './LoadingState';
 import { LoginForm } from './LoginForm';
 import { AppRail } from './AppRail';

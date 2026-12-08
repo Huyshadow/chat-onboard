@@ -2,7 +2,7 @@ import { createContext, useContext, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import { reactionAsset } from '@renderer/lib/reaction-anim/assets/reaction-assets';
-import { mediaUrl } from '../../utils/attachment-display';
+import { mediaUrl } from '@renderer/features/chat/presentation/shared/attachment-display';
 
 /**
  * The still a builtin is drawn from: the SVG set's `idle.svg` when this build has one, else the Lottie set's `idle.webp`,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeLatest, oldestSeq, prependOlder, type ViewMessage } from '../../src/renderer/features/chat/application/history/history-model';
-import { avatarInitial, continuesGroup, describeStatus, GROUP_GAP_MS, hueOf, identityOf, listTime, rowKey, statusTone } from '../../src/renderer/features/chat/presentation/utils/model';
+import { avatarInitial, continuesGroup, describeStatus, GROUP_GAP_MS, hueOf, identityOf, listTime, rowKey, statusTone } from '../../src/renderer/features/chat/presentation/shared/model';
 
 const sent = (seq: number): ViewMessage => ({ convId: 1, seq, clientMsgId: null, sender: 'alice', body: `m${seq}`, ts: seq, mine: false, state: 'sent', attachment: null });
 const pending = (id: string): ViewMessage => ({ convId: 1, seq: null, clientMsgId: id, sender: 'bob', body: id, ts: 99, mine: true, state: 'pending', attachment: null });

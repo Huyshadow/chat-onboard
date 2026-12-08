@@ -10,7 +10,7 @@ import {
   TOAST_COPY,
   toastDetail,
   toastFor,
-} from '../../../src/renderer/features/chat/presentation/utils/send-status';
+} from '../../../src/renderer/features/chat/presentation/thread/send-status';
 
 // v1/6 Task 1 (spec §6.3 send queue states, R2, R3): every indicator is a pure function of published state.
 

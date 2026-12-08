@@ -1,9 +1,9 @@
 import { useMemo, type ReactNode, type RefObject, type UIEventHandler } from 'react';
-import type { UploadProgress } from '../utils/attachment-display';
+import type { UploadProgress } from '../shared/attachment-display';
 import type { ChatViewMember, ChatViewReceipts } from '@shared/domain/chat-view';
-import type { ThreadMessage } from '../utils/thread-message';
-import { threadItems } from '../utils/thread-items';
-import type { ReceiptLabel } from '../utils/send-status';
+import type { ThreadMessage } from './thread-message';
+import { threadItems } from './thread-items';
+import type { ReceiptLabel } from './send-status';
 import { MessageRow, type RowActions } from './MessageRow';
 
 export interface MessageListProps {

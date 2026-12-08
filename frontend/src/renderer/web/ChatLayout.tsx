@@ -4,10 +4,10 @@ import type { PageReacts } from '../features/chat/application/reactions/page-rea
 import type { DirectoryPort } from '../features/chat/application/directory/directory-port';
 import { ConversationRail } from '../features/chat/presentation/conversations/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/conversations/NewConversationDialog';
-import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';
-import { totalUnread } from '../features/chat/presentation/utils/rail-rows';
-import { useOpenConvObserve } from '../features/chat/presentation/hooks/useOpenConvObserve';
-import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
+import { useDirectoryConversations } from '../features/chat/presentation/conversations/useDirectoryConversations';
+import { totalUnread } from '../features/chat/presentation/conversations/rail-rows';
+import { useOpenConvObserve } from '../features/chat/presentation/shell/useOpenConvObserve';
+import { searchLoaded } from '../features/chat/presentation/conversations/loaded-search';
 import { BrowserThread, type ThreadControls } from './BrowserThread';
 
 interface ChatLayoutProps {

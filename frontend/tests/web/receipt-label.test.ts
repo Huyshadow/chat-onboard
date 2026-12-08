@@ -2,7 +2,7 @@
 // it is read per member: Delivered when at least one member's delivered_id reaches it, Seen when at least one read_id does.
 import { describe, expect, it } from 'vitest';
 import { receiptLabel } from '../../src/renderer/features/chat/presentation/thread/MessageList';
-import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
+import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/thread/thread-message';
 import { mergeReceipts, type ChatViewMember, type ChatViewReceipts } from '../../src/shared/domain/chat-view';
 import { WebReceipts } from '../../src/shared/web-chat';
 import { chatReceipts } from '../../src/shared/ipc/channels/chat';

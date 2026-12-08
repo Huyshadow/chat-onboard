@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { createChatListWatch, type ChatListWatch } from '@renderer/observe/chat-list-watch';
 import { pageProbe, takeConvSignalAt } from '@renderer/observe/probe';
-import type { RailRow } from '../utils/rail-rows';
+import type { RailRow } from './rail-rows';
 
 /**
  * Harness only: `chat_list.update` whenever a chat's "X reacted to your message" line changes in the list this page draws. With observing off

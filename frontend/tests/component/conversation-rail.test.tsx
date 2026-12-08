@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConversationRail, type ConversationRailProps } from '../../src/renderer/features/chat/presentation/conversations/ConversationRail';
-import { knownFromLoaded, mergeRows, type RailRow } from '../../src/renderer/features/chat/presentation/utils/rail-rows';
-import { listTime } from '../../src/renderer/features/chat/presentation/utils/model';
+import { knownFromLoaded, mergeRows, type RailRow } from '../../src/renderer/features/chat/presentation/conversations/rail-rows';
+import { listTime } from '../../src/renderer/features/chat/presentation/shared/model';
 
 afterEach(cleanup);
 

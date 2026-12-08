@@ -4,7 +4,7 @@ import type { DesktopChatAccess } from '@renderer/features/chat/application/acce
 import { createConversationCoordinator, type ConversationCoordinator, type LocalSends } from '@renderer/features/chat/application/history/conversation';
 import type { ViewMessage } from '@renderer/features/chat/application/history/history-model';
 import type { ChatViewReceipts } from '@shared/domain/chat-view';
-import { chatMessageFor } from '../utils/ui-copy';
+import { chatMessageFor } from '../shared/ui-copy';
 import type { ScrollAnchor } from './useScrollAnchor';
 
 export interface ConversationMessages {

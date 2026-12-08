@@ -4,9 +4,9 @@ import type { BrowserChatAccess } from '../features/chat/application/access/chat
 import type { BrowserAction } from '../features/chat/application/access/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory/directory-port';
 import { ChatShell } from '../features/chat/presentation/shell/ChatShell';
-import { useBrowserChat } from '../features/chat/presentation/hooks/useBrowserChat';
-import { useWebSession } from '../features/chat/presentation/hooks/useWebSession';
-import { statusTone } from '../features/chat/presentation/utils/model';
+import { useBrowserChat } from '../features/chat/presentation/shell/useBrowserChat';
+import { useWebSession } from '../features/chat/presentation/shell/useWebSession';
+import { statusTone } from '../features/chat/presentation/shared/model';
 import { themeStore, type ThemeStore } from './themeStore';
 import { ChatLayout } from './ChatLayout';
 import { useThemeChoice } from './useThemeChoice';

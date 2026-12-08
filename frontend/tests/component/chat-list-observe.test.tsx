@@ -1,8 +1,8 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { useChatListObserve } from '../../src/renderer/features/chat/presentation/hooks/useChatListObserve';
+import { useChatListObserve } from '../../src/renderer/features/chat/presentation/conversations/useChatListObserve';
 import { noteSignalAt, setPageProbe } from '../../src/renderer/observe/probe';
-import type { RailRow } from '../../src/renderer/features/chat/presentation/utils/rail-rows';
+import type { RailRow } from '../../src/renderer/features/chat/presentation/conversations/rail-rows';
 import type { ReactObserver } from '../../src/shared/observe/event';
 
 // The hook ConversationRail calls with the rows it draws: with a page probe it emits chat_list.update when a chat's reaction line changes,
