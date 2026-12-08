@@ -56,7 +56,7 @@ as well (D4). The earlier `?bridge=node` HTTP-polling path has been removed.
 
 ## 2. Desktop UI to durable outbox
 
-Read `src/renderer/features/chat/presentation/components/Composer.tsx` and
+Read `src/renderer/features/chat/presentation/composer/Composer.tsx` and
 `src/renderer/features/chat/presentation/composer/useDraft.ts`, then
 `src/preload/preload.ts` → `src/chat/adapters/port/port-server.ts` → `port-ops.ts` →
 `runtime.ts` → `application/session/session.ts` (session commands and lifecycle) →

@@ -114,7 +114,7 @@ describe('desktop adapters (src/main/adapters)', () => {
 describe('renderer chat adapters (src/renderer/features/chat/adapters)', () => {
   const adapter = 'src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts';
   forbidden(adapter, 'the presentation layer', `import { useDraft } from '../../presentation/composer/useDraft';\nexport const a = useDraft;`);
-  forbidden(adapter, 'a type-only presentation import', `import type { ChatPanelProps } from '../../presentation/components/ChatPanel';\nexport type A = ChatPanelProps;`);
+  forbidden(adapter, 'a type-only presentation import', `import type { ChatPanelProps } from '../../presentation/shell/ChatPanel';\nexport type A = ChatPanelProps;`);
   forbidden(adapter, 'the renderer entry', `import '../../../../main';`);
   forbidden(adapter, 'the browser entry', `import '../../../../web/main';`);
   forbidden(adapter, 'the main process', `import { x } from '../../../../../main/adapters/ipc/handlers/chat';\nexport const a = x;`);
