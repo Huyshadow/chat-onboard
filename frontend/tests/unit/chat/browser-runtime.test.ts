@@ -8,7 +8,8 @@ import type { MessageRow, UnsentFile } from '../../../src/chat/adapters/storage/
 type OutboxRow = Omit<MessageRow, 'attachment' | 'file'> & { attachment?: UnsentFile };
 import { nodeConnect } from '../../../src/chat/adapters/server/node-socket';
 import type { ByteSocket } from '../../../src/chat/adapters/server/socket';
-import { createBrowserRuntime, DELTA_COALESCE_MS } from '../../../src/chat/browser-runtime';
+import { createBrowserRuntime } from '../../../src/chat/browser-runtime';
+import { DELTA_COALESCE_MS } from '../../../src/chat/browser-runtime/deltas';
 import type { Logger } from '../../../src/platform/logger';
 import type { ChatViewMessage } from '../../../src/shared/domain/chat-view';
 import { CHAT_PAGE } from '../../../src/shared/limits';
