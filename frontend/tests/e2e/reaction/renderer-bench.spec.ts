@@ -3,7 +3,7 @@ import path from 'node:path';
 import { test } from '@playwright/test';
 import { perfSamplesInFile, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
 import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId } from './live';
-import { captureShots, drive, noiseMode, runBenchNoise, scrollSummary, setupConversation, stormTargetsOnScreen, type Scenario } from './bench/drive';
+import { afterFlingTimeline, captureShots, drive, noiseMode, runBenchNoise, scrollSummary, setupConversation, stormTargetsOnScreen, type Scenario } from './bench/drive';
 import { readInputs, sampleMemory, startTrace } from './bench/probes';
 
 // Renderer benchmark (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md): ONE run of one scenario with
@@ -109,14 +109,14 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     write({
       status: 'ok', startedAt, durationMs: Date.now() - startedAt, measures, missing,
       shots,
-      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu, receivePlay: process.env.REACTION_RECEIVE_PLAY ?? 'trailing', receiveLimit: process.env.REACTION_RECEIVE_LIMIT ?? '1', workersMax: process.env.REACTION_WORKERS_MAX ?? '4', receiveCooldownMs: process.env.REACTION_RECEIVE_COOLDOWN_MS ?? '2000', scrollRules: process.env.REACTION_SCROLL_RULES ?? '1', adaptiveRest: process.env.REACTION_ADAPTIVE_REST ?? '1', countBump: process.env.REACTION_COUNT_BUMP ?? '1' },
+      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu, receivePlay: process.env.REACTION_RECEIVE_PLAY ?? 'trailing', receiveLimit: process.env.REACTION_RECEIVE_LIMIT ?? '1', workersMax: process.env.REACTION_WORKERS_MAX ?? '4', receiveCooldownMs: process.env.REACTION_RECEIVE_COOLDOWN_MS ?? '2000', scrollRules: process.env.REACTION_SCROLL_RULES ?? '1', adaptiveRest: process.env.REACTION_ADAPTIVE_REST ?? '1', countBump: process.env.REACTION_COUNT_BUMP ?? '1', startStaggerMs: process.env.REACTION_START_STAGGER_MS ?? '80' },
       // storm: the page's received plays (receive-budget.ts): started, dropped (share full), the most at once.
       receive: bench.receive,
       // The renderer's pool: workers now and at its largest (REACTION_WORKERS_MAX above REACTION_WORKERS grows it under load).
       renderer: bench.renderer,
       ...(targetsOnScreen !== null && { storm: { targets: chat.targets.length, targetsOnScreen } }),
       // scroll: frames per phase and the received plays that started in each (raw.plays carry their start on the same clock).
-      ...(driven.scroll && { scroll: scrollSummary(driven.scroll, raw.plays), scrollPhases: driven.scroll }),
+      ...(driven.scroll && { scroll: scrollSummary(driven.scroll, raw.plays), afterFling: afterFlingTimeline(driven.scroll, raw.plays), scrollPhases: driven.scroll }),
       scenarioRun: { seconds: SECONDS, cycles: driven.cycles, failedActions: driven.failed, noisePerSec: noise.perSec, plays: raw.plays.length, inputs: raw.inputs.length, reactions: noise.reactions },
     });
   } catch (error) {

@@ -15,6 +15,7 @@ const out = path.resolve(args.includes('--out') ? args[args.indexOf('--out') + 1
 // Which bench a run folder is, and what its two sides mean (storm.sh STORM_COMPARE / STORM_NOISE).
 const COMPARES = {
   rules: { title: 'Receive rules', before: '#277 rules', after: 'New rules' },
+  stagger: { title: 'Start stagger', before: 'All at once', after: '80 ms apart' },
   receive: { title: 'Receive strategy', before: 'Restart, no share', after: 'Trailing + share' },
   cooldown: { title: 'Cooldown', before: 'No rest', after: '2 s rest' },
   workers: { title: 'Worker pool', before: 'Pool 2', after: 'Pool 2 → 4' },
@@ -67,6 +68,7 @@ const METRICS = [
   ['scroll.slowStarts', 'Plays started while reading', '', null, 'Scroll'],
   ['scroll.bounceStarts', 'Plays started in a bounce', '', null, 'Scroll'],
   ['scroll.stillStarts', 'Plays started while still', '', null, 'Scroll'],
+  ['scroll.stillPeak100', 'Most plays started within 100 ms while still (bunch-up)', '', 'down', 'Scroll'],
   ['scroll.cut', 'Plays cut short (stopped)', '', null, 'Scroll'],
   ['scroll.cycles', 'Scroll cycles run', '', null, 'Scroll'],
   ['receive.played', 'Received plays started', '', null, 'Receive'],
@@ -124,6 +126,14 @@ const median = (xs) => {
   return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
 };
 
+// The plays after a fling stops (afterFlingTimeline in drive.ts), averaged bin by bin over the runs; null when no run has one.
+function meanTimeline(ts) {
+  if (!ts.length) return null;
+  const n = Math.max(...ts.map((t) => t.perFling.length));
+  const perFling = Array.from({ length: n }, (_, i) => Math.round((ts.reduce((sum, t) => sum + (t.perFling[i] ?? 0), 0) / ts.length) * 100) / 100);
+  return { binMs: ts[0].binMs, flings: ts.reduce((sum, t) => sum + t.flings, 0), perFling };
+}
+
 function build(runs) {
   const groups = new Map();
   for (const r of runs) {
@@ -143,6 +153,7 @@ function build(runs) {
         label: g.bench[side], total: all.length, ok: ok.length,
         values: Object.fromEntries(METRICS.map(([k]) => [k, { median: median(ok.map((r) => get(r, k))), runs: ok.map((r) => get(r, k) ?? null) }])),
         missing: Object.fromEntries(METRICS.map(([k]) => [k, ok.map((r) => get(r.missing ?? {}, k.replace(/^measures\./, ''))).find(Boolean) ?? null])),
+        afterFling: meanTimeline(ok.map((r) => r.afterFling).filter(Boolean)),
       };
     }
     const first = g.runs.find((r) => r.status === 'ok') ?? g.runs[0];
@@ -199,8 +210,13 @@ function insightsOf(g) {
   if (gapA != null && gapB != null && Math.abs(gapA - gapB) >= 5) {
     add(gapA < gapB ? 'good' : 'bad', `Longest frame gap in a fling: ${r1(gapB)} → ${r1(gapA)} ms`, 'One frame is 16.7 ms; a longer gap is a visible hitch while scrolling.');
   }
+  const [pkB, pkA] = both('scroll.stillPeak100');
+  if (pkA != null && pkB != null && pkA !== pkB) {
+    add(pkA < pkB ? 'good' : 'bad', `Most plays starting together after a fling: ${r1(pkB)} → ${r1(pkA)}`,
+      'The most plays that started within 100 ms of each other while the thread was still; REACTION_START_STAGGER_MS spreads them.');
+  }
   const [stB, stA] = both('scroll.stillStarts');
-  if (stA != null && stB != null && stA > stB * 1.5) {
+  if (pkA == null && stA != null && stB != null && stA > stB * 1.5) {
     add('bad', `Plays bunch up when the scroll stops: ${r1(stB)} → ${r1(stA)}`,
       'The plays held back during a fling all start 100 ms after it ends, so many pills animate at the same moment. Staggering the starts would spread them.');
   }
@@ -325,6 +341,7 @@ h3 { font-size: 13px; margin: 0 0 8px; font-weight: 600; }
 .group-head h3 { font-size: 18px; margin: 0; }
 .charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart.wide { grid-column: 1 / -1; }
 .chart .delta { font-size: 12px; font-variant-numeric: tabular-nums; }
 .tip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.15); max-width: 280px; display: none; }
@@ -452,8 +469,37 @@ function chart(m, g) {
     + (line ? ' <span class="muted" style="font-weight:400">┆ ' + esc(line.label) + '</span>' : '') + '</h3>' + svg + '</div>';
 }
 
+// The bunch-up, drawn: plays started in each 50 ms after a fling stops, per fling, before and after side by side.
+function flingChart(g) {
+  const b = g.sides.before.afterFling, a = g.sides.after.afterFling;
+  if (!b && !a) return '';
+  const t = a ?? b, n = t.perFling.length, bin = t.binMs;
+  const hi = Math.max(1, ...(b?.perFling ?? []), ...(a?.perFling ?? []));
+  const W = 880, L = 36, R = 12, top = 12, H = 220, plotH = H - top - 30;
+  const slot = (W - L - R) / n, barW = Math.max(2, slot / 2 - 2);
+  const y = (v) => top + plotH - (v / hi) * plotH;
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Plays started after a fling stops">';
+  for (const f of [0, 0.5, 1]) svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(hi * f) + '" y2="' + y(hi * f) + '" stroke="var(--grid)"/>'
+    + '<text x="' + (L - 6) + '" y="' + (y(hi * f) + 4) + '" font-size="10" text-anchor="end" fill="var(--text-muted)">' + fmt(hi * f) + '</text>';
+  [['before', b, 'var(--series-before)', 0], ['after', a, 'var(--series-after)', 1]].forEach(([side, tl, color, k]) => {
+    if (!tl) return;
+    tl.perFling.forEach((v, i) => {
+      if (v <= 0) return;
+      const x = L + i * slot + 1 + k * (barW + 1);
+      svg += '<rect x="' + x + '" y="' + y(v) + '" width="' + barW + '" height="' + (top + plotH - y(v)) + '" rx="1.5" fill="' + color + '">'
+        + '<title>' + esc(g.sides[side].label) + ': ' + fmt(v) + ' plays per fling, ' + i * bin + '–' + (i + 1) * bin + ' ms</title></rect>';
+    });
+  });
+  for (let i = 0; i <= n; i += 2) svg += '<text x="' + (L + i * slot) + '" y="' + (H - 12) + '" font-size="10" text-anchor="middle" fill="var(--text-muted)">' + i * bin + '</text>';
+  svg += '<text x="' + ((W + L) / 2) + '" y="' + H + '" font-size="10.5" text-anchor="middle" fill="var(--text-secondary)">ms after the fling stops</text></svg>';
+  const peak = (tl) => (tl ? fmt(Math.max(...tl.perFling)) : '–');
+  return '<div class="card chart wide"><h3>Plays started after a fling stops <span class="muted">(per fling, ' + bin + ' ms bins; one tap draws 2 layers)</span></h3>'
+    + '<div class="muted">Highest bar: ' + esc(g.sides.before.label) + ' ' + peak(b) + ' → ' + esc(g.sides.after.label) + ' ' + peak(a) + '</div>' + svg + '</div>';
+}
+
 function charts(groups) {
   return groups.map((g) => '<div class="group-head"><h3>' + esc(g.title) + '</h3><span class="muted">' + esc(g.client) + '</span></div>'
+    + (flingChart(g) ? '<div class="charts">' + flingChart(g) + '</div>' : '')
     + D.sections.map((sec) => {
       const cards = D.metrics.filter((m) => m.section === sec).map((m) => chart(m, g)).join('');
       return '<h2>' + esc(sec) + '</h2><div class="charts">' + cards + '</div>';

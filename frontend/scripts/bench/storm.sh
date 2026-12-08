@@ -16,6 +16,8 @@
 #   STORM_COMPARE=rules                       before = the rules of #277 (no scroll gate, dwell or off-screen stop, a fixed 2 s rest,
 #                                             no count bump), after = the defaults (REACTION_SCROLL_RULES, REACTION_ADAPTIVE_REST,
 #                                             REACTION_COUNT_BUMP); both thorvg-worker, pool 2 -> 4; results in .run/bench/storm-rules
+#   STORM_COMPARE=stagger                     before = every held-back play starts at once (REACTION_START_STAGGER_MS=0), after = 80 ms
+#                                             apart; both with the defaults otherwise; results in .run/bench/storm-stagger
 #   STORM_NOISE=storm|heavy                   storm (default) = the reaction flood on the viewer's own messages; heavy = the message
 #                                             storm (new messages followed at the bottom, reactions on them, two other busy chats);
 #                                             a heavy run's results go in .run/bench/<dir>-heavy
@@ -25,6 +27,8 @@
 #                                             scroll = cycles of fast flings (3000 px/s) that take the flooded messages off
 #                                             screen and back, a slow reading scroll (400 px/s), a short bounce and a rest.
 #                                             Each run writes storm-<client>-<scenario>-<side>-r<n>.
+#   STORM_WEB_HEADED=1                        web runs open a visible Chromium window that fills the screen (to watch or demo a run),
+#                                             like the desktop app's window; 0 = headless with a page tall enough for every message
 #   STORM_RESUME=1                            keep runs that already have an ok result (finish a stopped bench)
 #   At the end the HTML report of every storm run in .run/bench (storm-report.mjs) is written to .run/bench/storm-report.html;
 #   STORM_OPEN=1 opens it.
@@ -51,17 +55,23 @@ scenarios=${STORM_SCENARIOS:-${BENCH_SCENARIO:-idle}}
 # The live stack (its own compose project): idempotent when it is already up.
 bash scripts/test-live.sh up
 status=0
+built=0
 for client in $clients; do
 export OKR_CLIENT=$client
+# Web: a visible window to watch (HEADED=1, see drive.ts) when STORM_WEB_HEADED=1; the desktop app always shows its window.
+if [ "$client" = web ] && [ "${STORM_WEB_HEADED:-0}" = 1 ]; then export HEADED=1; else unset HEADED; fi
 for scenario in $scenarios; do
 export BENCH_SCENARIO=$scenario
 for ((r = 1; r <= repeats; r++)); do
   for side in before after; do
     # The receive rules of this branch are on unless a side turns them off (the default modes measure other things with them on).
-    export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1
+    export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1 REACTION_START_STAGGER_MS=80
     if [ "$compare" = rules ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
       if [ "$side" = before ]; then export REACTION_SCROLL_RULES=0 REACTION_ADAPTIVE_REST=0 REACTION_COUNT_BUMP=0; fi
+    elif [ "$compare" = stagger ]; then
+      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
+      if [ "$side" = before ]; then export REACTION_START_STAGGER_MS=0; fi
     elif [ "$compare" = workers ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=0 REACTION_WORKERS=2
       if [ "$side" = before ]; then export REACTION_WORKERS_MAX=2; else export REACTION_WORKERS_MAX=4; fi
@@ -76,7 +86,8 @@ for ((r = 1; r <= repeats; r++)); do
     export BENCH_RUN_ID="storm-$client-$scenario-$side-r$r" BENCH_REPEAT=$r
     # STORM_RESUME=1: a run that already has an ok result is kept, not run again.
     if [ "${STORM_RESUME:-0}" = 1 ] && grep -q '"status": "ok"' ".run/bench/$run_dir/$BENCH_RUN_ID/result.json" 2>/dev/null; then continue; fi
-    bash scripts/test-live.sh ui tests/e2e/reaction/renderer-bench.spec.ts || status=$?
+    # The app is built by the first run that passes, then reused: both sides run the same build, only REACTION_* differs.
+    if TEST_LIVE_PREBUILT=$built bash scripts/test-live.sh ui tests/e2e/reaction/renderer-bench.spec.ts; then built=1; else status=$?; fi
   done
 done
 done

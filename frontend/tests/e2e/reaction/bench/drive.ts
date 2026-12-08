@@ -85,9 +85,13 @@ export async function setupConversation(env: LiveEnv, run: string): Promise<Benc
   const page = device.page;
   // storm and heavy, desktop: the app's real window fills the screen's work area, so what the bench measures is what a person sees
   // (an emulated viewport larger than the window drew rows the window then cut off). How many flooded messages fit is
-  // `targetsOnScreen`. Web (headless): the page is made tall enough for every flooded message.
+  // `targetsOnScreen`. Web (headless): the page is made tall enough for every flooded message. Web with HEADED=1 (a run to watch):
+  // the page fills the screen's free area, like the desktop window, so the whole chat is on screen.
   const app = web.apps.at(-1);
-  if (heavy && app) {
+  if (!app && process.env.HEADED === '1') {
+    const area = await page.evaluate(() => ({ width: screen.availWidth, height: screen.availHeight - 90 }));
+    await page.setViewportSize(area).catch(() => undefined);
+  } else if (heavy && app) {
     await app.evaluate(({ BrowserWindow, screen }) => {
       const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => w.isVisible());
       if (win) win.setBounds(screen.getDisplayMatching(win.getBounds()).workArea);
@@ -358,10 +362,35 @@ export function scrollSummary(phases: ScrollPhase[], plays: { at: number; result
     out[`${kind}MaxGapMs`] = ps.length ? Math.max(...ps.map((p) => p.maxGapMs)) : null;
     out[`${kind}Starts`] = plays.filter((pl) => ps.some((p) => pl.at >= p.from && pl.at <= p.to)).length;
   }
+  // The bunch-up when a fling ends: the most plays that started within 100 ms of each other while still (stagger spreads them).
+  const stillNames = kinds.still ?? [];
+  const still = plays.map((pl) => pl.at).filter((at) => phases.some((p) => stillNames.includes(p.name) && at >= p.from && at <= p.to)).sort((a, b) => a - b);
+  let peak = 0;
+  for (let i = 0, j = 0; j < still.length; j += 1) {
+    while (still[j]! - still[i]! >= 100) i += 1;
+    peak = Math.max(peak, j - i + 1);
+  }
+  out.stillPeak100 = peak;
   out.cut = plays.filter((p) => p.result.outcome === 'stopped').length;
   out.cycles = phases.filter((p) => p.name === 'rest').length;
   out.px = phases.reduce((n, p) => n + p.px, 0);
   return out;
+}
+
+/**
+ * scroll: the plays that started in each 50 ms after a fling stops (from the start of each `settle` phase, for 1 s), per fling.
+ * Without the stagger the plays a fling held back show as one spike ~100 ms in; with it they spread over the next bins.
+ */
+export function afterFlingTimeline(phases: ScrollPhase[], plays: { at: number }[], binMs = 50, spanMs = 1_000) {
+  const settles = phases.filter((p) => p.name === 'settle');
+  const bins = new Array<number>(Math.ceil(spanMs / binMs)).fill(0);
+  for (const p of settles) {
+    for (const pl of plays) {
+      const dt = pl.at - p.from;
+      if (dt >= 0 && dt < spanMs) bins[Math.floor(dt / binMs)]! += 1;
+    }
+  }
+  return { binMs, flings: settles.length, perFling: bins.map((n) => (settles.length ? Math.round((n / settles.length) * 100) / 100 : 0)) };
 }
 
 /** storm: how many of the viewer's flooded messages have their pill at least half on screen (the rule a received play needs). */
