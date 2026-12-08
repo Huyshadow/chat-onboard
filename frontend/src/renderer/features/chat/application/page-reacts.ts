@@ -239,6 +239,9 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
             if (a.signalAt !== undefined) d.signalSeen?.(a.conv, a.serverId, a.signalAt, a.effect === 'big');
             const k = revKey(a.conv, a.serverId);
             const reactKey = a.added.at(-1);
+            // TODO(open question, receive rules 2026-12-07): when the newest rev is a removal (nothing added), the spec's assumption is
+            // "play nothing, and do not fall back to an older added rev". This `continue` keeps an older unplayed rev, so it does fall
+            // back. Left as is until decided.
             if (reactKey === undefined || a.rev <= (playedRevs.get(k) ?? 0)) continue;
             if (a.rev > (unplayed.get(k)?.rev ?? 0)) {
               unplayed.set(k, { reactKey, rev: a.rev, ...(a.effect && { effect: a.effect }), at: d.now() });

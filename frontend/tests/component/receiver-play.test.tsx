@@ -7,6 +7,7 @@ import { ReactChip } from '../../src/renderer/features/chat/presentation/compone
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
 import { ReceiveBudgetContext, createReceiveBudget } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
+import { ScrollGateContext, StartPacerContext, createScrollGate, createStartPacer, type ScrollGate, type StartPacer } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
 import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 import { RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
@@ -26,6 +27,9 @@ class FakeRenderer implements ReactionRenderer {
   readonly plays: FakePlay[] = [];
   refused = 0;
   refuse = false;
+  /** RendererStats.busy: what the load-based rest reads when a play ends. */
+  busy = 0;
+  stopped = 0;
   play(req: PlayRequest): PlayHandle | null {
     if (this.refuse) {
       this.refused += 1;
@@ -34,9 +38,9 @@ class FakeRenderer implements ReactionRenderer {
     let resolve!: (r: PlayResult) => void;
     const done = new Promise<PlayResult>((r) => { resolve = r; });
     this.plays.push({ req, finish: (outcome) => resolve({ outcome, frames: 1, ms: 1 }) });
-    return { stop: () => resolve({ outcome: 'stopped', frames: 0, ms: 0 }), done };
+    return { stop: () => { this.stopped += 1; resolve({ outcome: 'stopped', frames: 0, ms: 0 }); }, done };
   }
-  stats() { return { small: 0, big: 0, refused: this.refused, failed: 0 }; }
+  stats() { return { small: 0, big: 0, refused: this.refused, failed: 0, busy: this.busy }; }
   dispose() {}
 }
 
@@ -77,7 +81,12 @@ function setWindow(next: Partial<typeof win>) {
   });
 }
 
+// The cooldown between a pill's received plays, the scroll rules (9b/9c/19) and the load-based rest have their own tests below;
+// the others check other rules and run without them (a pill plays as soon as half of it is seen).
+const NO_COOLDOWN = { ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0, scrollRules: false, adaptiveRest: false };
+
 beforeEach(() => {
+  ReactionRendererFactory.configure(NO_COOLDOWN);
   io.observers = [];
   io.ratio = 0;
   Object.assign(win, { visible: true, focused: true });
@@ -89,6 +98,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
   assets.urls.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -114,7 +124,7 @@ function mount(r: ChatViewReacts, opts: { sender?: string; renderer?: FakeRender
 describe('receiver: an unplayed tap plays once when the pill is seen', () => {
   it('plays once when pill visible and window active', () => {
     const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }));
-    expect(io.observers.some((o) => o.threshold === 0.5)).toBe(true);
+    expect(io.observers.some((o) => Array.isArray(o.threshold) && o.threshold.includes(0.5))).toBe(true);
     expect(renderer.plays).toHaveLength(0);
     showPill(0.6);
     expect(renderer.plays).toHaveLength(1);
@@ -249,7 +259,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
   });
 
   it('REACTION_RECEIVE_PLAY=restart: a newer tap stops the play and starts at once (the old behavior)', () => {
-    ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, receivePlay: 'restart' });
+    ReactionRendererFactory.configure({ ...NO_COOLDOWN, receivePlay: 'restart' });
     try {
       const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
       showPill(1);
@@ -257,7 +267,42 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
       expect(renderer.plays).toHaveLength(2);
       expect(onUnplayedSeen.mock.calls.map((c) => c[0])).toEqual([7, 8]);
     } finally {
-      ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
+      ReactionRendererFactory.configure(NO_COOLDOWN);
+    }
+  });
+
+  it('after a play ends, the pill waits the cooldown, then plays only the newest tap', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      ReactionRendererFactory.configure({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
+      const { renderer, onUnplayedSeen, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+      showPill(1);
+      await act(async () => renderer.plays[0]!.finish('ended'));
+      update(reacts({ reactKey: 'heart', rev: 8, at: Date.now() }));
+      update(reacts({ reactKey: 'heart', rev: 9, at: Date.now() }));
+      // Inside the cooldown: the count shows the taps, nothing plays.
+      act(() => { vi.advanceTimersByTime(1_900); });
+      expect(renderer.plays).toHaveLength(1);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(renderer.plays).toHaveLength(2);
+      expect(onUnplayedSeen.mock.calls.map((c) => c[0])).toEqual([7, 9]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a tap after the cooldown has passed plays at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      ReactionRendererFactory.configure({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
+      const { renderer, update } = mount(reacts({ reactKey: 'heart', rev: 7 }));
+      showPill(1);
+      await act(async () => renderer.plays[0]!.finish('ended'));
+      act(() => { vi.advanceTimersByTime(5_000); });
+      update(reacts({ reactKey: 'heart', rev: 8, at: Date.now() }));
+      expect(renderer.plays).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -274,6 +319,348 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     expect(budget.stats().active.small).toBe(1);
     view.unmount();
     expect(budget.stats().active.small).toBe(0);
+  });
+});
+
+describe('scroll rules: when a seen pill starts its received play (9b, 9c) and when it stops (19)', () => {
+  const RULES = { ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0 };
+  let gate: ScrollGate;
+  let pacer: StartPacer;
+  const fast = () => gate.step(20, 16, Date.now()); // 1250 px/s
+  const slow = () => gate.step(8, 16, Date.now()); // 500 px/s: reading
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+  function mountRules(r: ChatViewReacts, renderer = new FakeRenderer(), budget = createReceiveBudget()) {
+    const onUnplayedSeen = vi.fn();
+    const chip = (x: ChatViewReacts) => (
+      <ScrollGateContext.Provider value={gate}>
+        <StartPacerContext.Provider value={pacer}>
+          <ReceiveBudgetContext.Provider value={budget}>
+            <ReactionRendererContext.Provider value={renderer}>
+              <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} />
+            </ReactionRendererContext.Provider>
+          </ReceiveBudgetContext.Provider>
+        </StartPacerContext.Provider>
+      </ScrollGateContext.Provider>
+    );
+    const view = render(chip(r));
+    return { renderer, budget, onUnplayedSeen, update: (x: ChatViewReacts) => view.rerender(chip(x)) };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    ReactionRendererFactory.configure(RULES);
+    gate = createScrollGate(800, null);
+    pacer = createStartPacer(RULES.startStaggerMs);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** `n` of my messages' pills on one page, each with an unplayed tap, sharing the gate, the pacer, the renderer and the share. */
+  function mountMany(n: number, renderer = new FakeRenderer(), budget = createReceiveBudget()) {
+    const onUnplayedSeen = vi.fn();
+    render(
+      <ScrollGateContext.Provider value={gate}>
+        <StartPacerContext.Provider value={pacer}>
+          <ReceiveBudgetContext.Provider value={budget}>
+            <ReactionRendererContext.Provider value={renderer}>
+              {Array.from({ length: n }, (_, i) => (
+                <ReactChip key={i} reacts={reacts({ reactKey: 'heart', rev: i + 1, at: Date.now() })} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} />
+              ))}
+            </ReactionRendererContext.Provider>
+          </ReceiveBudgetContext.Provider>
+        </StartPacerContext.Provider>
+      </ScrollGateContext.Provider>,
+    );
+    return { renderer, budget, onUnplayedSeen };
+  }
+
+  it('stagger: plays held back by a fast scroll start one at a time, 80 ms apart, not all at once when it stops', () => {
+    const { renderer } = mountMany(6);
+    showPill(1);
+    for (let i = 0; i < 10; i += 1) { fast(); wait(16); }
+    expect(renderer.plays).toHaveLength(0);
+    wait(84); // 100 ms after the last fast step: the first turn
+    expect(renderer.plays).toHaveLength(1);
+    for (let k = 2; k <= 6; k += 1) {
+      wait(79);
+      expect(renderer.plays).toHaveLength(k - 1);
+      wait(1);
+      expect(renderer.plays).toHaveLength(k);
+    }
+  });
+
+  it('stagger: a pill scrolled away while it waits its turn gives the turn up (no play, not marked played)', () => {
+    const { renderer, onUnplayedSeen } = mountMany(3);
+    showPill(1);
+    wait(100);
+    expect(renderer.plays).toHaveLength(1);
+    showPill(0);
+    wait(1_000);
+    expect(renderer.plays).toHaveLength(1);
+    expect(onUnplayedSeen).toHaveBeenCalledTimes(1);
+  });
+
+  it('stagger: a fast scroll while a pill waits its turn holds it back again', () => {
+    const { renderer } = mountMany(2);
+    showPill(1);
+    wait(100);
+    expect(renderer.plays).toHaveLength(1);
+    wait(40);
+    fast(); // 40 ms before the second turn
+    wait(40);
+    expect(renderer.plays).toHaveLength(1);
+    wait(59);
+    expect(renderer.plays).toHaveLength(1);
+    wait(1); // 100 ms after the fast step
+    expect(renderer.plays).toHaveLength(2);
+  });
+
+  it('REACTION_START_STAGGER_MS=0: every held-back play starts together (#279 before the stagger)', () => {
+    pacer = createStartPacer(0);
+    const { renderer } = mountMany(6);
+    showPill(1);
+    wait(100);
+    expect(renderer.plays).toHaveLength(6);
+  });
+
+  it('9b: no new play while the thread scrolls at 800 px/s or more; it starts 100 ms after the last fast step', () => {
+    const { renderer, onUnplayedSeen } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
+    showPill(1);
+    for (let i = 0; i < 20; i += 1) { fast(); wait(16); }
+    expect(renderer.plays).toHaveLength(0);
+    expect(onUnplayedSeen).not.toHaveBeenCalled();
+    // The scroll stopped 16 ms ago (the last fast step): 84 ms more, not 100.
+    wait(83);
+    expect(renderer.plays).toHaveLength(0);
+    wait(1);
+    expect(renderer.plays).toHaveLength(1);
+  });
+
+  it('9b: a slow reading scroll never holds a play back', () => {
+    const { renderer } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
+    showPill(1);
+    for (let i = 0; i < 6; i += 1) { slow(); wait(16); } // 96 ms of reading
+    expect(renderer.plays).toHaveLength(0);
+    slow();
+    wait(4);
+    expect(renderer.plays).toHaveLength(1);
+  });
+
+  it('9c: the dwell starts when the scroll gets slow, not when it stops, and runs with the settle', () => {
+    const { renderer } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
+    showPill(1);
+    fast();
+    // Still scrolling, slowly, the whole time: the play starts 100 ms after the last fast step, not 100 + 100.
+    for (let i = 0; i < 6; i += 1) { wait(16); slow(); }
+    wait(3);
+    expect(renderer.plays).toHaveLength(0);
+    wait(1);
+    expect(renderer.plays).toHaveLength(1);
+  });
+
+  it('9c: the pill must stay half seen for 100 ms; dropping below half starts the dwell again', () => {
+    const { renderer } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
+    showPill(0.6);
+    wait(60);
+    showPill(0.4);
+    wait(60);
+    showPill(0.6);
+    wait(99);
+    expect(renderer.plays).toHaveLength(0);
+    wait(1);
+    expect(renderer.plays).toHaveLength(1);
+  });
+
+  it('9c: a fast scroll during the dwell starts it again', () => {
+    const { renderer } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
+    showPill(1);
+    wait(80);
+    fast();
+    wait(99);
+    expect(renderer.plays).toHaveLength(0);
+    wait(1);
+    expect(renderer.plays).toHaveLength(1);
+  });
+
+  it('19: a play whose pill is fully off screen 100 ms stops, frees its slot and never plays again', () => {
+    const { renderer, budget, onUnplayedSeen } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
+    showPill(1);
+    wait(100);
+    expect(renderer.plays).toHaveLength(1);
+    expect(budget.stats().active.small).toBe(1);
+    showPill(0);
+    wait(99);
+    expect(renderer.stopped).toBe(0);
+    wait(1);
+    expect(renderer.stopped).toBe(1);
+    expect(budget.stats().active.small).toBe(0);
+    showPill(1);
+    wait(1_000);
+    expect(renderer.plays).toHaveLength(1);
+    expect(onUnplayedSeen).toHaveBeenCalledTimes(1);
+  });
+
+  it('19: a short trip off screen (an overscroll bounce) does not cut the play', () => {
+    const { renderer, budget } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
+    showPill(1);
+    wait(100);
+    showPill(0);
+    wait(60);
+    showPill(0.3);
+    wait(500);
+    expect(renderer.stopped).toBe(0);
+    expect(budget.stats().active.small).toBe(1);
+  });
+
+  it('REACTION_SCROLL_RULES=0: plays as soon as half of it is seen, even while scrolling fast, and runs off screen (the old rules)', () => {
+    ReactionRendererFactory.configure({ ...RULES, scrollRules: false });
+    const { renderer } = mountRules(reacts({ reactKey: 'heart', rev: 7, at: Date.now() }));
+    fast();
+    showPill(1);
+    expect(renderer.plays).toHaveLength(1);
+    showPill(0);
+    wait(1_000);
+    expect(renderer.stopped).toBe(0);
+  });
+
+  it('the page gate measures each scroll box from its own scroll events', () => {
+    let now = 0;
+    const box = document.createElement('div');
+    document.body.append(box);
+    const page = createScrollGate(800, document, () => now);
+    const scrollTo = (top: number, at: number) => {
+      now = at;
+      Object.defineProperty(box, 'scrollTop', { value: top, configurable: true });
+      box.dispatchEvent(new Event('scroll'));
+    };
+    try {
+      scrollTo(0, 0);
+      scrollTo(10, 100); // 100 px/s
+      expect(page.lastFastAt()).toBe(-Infinity);
+      scrollTo(60, 120); // 50 px in 20 ms = 2500 px/s
+      expect(page.lastFastAt()).toBe(120);
+      page.dispose();
+      scrollTo(500, 130);
+      expect(page.lastFastAt()).toBe(120);
+    } finally {
+      box.remove();
+    }
+  });
+});
+
+describe('rest after a received play follows the load when it ends (18)', () => {
+  const REST = { ...DEFAULT_REACTION_CONFIG, scrollRules: false };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    ReactionRendererFactory.configure(REST);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** Plays rev 7 to its end with this load, puts rev 8 waiting, and says how long the pill rested before playing it. */
+  async function restAfter(load: { busy?: number; held?: number }, config = REST) {
+    ReactionRendererFactory.configure(config);
+    const renderer = new FakeRenderer();
+    const budget = createReceiveBudget({ small: 32, big: 1 });
+    for (let i = 0; i < (load.held ?? 0); i += 1) budget.take('small');
+    const chip = (x: ChatViewReacts) => (
+      <ReceiveBudgetContext.Provider value={budget}>
+        <ReactionRendererContext.Provider value={renderer}>
+          <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
+        </ReactionRendererContext.Provider>
+      </ReceiveBudgetContext.Provider>
+    );
+    const view = render(chip(reacts({ reactKey: 'heart', rev: 7, at: Date.now() })));
+    showPill(1);
+    renderer.busy = load.busy ?? 0;
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    view.rerender(chip(reacts({ reactKey: 'heart', rev: 8, at: Date.now() })));
+    for (let ms = 0; ms <= 5_000; ms += 10) {
+      if (renderer.plays.length === 2) return ms;
+      act(() => { vi.advanceTimersByTime(10); });
+    }
+    return null;
+  }
+
+  it('calm workers: REST_MIN (300 ms)', async () => {
+    expect(await restAfter({ busy: 0 })).toBe(300);
+  });
+
+  it('workers over 70% busy: the most (2 s)', async () => {
+    expect(await restAfter({ busy: 0.8 })).toBe(2_000);
+  });
+
+  it('the received share 75% used (24 of 32 small): the most (2 s)', async () => {
+    expect(await restAfter({ held: 24 })).toBe(2_000);
+  });
+
+  it('between: a straight line (workers 35% busy = half of 0.7 → 1150 ms)', async () => {
+    expect(await restAfter({ busy: 0.35 })).toBe(1_150);
+  });
+
+  it('REACTION_RECEIVE_COOLDOWN_MS=0: no rest, whatever the load', async () => {
+    expect(await restAfter({ busy: 1, held: 30 }, { ...REST, receiveCooldownMs: 0 })).toBe(0);
+  });
+
+  it('REACTION_ADAPTIVE_REST=0: always REACTION_RECEIVE_COOLDOWN_MS (the old rest)', async () => {
+    expect(await restAfter({ busy: 0 }, { ...REST, adaptiveRest: false })).toBe(2_000);
+  });
+});
+
+describe('the count bumps when it grows', () => {
+  const totalOf = (view: { getByTestId(id: string): HTMLElement }) => view.getByTestId('react-total');
+  const counted = (n: number, unplayed?: ChatViewReacts['unplayed']): ChatViewReacts => ({
+    rows: [{ userId: 'alice', reactKey: 'heart', count: n }], pending: false, failed: false, unplayed,
+  });
+
+  function mountCount(r: ChatViewReacts) {
+    const renderer = new FakeRenderer();
+    const budget = createReceiveBudget();
+    const take = vi.spyOn(budget, 'take');
+    const chip = (x: ChatViewReacts) => (
+      <ReceiveBudgetContext.Provider value={budget}>
+        <ReactionRendererContext.Provider value={renderer}>
+          <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
+        </ReactionRendererContext.Provider>
+      </ReceiveBudgetContext.Provider>
+    );
+    const view = render(chip(r));
+    return { view, renderer, take, update: (x: ChatViewReacts) => view.rerender(chip(x)) };
+  }
+
+  it('not on the first draw; once per increase; never through the renderer, the workers or the received share', () => {
+    const { view, renderer, take, update } = mountCount(counted(4));
+    expect(totalOf(view).classList.contains('chat-react-bump')).toBe(false);
+    update(counted(5));
+    const first = totalOf(view);
+    expect(first.classList.contains('chat-react-bump')).toBe(true);
+    update(counted(6));
+    // A new span: its CSS animation plays again.
+    expect(totalOf(view)).not.toBe(first);
+    expect(totalOf(view).classList.contains('chat-react-bump')).toBe(true);
+    expect(renderer.plays).toHaveLength(0);
+    expect(take).not.toHaveBeenCalled();
+  });
+
+  it('a pill resting after a received play still bumps its count', async () => {
+    ReactionRendererFactory.configure({ ...NO_COOLDOWN, receiveCooldownMs: 2_000 });
+    const { view, renderer, take, update } = mountCount(counted(4, { reactKey: 'heart', rev: 7 }));
+    showPill(1);
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    update(counted(9, { reactKey: 'heart', rev: 8 }));
+    expect(totalOf(view).classList.contains('chat-react-bump')).toBe(true);
+    expect(renderer.plays).toHaveLength(1);
+    expect(take).toHaveBeenCalledTimes(1);
+  });
+
+  it('a shrinking count does not bump; REACTION_COUNT_BUMP=0 never does', () => {
+    const { view, update } = mountCount(counted(4));
+    update(counted(3));
+    expect(totalOf(view).classList.contains('chat-react-bump')).toBe(false);
+    cleanup();
+    ReactionRendererFactory.configure({ ...NO_COOLDOWN, countBump: false });
+    const off = mountCount(counted(4));
+    off.update(counted(5));
+    expect(totalOf(off.view).classList.contains('chat-react-bump')).toBe(false);
   });
 });
 

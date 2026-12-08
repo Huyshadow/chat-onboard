@@ -78,10 +78,13 @@ case ${1:-all} in
     # The specs launch the built app (`electron .`), which `pnpm start` leaves pointing at a dev server that
     # is gone once it exits: blank windows. Build the web client, the IndexedDB page and a production bundle first.
     # Test builds carry the renderer benchmark's renderers (REACTION_BENCH=1), so a spec can pick any REACTION_RENDERER.
+    # TEST_LIVE_PREBUILT=1 (a bench's later runs): the builds of its first run are reused; REACTION_* is read when the app starts.
     export REACTION_BENCH=${REACTION_BENCH:-1}
-    pnpm web:build
-    pnpm exec vite build --config vite.idb-conformance.config.ts
-    pnpm exec electron-forge package
+    if [[ ${TEST_LIVE_PREBUILT:-0} != 1 ]]; then
+      pnpm web:build
+      pnpm exec vite build --config vite.idb-conformance.config.ts
+      pnpm exec electron-forge package
+    fi
     export CHAT_SERVER=127.0.0.1:$ui_cs_port CHAT_AUTH_URL=http://127.0.0.1:$ui_auth_port DESKFLOW_MEDIA_SERVER=http://127.0.0.1:$ui_core_port DESKFLOW_WEB_E2E_SERVER=localhost:$ui_cs_port
     if [[ $1 == bench ]]; then
       node scripts/bench/renderers.mjs "${@:2}"

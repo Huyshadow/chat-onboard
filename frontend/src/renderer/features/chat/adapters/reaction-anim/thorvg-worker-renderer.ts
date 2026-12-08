@@ -45,6 +45,13 @@ export async function renderLottieStill(file: File, signal: AbortSignal): Promis
 }
 
 const SMALL_CAP = 40;
+/** Adaptive pool (maxWorkers above poolSize): a worker is added when every running one carries this many plays' worth of load. */
+export const WORKER_GROW_AT = 8;
+/** A big play (long press, 160 px) weighs this many small ones. */
+const BIG_WEIGHT = 4;
+/** An added worker with nothing to draw for this long is stopped; the first poolSize workers stay. */
+export const WORKER_IDLE_MS = 10_000;
+const IDLE_CHECK_MS = 2_000;
 // How long a stopped play waits for the worker's `ended` (its real frames/ms) before reporting zeros.
 const STOP_REPLY_MS = 1000;
 
@@ -74,7 +81,9 @@ const measuresOf = (reply: { draw_ms?: number | undefined; max_frame_ms?: number
 
 /**
  * Default renderer: dotlottie-web (ThorVG) in a small pool of module workers, started lazily and used round-robin
- * per play. Each play mounts a fresh <canvas> in the host and transfers it to the worker, which draws there.
+ * per play. With `maxWorkers` above the pool size the pool is adaptive: a play goes to the least busy worker, a wave of
+ * plays (a pull that applied many taps on screen) adds workers up to `maxWorkers`, and an added worker idle for
+ * WORKER_IDLE_MS is stopped again. A play never moves between workers. Each play mounts a fresh <canvas> in the host and transfers it to the worker, which draws there.
  * As `thorvg-main` (renderer benchmark) the same class drives the same player on the main thread through an in-page
  * port, and the canvas is not transferred. As `lottie-worker` / `raw-worker` (renderer benchmark) it drives the same
  * player with another engine in another worker file (engine-workers.ts): only the engine differs; `raw-main` is the raw
@@ -89,6 +98,12 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   private readonly dpr: () => number;
   private readonly log: (event: string, f?: object) => void;
   private readonly pool: (WorkerPort | null)[];
+  /** The fixed part of the pool; slots above it are added under load and stopped when idle. */
+  private readonly minPool: number;
+  private readonly maxPool: number;
+  private readonly idleSince = new Map<WorkerPort, number>();
+  private idleTimer: ReturnType<typeof setInterval> | null = null;
+  private peakWorkers = 0;
   private readonly plays = new Map<number, Play>();
   private readonly stopping = new Map<number, Stopping>();
   private readonly logged = new Set<string>();
@@ -104,7 +119,9 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     this.reducedMotion = opts.reducedMotion ?? (() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
     this.dpr = opts.dpr ?? (() => globalThis.devicePixelRatio || 1);
     this.log = opts.log ?? ((event, f) => console.warn(event, f));
-    this.pool = new Array<WorkerPort | null>(Math.max(1, opts.poolSize ?? 2)).fill(null);
+    this.minPool = Math.max(1, opts.poolSize ?? 2);
+    this.maxPool = Math.max(this.minPool, opts.maxWorkers ?? this.minPool);
+    this.pool = new Array<WorkerPort | null>(this.minPool).fill(null);
   }
 
   play(r: PlayRequest): PlayHandle | null {
@@ -167,7 +184,10 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   }
 
   stats(): RendererStats {
-    return { small: this.count('small'), big: this.count('big'), refused: this.refused, failed: this.failed };
+    return {
+      small: this.count('small'), big: this.count('big'), refused: this.refused, failed: this.failed, workers: this.pool.filter(Boolean).length,
+      peakWorkers: this.peakWorkers, busy: this.busy(),
+    };
   }
 
   dispose(): void {
@@ -176,6 +196,8 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     for (const s of [...this.stopping.values()]) s.finish(0, 0);
     for (const w of this.pool) w?.terminate();
     this.pool.fill(null);
+    if (this.idleTimer) clearInterval(this.idleTimer);
+    this.idleTimer = null;
   }
 
   private count(size: PlayRequest['size']): number {
@@ -206,7 +228,45 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   }
 
   private pickWorker(): WorkerPort | null {
+    if (this.maxPool > this.minPool) return this.startAt(this.leastBusySlot());
     const slot = this.next % this.pool.length;
+    this.next++;
+    return this.startAt(slot);
+  }
+
+  /** Every running play's weight over what the largest pool carries before it would grow (maxPool × WORKER_GROW_AT), 0..1. */
+  private busy(): number {
+    let n = 0;
+    for (const p of this.plays.values()) n += p.size === 'big' ? BIG_WEIGHT : 1;
+    return Math.min(1, n / (this.maxPool * WORKER_GROW_AT));
+  }
+
+  /** The play's weight on a worker: what it runs now. */
+  private loadOf(worker: WorkerPort): number {
+    let n = 0;
+    for (const p of this.plays.values()) if (p.worker === worker) n += p.size === 'big' ? BIG_WEIGHT : 1;
+    return n;
+  }
+
+  // A fixed slot not started yet counts as idle (it starts lazily, as in round-robin); an added slot that was stopped is
+  // skipped. When even the least busy worker is full, a slot is added, up to maxWorkers.
+  private leastBusySlot(): number {
+    let best = -1;
+    let bestLoad = Infinity;
+    for (let i = 0; i < this.pool.length; i += 1) {
+      const w = this.pool[i];
+      if (!w && i >= this.minPool) continue;
+      const load = w ? this.loadOf(w) : 0;
+      if (load < bestLoad) { best = i; bestLoad = load; }
+    }
+    if (bestLoad < WORKER_GROW_AT) return best;
+    const free = this.pool.findIndex((w, i) => i >= this.minPool && !w);
+    if (free >= 0) return free;
+    if (this.pool.length < this.maxPool) { this.pool.push(null); return this.pool.length - 1; }
+    return best;
+  }
+
+  private startAt(slot: number): WorkerPort | null {
     let worker = this.pool[slot];
     if (!worker) {
       try {
@@ -243,9 +303,36 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
       started.onerror = failAll;
       started.onmessageerror = failAll;
       this.pool[slot] = started;
+      this.peakWorkers = Math.max(this.peakWorkers, this.pool.filter(Boolean).length);
+      if (slot >= this.minPool) this.watchIdle();
     }
-    this.next++;
     return worker;
+  }
+
+  // While an added worker lives: every IDLE_CHECK_MS, one with no play and no stop answer pending for WORKER_IDLE_MS is stopped.
+  private watchIdle() {
+    if (this.idleTimer) return;
+    this.idleTimer = setInterval(() => {
+      const now = Date.now();
+      let alive = 0;
+      for (let i = this.minPool; i < this.pool.length; i += 1) {
+        const w = this.pool[i];
+        if (!w) continue;
+        const busy = [...this.plays.values()].some((p) => p.worker === w) || [...this.stopping.values()].some((s) => s.worker === w);
+        if (busy || !this.idleSince.has(w)) this.idleSince.set(w, now);
+        if (!busy && now - this.idleSince.get(w)! >= WORKER_IDLE_MS) {
+          w.terminate();
+          this.idleSince.delete(w);
+          this.pool[i] = null;
+        } else {
+          alive += 1;
+        }
+      }
+      if (alive === 0 && this.idleTimer) {
+        clearInterval(this.idleTimer);
+        this.idleTimer = null;
+      }
+    }, IDLE_CHECK_MS);
   }
 
   private failPlay(p: Play, reason: string) {
