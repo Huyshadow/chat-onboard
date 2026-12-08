@@ -1,4 +1,4 @@
-import type { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
+import type { ReactionRendererFactory } from '../core/renderer-factory';
 
 /**
  * The page entries await this before the first render. In a REACTION_BENCH=1 build it registers the renderer benchmark's

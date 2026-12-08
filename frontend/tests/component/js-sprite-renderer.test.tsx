@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFrameTicker } from '../../src/renderer/features/chat/adapters/reaction-anim/frame-ticker';
-import { JsSpriteRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/js-sprite-renderer';
-import type { PlayRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { createFrameTicker } from '../../src/renderer/lib/reaction-anim/frames/frame-ticker';
+import { JsSpriteRenderer } from '../../src/renderer/lib/reaction-anim/engines/js-sprite-renderer';
+import type { PlayRequest } from '../../src/renderer/lib/reaction-anim/core/renderer';
 
 // A manual rAF: each step() runs the queued callbacks once at `now`.
 function fakeRaf() {

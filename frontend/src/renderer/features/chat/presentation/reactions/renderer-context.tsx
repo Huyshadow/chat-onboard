@@ -1,11 +1,11 @@
 import { createContext, useContext } from 'react';
 import type { ReactionConfig } from '@shared/reaction-config';
-import type { ReactionRenderer } from '../../adapters/reaction-anim/renderer';
-import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
-import { withInteractStop } from '../../adapters/reaction-anim/interact-stop-renderer';
-import { withObservation } from '../../adapters/reaction-anim/observed-renderer';
+import type { ReactionRenderer } from '@renderer/lib/reaction-anim/core/renderer';
+import { ReactionRendererFactory } from '@renderer/lib/reaction-anim/core/renderer-factory';
+import { withInteractStop } from '@renderer/lib/reaction-anim/decorators/interact-stop-renderer';
+import { withObservation } from '@renderer/lib/reaction-anim/decorators/observed-renderer';
 import { pageProbe } from '@renderer/observe/probe';
-import { benchObserver, withBenchLog } from './bench-hooks';
+import { benchObserver, withBenchLog } from '@renderer/lib/reaction-anim/bench/bench-hooks';
 
 /**
  * The page's renderer factory, made by the page entry (main.tsx, web/main.tsx) with the startup config. Without a provider

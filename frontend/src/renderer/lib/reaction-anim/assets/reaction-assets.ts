@@ -19,7 +19,7 @@ declare global {
 
 // `no-inline`: a small idle.webp or idle.svg would otherwise become a data: URL, which the CSP (`img-src 'self'`) refuses.
 const urls = new Map<string, string>(
-  Object.entries(import.meta.glob(['../../../../assets/reactions/*/*', '!../../../../assets/reactions/*/*.sprite.*'], { eager: true, query: '?url&no-inline', import: 'default' }))
+  Object.entries(import.meta.glob(['../../../assets/reactions/*/*', '!../../../assets/reactions/*/*.sprite.*'], { eager: true, query: '?url&no-inline', import: 'default' }))
     .map(([file, url]) => [file.split('/').slice(-2).join('/'), url]),
 );
 

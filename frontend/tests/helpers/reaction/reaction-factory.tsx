@@ -1,6 +1,6 @@
 import { render, type RenderResult } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
-import { ReactionRendererFactory } from '../../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import { ReactionRendererFactory } from '../../../src/renderer/lib/reaction-anim/core/renderer-factory';
 import { ReactionFactoryContext } from '../../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '../../../src/shared/reaction-config';
 

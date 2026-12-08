@@ -1,4 +1,4 @@
-import type { WorkerReply, WorkerRequest } from './protocol';
+import type { WorkerReply, WorkerRequest } from '../core/protocol';
 import { createLottiePlayer, type LottieAnimation, type LottieConfig, type LottiePlayerDeps } from './lottie-player';
 
 // thorvg-main (renderer benchmark): the animation worker's own player, run on the page's main thread behind the same

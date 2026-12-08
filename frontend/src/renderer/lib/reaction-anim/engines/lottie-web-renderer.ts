@@ -1,5 +1,5 @@
-import { PlayBook, type PlayContext, type Running } from './play-book';
-import type { PlayRequest, RendererOptions } from './renderer';
+import { PlayBook, type PlayContext, type Running } from '../core/play-book';
+import type { PlayRequest, RendererOptions } from '../core/renderer';
 
 // lottie-svg / lottie-canvas (renderer benchmark): lottie-web's light builds (no `eval`, which the CSP forbids) on the main
 // thread, one SVG tree or one canvas per play. The build is loaded on the first play, so a page using another renderer never

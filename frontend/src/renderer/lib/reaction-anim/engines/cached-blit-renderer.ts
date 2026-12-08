@@ -1,12 +1,12 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
-import { FrameCache, frameKey, type FrameCacheStats } from './frame-cache';
-import { pageTicker, type FrameTicker } from './frame-ticker';
-import { createInPagePort, type WorkerPort } from './in-page-port';
-import { PlayBook, type PlayContext, type Running } from './play-book';
-import { WorkerReply, type WorkerRequest } from './protocol';
-import type { PlayRequest, RendererOptions } from './renderer';
-import { SharedCanvases, type Ctx2d, type Surface } from './shared-canvas';
-import animationWorkerUrl from './reaction-lottie.worker.ts?worker&url';
+import { FrameCache, frameKey, type FrameCacheStats } from '../frames/frame-cache';
+import { pageTicker, type FrameTicker } from '../frames/frame-ticker';
+import { createInPagePort, type WorkerPort } from '../workers/in-page-port';
+import { PlayBook, type PlayContext, type Running } from '../core/play-book';
+import { WorkerReply, type WorkerRequest } from '../core/protocol';
+import type { PlayRequest, RendererOptions } from '../core/renderer';
+import { SharedCanvases, type Ctx2d, type Surface } from '../frames/shared-canvas';
+import animationWorkerUrl from '../workers/reaction-lottie.worker.ts?worker&url';
 
 // cached-blit-shared (renderer benchmark): ThorVG in the worker rasterizes each (clip, pixel size, frame) ONCE into an
 // ImageBitmap; the page keeps them in a FrameCache and ONE shared rAF ticker draws every live play from it into a shared

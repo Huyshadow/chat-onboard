@@ -4,8 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { desktop } from './lib/desktop';
 import { createDesktopChatAccess } from './features/chat/adapters/desktop/desktop-chat-access';
-import { ReactionRendererFactory } from './features/chat/adapters/reaction-anim/renderer-factory';
-import { loadBenchRenderers } from './features/chat/presentation/reactions/register-renderers';
+import { ReactionRendererFactory } from './lib/reaction-anim/core/renderer-factory';
+import { loadBenchRenderers } from './lib/reaction-anim/bench/register-renderers';
 import { ReactionFactoryContext } from './features/chat/presentation/reactions/renderer-context';
 import { reactionConfigOf } from '@shared/reaction-config';
 
@@ -22,7 +22,7 @@ async function start(root: HTMLElement): Promise<void> {
 
   // The reaction animation load seam (spec 5.7): only a window the load e2e opened carries the flag.
   if (window.__REACTION_LOAD_E2E__) {
-    void import('./features/chat/presentation/reactions/load-bench').then(({ startReactionLoadBench }) => startReactionLoadBench(reactions));
+    void import('./lib/reaction-anim/bench/load-bench').then(({ startReactionLoadBench }) => startReactionLoadBench(reactions));
   }
 
   const access = createDesktopChatAccess(desktop);

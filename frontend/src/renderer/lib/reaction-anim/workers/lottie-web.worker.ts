@@ -1,7 +1,7 @@
 import './worker-dom';
 import lottie from 'lottie-web/build/player/lottie_light_canvas';
 import { createLottiePlayer } from './lottie-player';
-import { lottieWebAnimation, type LottieWebCanvasLib } from './lottie-web-animation';
+import { lottieWebAnimation, type LottieWebCanvasLib } from '../engines/lottie-web-animation';
 
 // lottie-worker (renderer benchmark): the animation worker's player with lottie-web's light canvas build as the engine,
 // started by ThorvgWorkerRenderer like the ThorVG worker. `./worker-dom` must stay the first import (see there).

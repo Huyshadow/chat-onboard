@@ -1,4 +1,4 @@
-import type { LottieAnimation, LottieConfig } from './lottie-player';
+import type { LottieAnimation, LottieConfig } from '../workers/lottie-player';
 
 // lottie-worker (renderer benchmark): lottie-web's canvas renderer inside our own animation worker, drawing on the
 // transferred OffscreenCanvas. lottie-web's own `lottie_worker` build is not used: it starts a blob: worker, which the CSP

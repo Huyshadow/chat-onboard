@@ -1,8 +1,8 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
 // The wasm ships as our own same-origin asset (connect-src 'self'), as dotlottie-web's does.
 import wasmUrl from 'tlottie/wasm?url&no-inline';
-import { PlayBook, type PlayContext, type Running } from './play-book';
-import type { PlayRequest, RendererOptions } from './renderer';
+import { PlayBook, type PlayContext, type Running } from '../core/play-book';
+import type { PlayRequest, RendererOptions } from '../core/renderer';
 
 // tlottie (renderer benchmark): the Rust/WASM engine Telegram Web K moved to, through the `tlottie` npm wrapper, in its own
 // pool of workers (one WASM instance each, REACTION_WORKERS of them; the wrapper has no main-thread mode, so 0 is 1). It

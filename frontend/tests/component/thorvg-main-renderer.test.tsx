@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createInPagePort } from '../../src/renderer/features/chat/adapters/reaction-anim/in-page-port';
-import type { LottieAnimation, LottieConfig } from '../../src/renderer/features/chat/adapters/reaction-anim/lottie-player';
-import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
-import { ThorvgWorkerRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
-import type { PlayRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { createInPagePort } from '../../src/renderer/lib/reaction-anim/workers/in-page-port';
+import type { LottieAnimation, LottieConfig } from '../../src/renderer/lib/reaction-anim/workers/lottie-player';
+import { ReactionRendererFactory } from '../../src/renderer/lib/reaction-anim/core/renderer-factory';
+import { ThorvgWorkerRenderer } from '../../src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
+import type { PlayRequest } from '../../src/renderer/lib/reaction-anim/core/renderer';
 
 class FakeAnim implements LottieAnimation {
   isLoaded = true;

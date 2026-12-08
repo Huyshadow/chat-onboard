@@ -1,8 +1,8 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
 import { createInPagePort } from './in-page-port';
-import { RawLottie } from './raw-lottie';
-import type { RendererOptions } from './renderer';
-import { ThorvgWorkerRenderer } from './thorvg-worker-renderer';
+import { RawLottie } from '../engines/raw-lottie';
+import type { RendererOptions } from '../core/renderer';
+import { ThorvgWorkerRenderer } from '../engines/thorvg-worker-renderer';
 // `?worker&url` + Trusted Types, as the ThorVG worker is started (thorvg-worker-renderer.ts).
 import lottieWebWorkerUrl from './lottie-web.worker.ts?worker&url';
 import rawLottieWorkerUrl from './raw-lottie.worker.ts?worker&url';

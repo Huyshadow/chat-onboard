@@ -1,4 +1,4 @@
-import type { WorkerReply, WorkerRequest } from './protocol';
+import type { WorkerReply, WorkerRequest } from '../core/protocol';
 
 // The animation worker's logic, kept free of the worker global and of dotlottie-web itself so a node test can
 // drive it with a fake player, fake fetch and fake timers. `reaction-lottie.worker.ts` wires the real ones.

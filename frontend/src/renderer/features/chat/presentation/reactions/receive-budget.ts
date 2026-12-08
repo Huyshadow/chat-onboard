@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import { RECEIVE_PLAYS_BIG, RECEIVE_PLAYS_SMALL } from '@shared/limits';
-import type { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
-import { benchReceive } from './bench-hooks';
+import type { ReactionRendererFactory } from '@renderer/lib/reaction-anim/core/renderer-factory';
+import { benchReceive } from '@renderer/lib/reaction-anim/bench/bench-hooks';
 import { useReactionFactory } from './renderer-context';
 
 // The page's share of plays for other members' taps (receiver plays, spec 5.6). The renderer's own cap (40 small, one big group,

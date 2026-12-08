@@ -1,9 +1,9 @@
-import { CachedBlitRenderer } from '../../adapters/reaction-anim/cached-blit-renderer';
-import { lottieWorkerRenderer, rawMainRenderer, rawWorkerRenderer } from '../../adapters/reaction-anim/engine-workers';
-import { JsSpriteRenderer } from '../../adapters/reaction-anim/js-sprite-renderer';
-import { LottieWebRenderer } from '../../adapters/reaction-anim/lottie-web-renderer';
-import type { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
-import { TLottieRenderer } from '../../adapters/reaction-anim/tlottie-renderer';
+import { CachedBlitRenderer } from '../engines/cached-blit-renderer';
+import { lottieWorkerRenderer, rawMainRenderer, rawWorkerRenderer } from '../workers/engine-workers';
+import { JsSpriteRenderer } from '../engines/js-sprite-renderer';
+import { LottieWebRenderer } from '../engines/lottie-web-renderer';
+import type { ReactionRendererFactory } from '../core/renderer-factory';
+import { TLottieRenderer } from '../engines/tlottie-renderer';
 
 /**
  * The renderer benchmark's renderers beyond the shipped engine (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md).
@@ -13,7 +13,7 @@ import { TLottieRenderer } from '../../adapters/reaction-anim/tlottie-renderer';
 
 // The renderer has no vite/client types; the glob form used here (reaction-assets.ts declares the eager one).
 const sprites = new Map<string, string>(
-  Object.entries(import.meta.glob('../../../../assets/reactions/*/*.sprite.*', { eager: true, query: '?url&no-inline', import: 'default' }))
+  Object.entries(import.meta.glob('../../../assets/reactions/*/*.sprite.*', { eager: true, query: '?url&no-inline', import: 'default' }))
     .map(([file, url]) => [file.split('/').slice(-2).join('/'), url]),
 );
 

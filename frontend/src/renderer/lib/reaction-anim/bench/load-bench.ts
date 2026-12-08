@@ -2,9 +2,9 @@
 // window.__REACTION_LOAD_E2E__ set by the test, the page entry loads this module, which exposes
 // window.__reactionLoad. It drives the page's renderer the way the chat does (40 small loops + 1 long press) on its
 // own fixed layer, outside the app UI. Loaded only when the flag is present: a normal page never downloads it.
-import type { PlayHandle, PlayRequest, PlayResult, RendererKind, RendererStats } from '../../adapters/reaction-anim/renderer';
-import type { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
-import { reactionAsset } from './reaction-assets';
+import type { PlayHandle, PlayRequest, PlayResult, RendererKind, RendererStats } from '../core/renderer';
+import type { ReactionRendererFactory } from '../core/renderer-factory';
+import { reactionAsset } from '@renderer/lib/reaction-anim/assets/reaction-assets';
 
 export interface LoadPlay {
   label: string;

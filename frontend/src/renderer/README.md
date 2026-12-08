@@ -7,13 +7,14 @@
 | `app/` | Desktop app shell and shared web/desktop theme |
 | `web/` | Browser page and entry point; imports the shared theme and chat styles |
 | `features/chat/presentation/{shell,conversations,thread,composer,attachments}/` | Chat UI by screen area, each component with its stylesheet: `shell/` (panel, app rail, login, loading, error, theme menu), `conversations/` (conversation list, new chat), `thread/` (conversation view, header, message list and rows, banners), `composer/`, `attachments/` |
-| `features/chat/presentation/reactions/` | Reaction UI in `components/` (pill, who-reacted dialog, picker, icons, Lottie, custom reacts) and its page wiring (renderer and factory context, receive budget and rules, bench hooks) |
+| `features/chat/presentation/reactions/` | Reaction UI in `components/` (pill, who-reacted dialog, picker, icons, Lottie, custom reacts) and its page wiring (renderer and factory context, receive budget and rules) |
 | `features/chat/presentation/shared/` | `shared.css`: visual classes every area and the browser use |
 | `features/chat/application/` | Plain asynchronous data policy: history, drafts and browser polling coordinators, their ports (`chat-access.ts`) and pure history rules. No React, DOM, desktop global, IndexedDB or IPC schema |
 | `features/chat/presentation/hooks/` | React bindings: state, visibility and scroll refs around the coordinators |
 | `features/chat/adapters/desktop/`, `adapters/web/` | Desktop access (preload API: history, drafts and search in the chat database) and browser access (Worker snapshot and actions) behind the application's `ChatAccess` ports |
 | `features/chat/presentation/utils/` | Message model, UI copy, attachment display and scroll calculations |
 | `lib/` | Renderer utilities used across features. `main.tsx` and `web/main.tsx` are the composition roots |
+| `lib/reaction-anim/` | Reaction animation library, no chat code (ESLint enforces it): `core/` (renderer interface, factory, worker protocol, play bookkeeping), `engines/` (ThorVG worker, lottie-web, raw Lottie, tlottie, sprite, cached blit, SVG still), `workers/` (worker entries, pools, in-page port), `decorators/` (observer, interaction stop), `frames/` (frame cache, ticker, shared canvas), `assets/` (the reaction file index), `bench/` (renderer benchmark; a shipped build stubs `bench-renderers.ts`) |
 
 Desktop reading order: `app/App.tsx` → `features/chat/presentation/shell/ChatPanel.tsx`
 → `shell/ChatBody.tsx` → `thread/ConversationView.tsx` → `thread/MessageRow.tsx` and `composer/Composer.tsx`.

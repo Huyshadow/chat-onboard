@@ -1,5 +1,5 @@
 import { createLottiePlayer } from './lottie-player';
-import { RawLottie } from './raw-lottie';
+import { RawLottie } from '../engines/raw-lottie';
 
 // raw-worker (renderer benchmark): the animation worker's player with our own Lottie player (raw-lottie.ts) as the engine,
 // started by ThorvgWorkerRenderer like the ThorVG worker. No wasm, no library: JSON in, Canvas 2D calls out.

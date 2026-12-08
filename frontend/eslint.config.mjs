@@ -56,6 +56,16 @@ const architectureBoundaries = [
   application(['src/main/application/**/*.ts'], 2, ['chat-session-domain', 'settings-domain', 'auth-copy'], 'The desktop application imports only its own modules and the plain session and settings values.'),
   application(['src/renderer/features/chat/application/**/*.ts'], 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.', ['limits', 'observe/event', 'observe/counts-hash']),
   {
+    // The reaction animation library knows renderers, workers and its asset files; the chat feature uses it, never the reverse.
+    files: ['src/renderer/lib/reaction-anim/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrict([
+        { group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' },
+        { group: ['**/features/**', '**/chat/**', '**/main/**', '**/preload/**'], message: 'reaction-anim is a library: it imports renderer libraries and shared values, never the chat feature or another process.' },
+      ]),
+    },
+  },
+  {
     files: ['src/shared/domain/**/*.ts'],
     rules: {
       'no-restricted-imports': restrict([{ regex: `^(?!(?:\\./|@shared/domain/)(?:${PLAIN_SHARED.join('|')})$)`, message: 'Plain shared values import only each other: schemas depend on them, never the reverse.' }]),

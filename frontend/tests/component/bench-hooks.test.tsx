@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { benchObserver, withBenchLog } from '../../src/renderer/features/chat/presentation/reactions/bench-hooks';
-import type { PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { benchObserver, withBenchLog } from '../../src/renderer/lib/reaction-anim/bench/bench-hooks';
+import type { PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
 
 const result: PlayResult = { outcome: 'ended', frames: 10, ms: 166, firstPlay: true };
 const inner = (): ReactionRenderer & { cacheStats(): object } => ({

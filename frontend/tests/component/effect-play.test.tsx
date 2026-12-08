@@ -1,7 +1,7 @@
 import { act, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewReacts } from '../../src/shared/domain/chat-view';
-import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { ReactChip, type ReactFlash } from '../../src/renderer/features/chat/presentation/reactions/components/ReactChip';
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
@@ -10,7 +10,7 @@ import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 // `react.effect_play`'s hook: ReactionLottie's `onEffect`, passed up by ReactChip as `onEffectPlay` with the source of the play. The probe
 // (`pageEffectPlay`) that turns it into an event is tested in tests/unit/observe/probe-effect.test.ts.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
-vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets', () => ({
+vi.mock('../../src/renderer/lib/reaction-anim/assets/reaction-assets', () => ({
   reactionAsset: (key: string, file: string) => assets.urls.get(`${key}/${file}`) ?? null,
 }));
 

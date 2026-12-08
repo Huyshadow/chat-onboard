@@ -1,4 +1,4 @@
-import type { LottieAnimation, LottieConfig } from './lottie-player';
+import type { LottieAnimation, LottieConfig } from '../workers/lottie-player';
 
 // raw-worker (renderer benchmark): a Lottie player written here, with no engine. It parses the JSON and draws each frame
 // with Canvas 2D calls on the worker's OffscreenCanvas, so the bench can compare "our own few hundred lines" against ThorVG,

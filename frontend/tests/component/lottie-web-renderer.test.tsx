@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LottieWebRenderer, type LottieWebModule } from '../../src/renderer/features/chat/adapters/reaction-anim/lottie-web-renderer';
-import type { PlayRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { LottieWebRenderer, type LottieWebModule } from '../../src/renderer/lib/reaction-anim/engines/lottie-web-renderer';
+import type { PlayRequest } from '../../src/renderer/lib/reaction-anim/core/renderer';
 
 type Handler = (e?: unknown) => void;
 class FakeItem {

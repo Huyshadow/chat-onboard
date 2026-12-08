@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createLottiePlayer, type LottieAnimation, type LottieConfig } from '../../src/renderer/features/chat/adapters/reaction-anim/lottie-player';
-import type { WorkerReply, WorkerRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/protocol';
+import { createLottiePlayer, type LottieAnimation, type LottieConfig } from '../../src/renderer/lib/reaction-anim/workers/lottie-player';
+import type { WorkerReply, WorkerRequest } from '../../src/renderer/lib/reaction-anim/core/protocol';
 
 type Listener = (event: { type: string; error?: Error }) => void;
 

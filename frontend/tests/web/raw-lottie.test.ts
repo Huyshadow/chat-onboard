@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { RawLottie, trimPath, valueAt, type Bezier } from '../../src/renderer/features/chat/adapters/reaction-anim/raw-lottie';
-import type { LottieConfig } from '../../src/renderer/features/chat/adapters/reaction-anim/lottie-player';
+import { RawLottie, trimPath, valueAt, type Bezier } from '../../src/renderer/lib/reaction-anim/engines/raw-lottie';
+import type { LottieConfig } from '../../src/renderer/lib/reaction-anim/workers/lottie-player';
 
 /** Records what the player asks of a 2D context; transforms are tracked so a test can read where a point landed. */
 class FakeContext {

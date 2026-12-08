@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { MAX_REACT_BYTES } from '@shared/limits';
-import { renderLottieStill } from '@renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
-import { renderSvgStill } from '@renderer/features/chat/adapters/reaction-anim/svg-still';
+import { renderLottieStill } from '@renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
+import { renderSvgStill } from '@renderer/lib/reaction-anim/engines/svg-still';
 
 /** What a custom react is made from: SVG or Lottie JSON (the user decided 1 Dec), at most 10 MB. */
 export const CUSTOM_REACT_ACCEPT = 'image/svg+xml,application/json,.svg,.json';

@@ -1,8 +1,8 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
-import { ReactionRendererFactory, StaticRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
-import { ThorvgWorkerRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
+import type { ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
+import { ReactionRendererFactory, StaticRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer-factory';
+import { ThorvgWorkerRenderer } from '../../src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
 import { ReactionFactoryContext, ReactionRendererContext, useReactionConfig, useReactionRenderer } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 

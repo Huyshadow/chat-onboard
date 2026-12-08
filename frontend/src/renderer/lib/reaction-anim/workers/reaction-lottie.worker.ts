@@ -3,7 +3,7 @@ import { DotLottie } from '@lottiefiles/dotlottie-web';
 // dotlottie-web falls back to. `no-inline` keeps it a file even if the inline limit ever grows.
 import wasmUrl from '@lottiefiles/dotlottie-web/dotlottie-player.wasm?url&no-inline';
 import { createLottiePlayer } from './lottie-player';
-import type { StillMsg, WorkerReply } from './protocol';
+import type { StillMsg, WorkerReply } from '../core/protocol';
 
 // A module worker started by ThorvgWorkerRenderer (`?worker&url` + Trusted Types, like the search worker).
 // Plain `DotLottie`, not `DotLottieWorker`: that one builds a blob: worker and fetches wasm from a CDN.

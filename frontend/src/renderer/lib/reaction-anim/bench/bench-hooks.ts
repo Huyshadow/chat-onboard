@@ -2,7 +2,7 @@
 // play results and the interaction policy's stop/pause events, kept on window.__reactionBench for the spec to read after a
 // run in the real chat. Off the harness both functions hand back what they were given: nothing is wrapped or recorded.
 import type { ReactObserver } from '@shared/observe/event';
-import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererKind, RendererStats } from '../../adapters/reaction-anim/renderer';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer, RendererKind, RendererStats } from '../core/renderer';
 
 export interface BenchPlay { kind: RendererKind; file: PlayRequest['file']; size: PlayRequest['size']; reactKey: string; at: number; result: PlayResult }
 export interface ReactionBench {

@@ -6,7 +6,7 @@
 //     button that holds it), stops that play.
 // In the harness each action emits interact.stop {reason, at} / interact.pause {at} so the bench can measure abort latency.
 import type { ReactObserver } from '@shared/observe/event';
-import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererStats } from './renderer';
+import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererStats } from '../core/renderer';
 
 export interface InteractStopDeps {
   io?: typeof IntersectionObserver;

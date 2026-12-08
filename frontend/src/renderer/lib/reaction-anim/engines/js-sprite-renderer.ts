@@ -1,6 +1,6 @@
-import { pageTicker, type FrameTicker } from './frame-ticker';
-import { PlayBook, type PlayContext, type Running } from './play-book';
-import type { PlayRequest, ReactionClipFile, RendererOptions } from './renderer';
+import { pageTicker, type FrameTicker } from '../frames/frame-ticker';
+import { PlayBook, type PlayContext, type Running } from '../core/play-book';
+import type { PlayRequest, ReactionClipFile, RendererOptions } from '../core/renderer';
 
 // js-sprite (renderer benchmark, "traditional JS"): each clip is baked once into a WebP sprite sheet + manifest
 // (`import-reaction-assets.mjs --format sprite`); ONE shared rAF ticker moves each play's `background-position` to the

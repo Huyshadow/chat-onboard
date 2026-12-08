@@ -1,12 +1,12 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
 import type { WorkerClock } from '@shared/reaction-config';
 import { MAX_REACT_STILL_BYTES } from '@shared/limits';
-import type { WorkerPort } from './in-page-port';
-import { WorkerReply, type WorkerRequest } from './protocol';
-import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type ReactionRenderer, type RendererOptions, type RendererStats } from './renderer';
+import type { WorkerPort } from '../workers/in-page-port';
+import { WorkerReply, type WorkerRequest } from '../core/protocol';
+import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type ReactionRenderer, type RendererOptions, type RendererStats } from '../core/renderer';
 // `?worker&url`, as in search-client.ts: the only syntax Vite bundles a worker for that still lets the URL go
 // through the Trusted Types policy before `new Worker()`.
-import animationWorkerUrl from './reaction-lottie.worker.ts?worker&url';
+import animationWorkerUrl from '../workers/reaction-lottie.worker.ts?worker&url';
 
 const startAnimationWorker = () => new Worker(trustedWorkerUrl(animationWorkerUrl), { type: 'module' });
 

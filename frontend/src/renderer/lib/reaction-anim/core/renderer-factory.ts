@@ -1,6 +1,6 @@
 import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererOptions, RendererStats } from './renderer';
-import { createInPagePort } from './in-page-port';
-import { ThorvgWorkerRenderer } from './thorvg-worker-renderer';
+import { createInPagePort } from '../workers/in-page-port';
+import { ThorvgWorkerRenderer } from '../engines/thorvg-worker-renderer';
 
 import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
 
