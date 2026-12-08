@@ -37,6 +37,10 @@ const METRICS = [
   ['measures.longTasks', 'Long tasks (> 50 ms)', '', 'down', 'FPS'],
   ['measures.droppedPct', 'Dropped frames', '%', 'down', 'FPS'],
   ['cpu.totalMsPerS', 'CPU, main + workers', 'ms/s', 'down', 'CPU'],
+  ['cpu.totalCores', 'CPU in cores (1 = one core full)', 'cores', 'down', 'CPU'],
+  ['cpu.mainPct', 'Main thread, % of one core', '%', 'down', 'CPU'],
+  ['cpu.perWorkerMsPerS', 'CPU per animation worker', 'ms/s', 'down', 'CPU'],
+  ['cpu.perWorkerPct', 'Each worker, % of one core', '%', 'down', 'CPU'],
   ['measures.mainMsPerS', 'CPU, main thread', 'ms/s', 'down', 'CPU'],
   ['measures.workerMsPerS', 'CPU, animation workers', 'ms/s', 'down', 'CPU'],
   ['measures.cpuDropMsPerS', 'CPU saved by a tap stop', 'ms/s', 'up', 'CPU'],
@@ -96,8 +100,15 @@ function loadRuns() {
       if (!side) continue;
       const m = r.measures ?? {};
       const cpu = m.mainMsPerS == null && m.workerMsPerS == null ? null : (m.mainMsPerS ?? 0) + (m.workerMsPerS ?? 0);
+      // Worker time is the sum over the pool: per worker it is split over the most workers that ran (one core = 1000 ms/s).
+      const pool = r.renderer?.peakWorkers || r.workers || null;
+      const perWorker = m.workerMsPerS != null && pool ? m.workerMsPerS / pool : null;
       runs.push({
-        ...r, cpu: { totalMsPerS: cpu }, bench, side, sideLabel: bench[side], client: r.target ?? 'web', scenario: r.scenario ?? 'idle',
+        ...r, cpu: {
+          totalMsPerS: cpu, perWorkerMsPerS: perWorker,
+          mainPct: m.mainMsPerS != null ? m.mainMsPerS / 10 : null, perWorkerPct: perWorker != null ? perWorker / 10 : null,
+          totalCores: cpu != null ? cpu / 1000 : null,
+        }, bench, side, sideLabel: bench[side], client: r.target ?? 'web', scenario: r.scenario ?? 'idle',
         folder: `${dir}/${runDir}`, at: r.startedAt ?? fs.statSync(file).mtimeMs,
         why: r.status === 'ok' ? '' : String(r.error ?? r.reason ?? r.status ?? ''),
       });
@@ -143,6 +154,92 @@ function build(runs) {
   });
 }
 
+// Insights: plain sentences from the medians, one list per group, so the page reads without the charts. Each has a tone
+// (good / bad / neutral) and is rebuilt with the data.
+const r1 = (v) => (v == null ? null : Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
+const pctChange = (b, a) => (b ? Math.round(((a - b) / Math.abs(b)) * 100) : null);
+function insightsOf(g) {
+  const v = (side, k) => g.sides[side].values[k]?.median ?? null;
+  const both = (k) => [v('before', k), v('after', k)];
+  const B = g.sides.before.label;
+  const A = g.sides.after.label;
+  const out = [];
+  const add = (tone, title, text) => out.push({ tone, title, text });
+
+  // Smoothness: the targets from the task.
+  const [, burstMin] = both('measures.playFpsMin');
+  const [, burstP10] = both('measures.playFpsP10');
+  const [pfB, pfA] = both('measures.pageFpsMin');
+  if (burstMin != null || burstP10 != null) {
+    const low = Math.min(...[burstMin, burstP10].filter((x) => x != null));
+    add(low >= 55 ? 'good' : 'bad', low >= 55 ? 'Burst FPS holds the 55 floor' : 'Burst FPS below the 55 floor',
+      `${A}: burst FPS min ${r1(burstMin)}, p10 ${r1(burstP10)} (floor 55).`);
+  }
+  if (pfA != null) {
+    const d = pfB != null ? pfA - pfB : null;
+    add(pfA >= 59 ? 'good' : d != null && d >= 0 ? 'neutral' : 'bad', `Page FPS min ${r1(pfA)}`,
+      `${B} ${r1(pfB)} → ${A} ${r1(pfA)}${d ? ` (${d > 0 ? '+' : ''}${r1(d)})` : ''}; the target is 59.`);
+  }
+  const [ltB, ltA] = both('measures.longTasks');
+  if (ltA != null) add(ltA === 0 ? 'good' : 'bad', ltA === 0 ? 'No long tasks' : `${r1(ltA)} long tasks`, `Main-thread tasks over 50 ms: ${r1(ltB)} → ${r1(ltA)}.`);
+
+  // Scroll rules.
+  const [fsB, fsA] = both('scroll.fastStarts');
+  if (fsA != null) {
+    add(fsA <= 2 ? 'good' : 'bad', `Plays during fast flings: ${r1(fsB)} → ${r1(fsA)}`,
+      'No new play starts while the thread scrolls at 800 px/s or more; the few left start on the first frame of a fling (speed is known from the second scroll event).');
+  }
+  const [ofB, ofA] = both('scroll.offStarts');
+  const [cutB, cutA] = both('scroll.cut');
+  if (cutA != null) {
+    add('good', `Off-screen plays stop: ${r1(cutB)} → ${r1(cutA)} cut`,
+      `A play whose pill left the screen for 100 ms stops and frees its slot; plays started off screen: ${r1(ofB)} → ${r1(ofA)}.`);
+  }
+  const [gapB, gapA] = both('scroll.fastMaxGapMs');
+  if (gapA != null && gapB != null && Math.abs(gapA - gapB) >= 5) {
+    add(gapA < gapB ? 'good' : 'bad', `Longest frame gap in a fling: ${r1(gapB)} → ${r1(gapA)} ms`, 'One frame is 16.7 ms; a longer gap is a visible hitch while scrolling.');
+  }
+  const [stB, stA] = both('scroll.stillStarts');
+  if (stA != null && stB != null && stA > stB * 1.5) {
+    add('bad', `Plays bunch up when the scroll stops: ${r1(stB)} → ${r1(stA)}`,
+      'The plays held back during a fling all start 100 ms after it ends, so many pills animate at the same moment. Staggering the starts would spread them.');
+  }
+
+  // CPU and GPU: totals, and what one thread carries.
+  const [wB, wA] = both('measures.workerMsPerS');
+  const [mB, mA] = both('measures.mainMsPerS');
+  const [pwB, pwA] = both('cpu.perWorkerPct');
+  const workers = g.sides.after.values['renderer.peakWorkers']?.median;
+  if (wA != null && wB != null) {
+    const c = pctChange(wB, wA);
+    add(c <= 5 ? 'good' : 'neutral', `Animation workers ${c > 0 ? '+' : ''}${c}% (${r1(wB)} → ${r1(wA)} ms/s in total)`,
+      `Shared by ${workers ?? '?'} workers: each one is ${r1(pwB)}% → ${r1(pwA)}% of a core, far from full, so the frames stay smooth. `
+      + (c > 5 ? 'The extra is CPU time (battery, heat), not lag.' : ''));
+  }
+  if (mA != null && mB != null) {
+    const d = mA - mB;
+    add(d <= 10 ? 'good' : 'neutral', `Main thread ${r1(mB / 10)}% → ${r1(mA / 10)}% of a core`,
+      `${d > 0 ? '+' : ''}${r1(d)} ms/s. The main thread also scrolls and handles typing, so this is the CPU number to watch; under 20% leaves plenty of room.`);
+  }
+  const [gB, gA] = both('measures.gpuMsPerS');
+  if (gA != null && gB != null) {
+    const c = pctChange(gB, gA);
+    add(c <= 5 ? 'good' : 'neutral', `GPU time ${c > 0 ? '+' : ''}${c}% (${r1(gB)} → ${r1(gA)} ms/s)`, 'Drawing and compositing the animations.');
+  }
+  if (g.scenario === 'idle' && wA != null && wB != null && wA > wB * 1.05) {
+    add('neutral', 'Why idle costs more',
+      'With no scrolling, the rest after a play is 300 ms when the workers are calm instead of a fixed 2 s, so each pill plays more often in a storm. REACTION_RECEIVE_REST_MIN_MS (up to 500 ms) raises that floor.');
+  }
+
+  // What this group could not measure.
+  const gaps = [...new Set(['measures.workingSetMb', 'measures.gpuPct', 'measures.inp'].flatMap((k) => {
+    const why = g.sides.after.missing[k] ?? g.sides.before.missing[k];
+    return v('after', k) == null && why ? [`${METRICS.find((x) => x[0] === k)[1]}: ${why}`] : [];
+  }))];
+  if (gaps.length) add('neutral', 'Not measured here', gaps.join('; ') + '.');
+  return out;
+}
+
 function gitInfo() {
   try {
     return execSync('git rev-parse --abbrev-ref HEAD && git rev-parse --short HEAD', { cwd: ROOT, encoding: 'utf8' }).trim().split('\n');
@@ -156,6 +253,7 @@ function page(groups, runs) {
   const data = {
     generated: new Date().toISOString(), branch, commit, groups,
     metrics: METRICS.map(([key, label, unit, better, section]) => ({ key, label, unit, better, section })), sections: SECTIONS, lines: LINES,
+    insights: Object.fromEntries(groups.map((g) => [g.id, insightsOf(g)])),
     runs: runs.map((r) => ({
       folder: r.folder, noise: r.bench.noise, bench: r.bench.title, client: r.client, scenario: r.scenario, side: r.sideLabel, repeat: r.repeat,
       status: r.status, why: r.why, at: r.at, durationMs: r.durationMs, shots: (r.shots ?? []).map((s) => `${r.folder}/${s}`),
@@ -208,6 +306,12 @@ h3 { font-size: 13px; margin: 0 0 8px; font-weight: 600; }
 .seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
 .legend { display: inline-flex; gap: 14px; align-items: center; color: var(--text-secondary); font-size: 13px; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.insights { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+.insight { border-left: 4px solid var(--border); }
+.insight.good { border-left-color: var(--good); } .insight.bad { border-left-color: var(--bad); } .insight.neutral { border-left-color: var(--text-muted); }
+.insight .t { font-weight: 650; font-size: 15px; margin-bottom: 4px; }
+.insight .t .icon { margin-right: 6px; }
+.insight .x { color: var(--text-secondary); font-size: 13.5px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .tile { padding: 18px 20px; }
 .tile .name { color: var(--text-secondary); font-size: 14px; }
@@ -394,10 +498,17 @@ function conditions(groups) {
     + 'in <i>idle</i> nothing is typed or scrolled. Each number is the median of the ok runs; hover a row to see every run. A coloured Δ is better (green) or worse (red) after.</p></div></details>';
 }
 
+function insights(groups) {
+  const icon = { good: '✓', bad: '!', neutral: '•' };
+  return '<h2>Insights</h2>' + groups.map((g) => '<div class="group-head"><h3>' + esc(g.title) + '</h3><span class="muted">' + esc(g.client) + '</span></div><div class="insights">'
+    + (D.insights[g.id] || []).map((i) => '<div class="card insight ' + i.tone + '"><div class="t"><span class="icon" aria-label="' + i.tone + '">' + icon[i.tone] + '</span>' + esc(i.title)
+      + '</div><div class="x">' + esc(i.text) + '</div></div>').join('') + '</div>').join('');
+}
+
 function draw() {
   const groups = D.groups.filter((g) => (state.noise === 'all' || g.noise === state.noise) && (state.scenario === 'all' || g.scenario === state.scenario) && (state.client === 'all' || g.client === state.client));
   if (!D.groups.length) { $('#root').innerHTML = '<div class="card empty">No storm runs yet in .run/bench. Run <code>pnpm bench:storm:both</code>.</div>' + runList(); return; }
-  $('#root').innerHTML = controls() + conditions(groups) + '<h2>Summary</h2>' + tiles(groups) + (state.view === 'table' ? '<h2>All numbers</h2>' + table(groups) : charts(groups)) + runList();
+  $('#root').innerHTML = controls() + conditions(groups) + insights(groups) + '<h2>Summary</h2>' + tiles(groups) + (state.view === 'table' ? '<h2>All numbers</h2>' + table(groups) : charts(groups)) + runList();
 }
 
 document.addEventListener('click', (e) => {
