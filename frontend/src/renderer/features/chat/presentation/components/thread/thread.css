@@ -768,6 +768,11 @@
 .chat-react-chip > * + * { margin-left: 4px; }
 .chat-react-chip > [data-react-key], .chat-react-chip > .chat-react-lottie { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; font-size: 14px; line-height: 16px; }
 .chat-react-chip > .chat-react-total { margin-left: 6px; font-size: 12px; color: var(--rx-sub); }
+/* The count grew (useCountBump): one short scale, transform only, so the compositor draws it; nothing under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .chat-react-chip > .chat-react-bump { display: inline-block; animation: chat-react-bump 150ms ease-out; }
+}
+@keyframes chat-react-bump { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
 /* <ReactionLottie>: the renderer's surfaces stack in one host centred on the still icon (a big play spills over). */
 .chat-react-lottie { position: relative; display: inline-block; }
 .chat-react-lottie-host { position: absolute; top: 50%; left: 50%; z-index: 2; display: grid; place-items: center; transform: translate(-50%, -50%); pointer-events: none; }

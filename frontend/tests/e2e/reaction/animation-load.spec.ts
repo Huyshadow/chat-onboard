@@ -11,9 +11,10 @@ import { startTarget, type Target } from './target';
 // press (effect + activate, one group, 240 px) at once for 5 s. The page seam is
 // src/renderer/features/chat/presentation/reactions/load-bench.ts, loaded only when __REACTION_LOAD_E2E__ is set.
 
-// The renderer kinds this check benchmarks. A kind that is not registered in ReactionRendererFactory is skipped,
-// so the CSS renderer is measured by the same check once it registers.
-const KINDS = ['thorvg-worker', 'css'] as const;
+// The renderer this run checks: REACTION_RENDERER (the startup config the web server and the app read; default thorvg-worker).
+// One kind per run, as the app takes its renderer at startup. A kind that is not registered in ReactionRendererFactory is
+// skipped. The renderer benchmark (renderer-bench.spec.ts) measures every kind in the real chat; this gate stays as it was.
+const KINDS = [process.env.REACTION_RENDERER || 'thorvg-worker'] as const;
 const SMALL = 40;
 const SECONDS = 5;
 const SMALL_PX = 20;
@@ -134,9 +135,7 @@ test.describe('reaction animation load: 40 small + 1 big (web build)', () => {
       page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text()); });
       page.on('pageerror', (e) => errors.push(e.message));
       try {
-        const url = new URL(target.url);
-        url.searchParams.set('reactionRenderer', kind);
-        await page.goto(url.href);
+        await page.goto(target.url);
         await measure(page, 'web', kind, errors, false);
       } finally {
         await context.close();
@@ -163,9 +162,7 @@ test.describe('reaction animation load: 40 small + 1 big (desktop build)', () =>
         page.on('pageerror', (e) => errors.push(e.message));
         await app.context().addInitScript(() => { window.__REACTION_LOAD_E2E__ = true; });
         await installProbes(app.context());
-        const url = new URL(page.url());
-        url.searchParams.set('reactionRenderer', kind);
-        await page.goto(url.href);
+        await page.reload();
         await measure(page, 'desktop', kind, errors, true);
       } finally {
         await app?.close();

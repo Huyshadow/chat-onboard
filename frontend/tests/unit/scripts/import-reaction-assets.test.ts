@@ -119,4 +119,25 @@ describe('import-reaction-assets script', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('gif');
   });
+
+  describe('--format sprite', () => {
+    it('writes the lottie files AND a sprite sheet + manifest per clip, marker sprite', async () => {
+      const src = await source();
+      await writeFile(path.join(src, 'json', '01_Red_Heart', 'hover.json'), JSON.stringify({ ip: 0, op: 120, fr: 60, w: 512, h: 512 }));
+      const dest = path.join(root, 'dest');
+      const result = spawnSync(process.execPath, [script, '--format', 'sprite', '--src', src, '--dest', dest], { encoding: 'utf8', env: { ...process.env, BAKE_SPRITES_FAKE: '1' } });
+      expect(result.status).toBe(0);
+      const heart = (await readdir(path.join(dest, 'heart'))).sort();
+      expect(heart).toContain('hover.json');
+      expect(heart).toContain('hover.sprite.webp');
+      expect(heart).toContain('hover.sprite.json');
+      expect(JSON.parse(await readFile(path.join(dest, 'heart', 'hover.sprite.json'), 'utf8'))).toMatchObject({ frames: 120, fps: 60, cell: 224 });
+      expect((await readFile(path.join(dest, '.format'), 'utf8')).trim()).toBe('sprite');
+      expect(result.stdout).toMatch(/heart\/hover: sheet \d+ B, decoded \d+ B/);
+    });
+
+    it('an unknown format still exits 1', () => {
+      expect(run('--format', 'webgl', '--dest', path.join(root, 'dest')).status).toBe(1);
+    });
+  });
 });

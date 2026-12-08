@@ -1,13 +1,8 @@
 import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererOptions, RendererStats } from './renderer';
+import { createInPagePort } from './in-page-port';
 import { ThorvgWorkerRenderer } from './thorvg-worker-renderer';
 
-const KINDS: readonly RendererKind[] = ['thorvg-worker', 'css', 'static'];
-// Vite fills `import.meta.env`; the renderer's tsconfig does not load vite/client, so declare the one key read here.
-// Spelled exactly `import.meta.env` below: Vite only rewrites that form (a cast around `import.meta` hides it).
-declare global {
-  interface ImportMeta { readonly env?: { readonly VITE_REACTION_RENDERER?: string } }
-}
-const isKind = (value: string | null | undefined): value is RendererKind => KINDS.includes(value as RendererKind);
+import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
 
 /** Never animates: every caller keeps its static image. The fallback when no other renderer can be made. */
 export class StaticRenderer implements ReactionRenderer {
@@ -29,6 +24,22 @@ export class ReactionRendererFactory {
   static readonly DEFAULT: RendererKind = 'thorvg-worker';
   private static readonly makers = new Map<RendererKind, (opts: RendererOptions) => ReactionRenderer>();
   private static readonly logged = new Set<string>();
+  private static current: ReactionConfig = DEFAULT_REACTION_CONFIG;
+
+  /** The page entry calls this once, before the first render, with the startup config (web: /api/config; desktop: the preload). */
+  static configure(config: ReactionConfig): void {
+    this.current = config;
+  }
+
+  static config(): ReactionConfig {
+    return this.current;
+  }
+
+  /** REACTION_WORKERS_MAX, never past half the CPU cores (a weak machine would fight its own animations), never under REACTION_WORKERS. */
+  static maxWorkers(): number {
+    const cores = globalThis.navigator?.hardwareConcurrency || 4;
+    return Math.max(this.current.workers, Math.min(this.current.maxWorkers, Math.floor(cores / 2)));
+  }
 
   static register(kind: RendererKind, make: (opts: RendererOptions) => ReactionRenderer): void {
     this.makers.set(kind, make);
@@ -37,7 +48,7 @@ export class ReactionRendererFactory {
   static create(kind: RendererKind = ReactionRendererFactory.DEFAULT, opts: RendererOptions = {}): ReactionRenderer {
     const make = this.makers.get(kind);
     try {
-      if (make) return make(opts);
+      if (make) return make({ workers: this.current.workers, maxWorkers: this.maxWorkers(), ...opts });
       this.logOnce(opts, `${kind}: not registered`);
     } catch {
       this.logOnce(opts, `${kind}: maker threw`);
@@ -45,13 +56,9 @@ export class ReactionRendererFactory {
     return new StaticRenderer();
   }
 
-  /** `?reactionRenderer=<kind>` in the page URL, else `VITE_REACTION_RENDERER`, else the default. */
+  /** REACTION_RENDERER from the startup config (frontend/.env), else the default. */
   static fromEnvironment(): RendererKind {
-    const fromUrl = new URLSearchParams(globalThis.location?.search ?? '').get('reactionRenderer');
-    if (isKind(fromUrl)) return fromUrl;
-    const fromBuild = import.meta.env?.VITE_REACTION_RENDERER;
-    if (isKind(fromBuild)) return fromBuild;
-    return ReactionRendererFactory.DEFAULT;
+    return this.current.renderer;
   }
 
   private static logOnce(opts: RendererOptions, reason: string) {
@@ -61,5 +68,9 @@ export class ReactionRendererFactory {
   }
 }
 
-ReactionRendererFactory.register('thorvg-worker', (opts) => new ThorvgWorkerRenderer(opts));
+const thorvgMain = (opts: RendererOptions) => new ThorvgWorkerRenderer({ ...opts, kind: 'thorvg-main', poolSize: 1, makeWorker: createInPagePort });
+// REACTION_WORKERS=0 is the same engine on the main thread (the worker-count sweep's 0 point).
+ReactionRendererFactory.register('thorvg-worker', (opts) => (opts.workers === 0 ? thorvgMain(opts) : new ThorvgWorkerRenderer({ ...opts, poolSize: opts.workers ?? 2 })));
+ReactionRendererFactory.register('thorvg-main', thorvgMain);
+// The benchmark's other renderers register from presentation/reactions/bench-renderers.ts, in REACTION_BENCH=1 builds only.
 ReactionRendererFactory.register('static', () => new StaticRenderer());

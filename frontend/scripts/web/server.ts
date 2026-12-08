@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { createAuthClient, type AuthClient } from '@chat/adapters/auth/auth-client';
 import { mediaBaseUrl } from '@chat/adapters/media/base-url';
 import type { ChatAddress } from '@chat/adapters/server/client-core';
@@ -8,8 +9,27 @@ import { createAuthBridge, DEVICE_COOKIE, REFRESH_COOKIE, type AuthBridge, type 
 import { createDirectoryBridge } from './directory-bridge';
 import { createMediaBridge } from './media-bridge';
 import { addressKey, attachRelay } from './relay';
+import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.wasm': 'application/wasm' };
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon', '.wasm': 'application/wasm', '.json': 'application/json; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png',
+};
+// Text-like build files shrink a lot on the wire (the Lottie clips about 10x, the ThorVG wasm about 2.5x: pnpm bench:bytes);
+// images are compressed already and go as they are.
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json', '.wasm']);
+// Vite names every /assets/ file after its content hash, so a name never changes content: the browser may keep it a year.
+// index.html (which names them) and the API stay no-store.
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+
+/** The encoding to send for an Accept-Encoding header: brotli first, then gzip, else none. */
+function encodingFor(accept: string | undefined): 'br' | 'gzip' | null {
+  const offered = (accept ?? '').split(',').map((e) => e.split(';')[0]!.trim().toLowerCase());
+  if (offered.includes('br')) return 'br';
+  if (offered.includes('gzip')) return 'gzip';
+  return null;
+}
+
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
@@ -39,6 +59,8 @@ async function readJson(req: http.IncomingMessage): Promise<unknown> {
 
 export async function startWebServer(options: {
   assetsDir: string; chatServers: ChatAddress[]; authUrl: string; port?: number;
+  /** REACTION_* from .env, handed to the page in /api/config (default: DEFAULT_REACTION_CONFIG). */
+  reaction?: ReactionConfig;
   /** Test seam: the account-service client. */
   createAuth?: (baseUrl: string) => AuthClient;
   /** Test seam: the `fetch` the directory routes use to reach the account service. */
@@ -57,6 +79,17 @@ export async function startWebServer(options: {
   const directory = createDirectoryBridge({ bridge, baseUrl: options.authUrl, fetch: options.directoryFetch });
   const media = createMediaBridge({ bridge, base: mediaBaseUrl(options.mediaUrl), fetch: options.mediaFetch });
   const root = await realpath(options.assetsDir);
+  // Each build file is compressed once per encoding and kept: the files do not change while the server runs.
+  const compressed = new Map<string, Buffer>();
+  const compress = (file: string, encoding: 'br' | 'gzip', data: Buffer) => {
+    const key = `${encoding}:${file}`;
+    let out = compressed.get(key);
+    if (!out) {
+      out = encoding === 'br' ? brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 9, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }) : gzipSync(data, { level: 9 });
+      compressed.set(key, out);
+    }
+    return out;
+  };
   let url = '';
   let closed = false;
   function json(res: http.ServerResponse, status: number, data: unknown) {
@@ -118,7 +151,7 @@ export async function startWebServer(options: {
         return;
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Use GET.');
-      if (target.pathname === '/api/config') { json(res, 200, { chatServers }); return; }
+      if (target.pathname === '/api/config') { json(res, 200, { chatServers, reaction: options.reaction ?? DEFAULT_REACTION_CONFIG }); return; }
       let name: string;
       try { name = decodeURIComponent(target.pathname); } catch { throw new HttpError(404, 'Not found.'); }
       if (name === '/') name = '/index.html';
@@ -129,8 +162,20 @@ export async function startWebServer(options: {
         if (!file.startsWith(`${root}${path.sep}`) || !(await stat(file)).isFile()) throw new Error();
       } catch { throw new HttpError(404, 'Not found.'); }
       const data = await readFile(file);
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream' });
-      res.end(req.method === 'HEAD' ? undefined : data);
+      const ext = path.extname(file);
+      const headers: Record<string, string> = { 'Content-Type': MIME[ext] ?? 'application/octet-stream' };
+      if (name.startsWith('/assets/')) headers['Cache-Control'] = IMMUTABLE;
+      let body: Buffer = data;
+      if (COMPRESSIBLE.has(ext)) {
+        headers.Vary = 'Accept-Encoding';
+        const encoding = encodingFor(req.headers['accept-encoding']);
+        if (encoding) {
+          body = compress(file, encoding, data);
+          headers['Content-Encoding'] = encoding;
+        }
+      }
+      res.writeHead(200, headers);
+      res.end(req.method === 'HEAD' ? undefined : body);
     } catch (error) {
       if (res.destroyed) return;
       json(res, error instanceof HttpError ? error.status : 400, { error: error instanceof HttpError ? error.message : 'Invalid request.' });

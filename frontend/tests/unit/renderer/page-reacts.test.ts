@@ -424,7 +424,7 @@ describe('the author\'s pill: unplayed comes from pulls (R5, R6), live only', ()
     const t = setup();
     await ready(t);
     t.reacts.event(applied({ rev: 5, added: ['heart'] }));
-    expect(play(t)).toEqual({ reactKey: 'heart', rev: 5 });
+    expect(play(t)).toEqual({ reactKey: 'heart', rev: 5, at: expect.any(Number) });
     t.reacts.played(1, 3, 5);
     expect(play(t)).toBeUndefined();
     // The same or an older rev again does not play.
@@ -432,14 +432,14 @@ describe('the author\'s pill: unplayed comes from pulls (R5, R6), live only', ()
     t.reacts.event(applied({ rev: 4, added: ['wow'] }));
     expect(play(t)).toBeUndefined();
     t.reacts.event(applied({ rev: 6, added: ['wow'] }));
-    expect(play(t)).toEqual({ reactKey: 'wow', rev: 6 });
+    expect(play(t)).toEqual({ reactKey: 'wow', rev: 6, at: expect.any(Number) });
   });
 
   it('a jump from rev 5 to 7 plays once, at 7', async () => {
     const t = setup();
     await ready(t);
     t.reacts.event(applied({ rev: 7, added: ['heart', 'wow'] }));
-    expect(play(t)).toEqual({ reactKey: 'wow', rev: 7 });
+    expect(play(t)).toEqual({ reactKey: 'wow', rev: 7, at: expect.any(Number) });
     t.reacts.played(1, 3, 7);
     expect(play(t)).toBeUndefined();
     expect(t.played).toEqual([[1, 3, 7]]);
@@ -456,9 +456,9 @@ describe('the author\'s pill: unplayed comes from pulls (R5, R6), live only', ()
     const t = setup();
     await ready(t);
     t.reacts.event(applied({ rev: 5, added: ['heart'], effect: 'big' }));
-    expect(play(t)).toEqual({ reactKey: 'heart', rev: 5, effect: 'big' });
+    expect(play(t)).toEqual({ reactKey: 'heart', rev: 5, effect: 'big', at: expect.any(Number) });
     t.reacts.event(applied({ rev: 6, added: ['wow'] }));
-    expect(play(t)).toEqual({ reactKey: 'wow', rev: 6 });
+    expect(play(t)).toEqual({ reactKey: 'wow', rev: 6, at: expect.any(Number) });
   });
 
   it('tells the subscribers only the chats where a new animation waits (the store re-read draws the rows)', async () => {

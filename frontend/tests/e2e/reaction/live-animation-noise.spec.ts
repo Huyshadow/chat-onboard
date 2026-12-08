@@ -6,6 +6,7 @@ import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, liveEnv, messageRows, openBar, pageNow,
   pause, probeControl, readPlays, readReactIcons, readWindow, runId, runNoise, saveLiveSeries, startCsProxy, startLiveWeb, openLiveDevice, clientMode,
 } from './live';
+import { captureShots } from './bench/drive';
 
 // OKR criterion 1 (animation, under noise): the viewer has a conversation open with a reacted message while NOISE_DEVICES other
 // devices send NOISE_HZ x NOISE_DEVICES messages a second into that same conversation for NOISE_SECONDS, and taps and long-presses
@@ -96,6 +97,9 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       const plays = await readPlays(page);
       const rows = await messageRows(page).count();
       const control = await probeControl(page);
+      // Renderer benchmark (BENCH_RUN set by scripts/bench/renderers.mjs): screenshots of the renderer at work, taken after the
+      // window is read, so they cannot touch this check's numbers.
+      if (process.env.BENCH_RUN && process.env.KR1_DIR) await captureShots(page, msg, process.env.KR1_DIR);
       expect(control, 'the long-task probe did not see an injected 120 ms block').toBe(true);
 
       const played = plays.tap + plays.big;

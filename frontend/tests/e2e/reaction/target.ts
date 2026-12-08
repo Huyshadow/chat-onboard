@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { startWebServer } from '../../../scripts/web/server';
+import { parseReactionConfig } from '../../../src/shared/reaction-config';
 import { webOptions } from '../../helpers/web-accounts';
 
 const ASSETS_DIR = '.run/web-chat/client';
@@ -15,6 +16,6 @@ export async function startTarget(): Promise<Target> {
     throw new Error(`web client build not found at ${ASSETS_DIR}/index.html; run \`pnpm web:build\` first`);
   }
   // The page under measure never uses the relay, so the relay target is a placeholder.
-  const server = await startWebServer(webOptions('localhost:1', assetsDir));
+  const server = await startWebServer({ ...webOptions('localhost:1', assetsDir), reaction: parseReactionConfig(process.env) });
   return { url: server.url, close: () => server.close() };
 }

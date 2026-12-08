@@ -37,7 +37,15 @@ class FakeLottie implements LottieAnimation {
 
 const ok = (text: string) => ({ ok: true, status: 200, text: async () => text });
 
-function setup(opts: { create?: (c: LottieConfig) => LottieAnimation } = {}) {
+/** A play's canvas: its 2D context records what was copied onto it. */
+function playCanvas() {
+  const copies: unknown[] = [];
+  const ctx = { clearRect: () => undefined, drawImage: (img: unknown) => copies.push(img) };
+  const canvas = { width: 0, height: 0, getContext: () => ctx } as unknown as OffscreenCanvas;
+  return { canvas, copies };
+}
+
+function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?: number } = {}) {
   const replies: WorkerReply[] = [];
   const fetch = vi.fn(async (_src: string) => ok('{"v":"5.7"}'));
   const player = createLottiePlayer({
@@ -45,11 +53,16 @@ function setup(opts: { create?: (c: LottieConfig) => LottieAnimation } = {}) {
     fetch,
     post: (reply) => replies.push(reply),
     now: () => Date.now(),
+    offscreen: (width, height) => ({ width, height }) as unknown as OffscreenCanvas,
+    ...(opts.maxLoaded !== undefined && { maxLoaded: opts.maxLoaded }),
   });
-  const canvas = () => ({ width: 0, height: 0 }) as unknown as OffscreenCanvas;
-  const play = (id: number, over: Partial<Extract<WorkerRequest, { type: 'play' }>> = {}) =>
-    player.handle({ type: 'play', id, canvas: canvas(), src: '/a/hover.json', width: 60, height: 60, dpr: 2, loop: false, ...over });
-  return { replies, fetch, player, play };
+  const canvases: ReturnType<typeof playCanvas>[] = [];
+  const play = (id: number, over: Partial<Extract<WorkerRequest, { type: 'play' }>> = {}) => {
+    const c = playCanvas();
+    canvases.push(c);
+    player.handle({ type: 'play', id, canvas: c.canvas, src: '/a/hover.json', width: 60, height: 60, dpr: 2, loop: false, ...over });
+  };
+  return { replies, fetch, player, play, canvases };
 }
 
 beforeEach(() => {
@@ -83,7 +96,8 @@ describe('reaction lottie worker', () => {
     expect(ended.frames).toBe(anim.frames.length);
     expect(ended.ms).toBeGreaterThanOrEqual(980);
     expect(ended.ms).toBeLessThanOrEqual(1050);
-    expect(anim.destroyed).toBe(true);
+    // The clip stays loaded for the next play of it (the cache drops it, not the play).
+    expect(anim.destroyed).toBe(false);
   });
 
   it('same src fetched once', async () => {
@@ -144,7 +158,8 @@ describe('reaction lottie worker', () => {
     expect(replies).toEqual([]);
     expect(anim.frames.filter((f) => f === 0).length).toBeGreaterThanOrEqual(2);
     player.handle({ type: 'stop', id: 7 });
-    expect(anim.destroyed).toBe(true);
+    // The clip stays loaded for the next play of it (the cache drops it, not the play).
+    expect(anim.destroyed).toBe(false);
     const drawn = anim.frames.length;
     expect(drawn).toBeGreaterThanOrEqual(145);
     expect(drawn).toBeLessThanOrEqual(155);
@@ -166,7 +181,7 @@ describe('reaction lottie worker', () => {
     expect(replies).toHaveLength(1);
     for (const anim of FakeLottie.made) {
       expect(anim.frames).toEqual([]);
-      expect(anim.destroyed).toBe(true);
+      expect(anim.destroyed).toBe(false); // loaded and kept: the next play of this clip uses it
     }
   });
 
@@ -210,5 +225,100 @@ describe('reaction lottie worker', () => {
     play(1);
     player.handle({ type: 'stop', id: 1 });
     expect(replies).toEqual([{ type: 'ended', id: 1, frames: 0, ms: 0 }]);
+  });
+
+  it('pause draws no frame until resume, then the clip continues from where it paused', async () => {
+    const { replies, player, play } = setup();
+    play(1, { loop: false });
+    await vi.advanceTimersByTimeAsync(500);
+    const anim = FakeLottie.made[0]!;
+    const drawn = anim.frames.length;
+    const at = anim.frames.at(-1)!;
+    player.handle({ type: 'pause', id: 1 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(anim.frames.length).toBe(drawn);
+    expect(replies).toEqual([]);
+    player.handle({ type: 'resume', id: 1 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(anim.frames.length).toBeGreaterThan(drawn);
+    expect(anim.frames[drawn]!).toBeGreaterThanOrEqual(at);
+    expect(anim.frames[drawn]!).toBeLessThan(at + 3);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(replies.map((r) => r.type)).toEqual(['ended']);
+  });
+
+  it('records frame times in ended when asked (main-thread harness)', async () => {
+    const replies: WorkerReply[] = [];
+    const player = createLottiePlayer({ create: (c) => new FakeLottie(c), fetch: async () => ok('{}'), post: (r) => replies.push(r), now: () => Date.now(), recordFrames: true,
+      offscreen: (width, height) => ({ width, height }) as unknown as OffscreenCanvas });
+    player.handle({ type: 'play', id: 1, canvas: playCanvas().canvas, src: '/a.json', width: 10, height: 10, dpr: 1, loop: false });
+    await vi.advanceTimersByTimeAsync(1100);
+    const ended = replies[0] as Extract<WorkerReply, { type: 'ended' }>;
+    expect(ended.frame_times).toHaveLength(ended.frames);
+  });
+
+  it('each drawn frame is copied from the loaded animation onto the play\'s own canvas', async () => {
+    const { play, canvases } = setup();
+    play(1, { width: 120, height: 90 });
+    await vi.advanceTimersByTimeAsync(1100);
+    const anim = FakeLottie.made[0]!;
+    expect(canvases[0]!.canvas).toMatchObject({ width: 120, height: 90 });
+    expect(canvases[0]!.copies.length).toBe(anim.frames.length);
+    expect(canvases[0]!.copies[0]).toBe(anim.config.canvas);
+  });
+
+  it('plays of the same clip and size share one loaded animation, at the same time and one after another', async () => {
+    const { replies, play } = setup();
+    play(1);
+    play(2);
+    await vi.advanceTimersByTimeAsync(1100);
+    play(3);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(FakeLottie.made).toHaveLength(1);
+    expect(FakeLottie.made[0]!.destroyed).toBe(false);
+    expect(replies.map((r) => r.type)).toEqual(['ended', 'ended', 'ended']);
+  });
+
+  it('another size or another file loads its own', async () => {
+    const { play } = setup();
+    play(1);
+    play(2, { width: 160, height: 160 });
+    play(3, { src: '/a/effect.json' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(FakeLottie.made).toHaveLength(3);
+  });
+
+  it('keeps at most maxLoaded animations: the least recently used one that no play is drawing is destroyed', async () => {
+    const { play } = setup({ maxLoaded: 2 });
+    play(1, { src: '/a.json' });
+    await vi.advanceTimersByTimeAsync(1100);
+    play(2, { src: '/b.json', loop: true });
+    await vi.advanceTimersByTimeAsync(10);
+    play(3, { src: '/c.json' });
+    await vi.advanceTimersByTimeAsync(10);
+    const [a, b, c] = FakeLottie.made;
+    expect(a!.destroyed).toBe(true);
+    expect(b!.destroyed).toBe(false);
+    expect(c!.destroyed).toBe(false);
+  });
+
+  it('frames: rasterizes the asked window once per frame into transferred bitmaps, clipped to the clip', async () => {
+    const posts: { reply: WorkerReply; transfer?: Transferable[] }[] = [];
+    let n = 0;
+    const offscreen = (w: number, h: number) => ({ width: w, height: h, transferToImageBitmap: () => ({ n: ++n, width: w, height: h }) }) as unknown as OffscreenCanvas;
+    const player = createLottiePlayer({
+      create: (c) => new FakeLottie(c, 50, 50 / 60), fetch: async () => ok('{}'), post: (reply, transfer) => posts.push({ reply, transfer }), now: () => Date.now(), offscreen,
+    });
+    player.handle({ type: 'frames', id: 7, src: '/a/hover.json', width: 64, height: 64, from: 40, count: 30 });
+    await vi.advanceTimersByTimeAsync(1);
+    const frames = posts.map((p) => p.reply).filter((r): r is Extract<WorkerReply, { type: 'frame' }> => r.type === 'frame');
+    expect(frames.map((f) => f.index)).toEqual([40, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
+    expect(frames[0]).toMatchObject({ id: 7, total: 50, fps: 60 });
+    expect(posts[0]!.transfer).toEqual([frames[0]!.bitmap]);
+    expect(FakeLottie.made[0]!.frames).toEqual([40, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
+    // a second window of the same clip and size reuses the loaded animation
+    player.handle({ type: 'frames', id: 8, src: '/a/hover.json', width: 64, height: 64, from: 0, count: 2 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeLottie.made).toHaveLength(1);
   });
 });

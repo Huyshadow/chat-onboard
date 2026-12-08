@@ -2,7 +2,7 @@
 // Copies the Telegram stand-in reaction animations into the gitignored src/renderer/assets/reactions/<key>/.
 // The team's own animations replace them later by file name (the drop-in contract), so nothing here is committed.
 //
-//   node scripts/import-reaction-assets.mjs [--format lottie|svg] [--src <dir>] [--dest <dir>]
+//   node scripts/import-reaction-assets.mjs [--format lottie|svg|sprite] [--src <dir>] [--dest <dir>]
 //
 // Two formats (default lottie), and the folder always holds exactly one of them, so a run is never a mix:
 //   lottie  idle.webp + the five Lottie JSON files per key, copied from the Telegram folder (--src).
@@ -17,6 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bakeSprites } from './bake-sprites.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -61,15 +62,16 @@ const SVGS = {
 
 const formatIdx = process.argv.indexOf('--format');
 const format = formatIdx >= 0 ? process.argv[formatIdx + 1] : 'lottie';
-if (format !== 'lottie' && format !== 'svg') {
-  console.error(`import-reaction-assets: unknown --format ${JSON.stringify(format)} (use lottie or svg)`);
+// sprite (renderer benchmark, js-sprite): the lottie set PLUS a baked sprite sheet per clip, so every renderer kind runs on one build.
+if (format !== 'lottie' && format !== 'svg' && format !== 'sprite') {
+  console.error(`import-reaction-assets: unknown --format ${JSON.stringify(format)} (use lottie, svg or sprite)`);
   process.exit(1);
 }
 
 const src = option('--src', path.join(os.homedir(), 'Desktop/Onboarding_Project/telegram-lottie-v7.4.4/reactions'));
 const dest = option('--dest', path.resolve(here, '../src/renderer/assets/reactions'));
 
-if (format === 'lottie' && !existsSync(src)) {
+if (format !== 'svg' && !existsSync(src)) {
   console.error(`import-reaction-assets: source folder not found: ${src}`);
   process.exit(1);
 }
@@ -104,4 +106,5 @@ for (const [key, dir] of Object.entries(MAPPING)) {
   }
   console.log(`${key} <- ${dir}: ${copied}/${files.length} files`);
 }
-writeFileSync(path.join(dest, '.format'), 'lottie\n');
+if (format === 'sprite') await bakeSprites(dest);
+writeFileSync(path.join(dest, '.format'), `${format}\n`);

@@ -1,12 +1,16 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
-import { REACT_LONG_PRESS_MS } from '@shared/limits';
+import { REACT_LONG_PRESS_MS, RECEIVE_PLAY_TTL_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, capCount, hueOf } from '../utils/model';
 import { usePillSeen } from '../hooks/use-pill-seen';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
+import { useReceiveBudget } from '../reactions/receive-budget';
+import { playableAt, restMs, useScrollGate, useStartPacer } from '../reactions/receive-rules';
+import { useReactionRenderer } from '../reactions/renderer-context';
+import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
 
 /**
  * The six seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
@@ -65,25 +69,133 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * the play starts (also when the renderer refuses it), so a crash mid-play never plays it again. A revision is played
  * at most once per mount even before the view drops it. Its nonce is the negative revision, so it never meets one of
  * my own taps' nonces.
+ *
+ * Under a flood (receive-budget.ts): a pill plays one received tap at a time. A newer tap that lands mid-play is not cut in:
+ * when the play ends, the newest one still unplayed plays once and the ones between never do, so the last tap seen is always
+ * the latest. A play also needs a slot of the page's share; with none free it is dropped (marked played, the count shows it).
+ * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen.
+ * After a received play ends the pill rests before the next: under a flood every pull brings a newer tap, and without the rest
+ * every pill would animate without a break. The rest follows the load when the play ends: 300 ms when the workers are calm, up
+ * to REACTION_RECEIVE_COOLDOWN_MS (2 s) when they are busy or the page's share is nearly full (receive-rules.ts, step 18).
+ * Scroll rules (receive-rules.ts): no play starts while the thread scrolls fast (9b), the pill must stay half seen a moment
+ * first (9c), the pills that may play start one at a time, REACTION_START_STAGGER_MS apart (stagger), and a play whose pill
+ * has left the screen stops (19).
+ * REACTION_RECEIVE_PLAY=restart is the old behavior (a newer revision stops the play and starts at once); REACTION_RECEIVE_LIMIT=0 lifts the share;
+ * REACTION_SCROLL_RULES=0 and REACTION_ADAPTIVE_REST=0 are the rules before 9b/9c/19 and the load-based rest.
  */
 function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts: ChatViewReacts, onSeen: ((rev: number) => void) | undefined) {
   const unplayed = onSeen ? (reacts.unplayed ?? null) : null;
-  const seen = usePillSeen(pill, drawn && unplayed !== null);
+  const budget = useReceiveBudget();
+  const renderer = useReactionRenderer();
   const [play, setPlay] = useState<ReactFlash | null>(null);
+  // Watched while a tap waits and while its play runs: the off-screen stop needs to know when the pill leaves.
+  const view = usePillSeen(pill, drawn && (unplayed !== null || play !== null));
   const markedRev = useRef(0);
   const report = useRef(onSeen);
   report.current = onSeen;
+  const slot = useRef<(() => void) | null>(null);
+  const free = useCallback(() => {
+    slot.current?.();
+    slot.current = null;
+  }, []);
   const rev = unplayed?.rev ?? 0;
   const reactKey = unplayed?.reactKey ?? null;
   const big = unplayed?.effect === 'big';
+  const at = unplayed?.at;
+  const config = ReactionRendererFactory.config();
+  const { receivePlay, receiveCooldownMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
+  const gate = useScrollGate(config.scrollSpeedLimitPxS);
+  const pacer = useStartPacer(config.startStaggerMs);
+  // The end of the last received play's rest; a timer clears it so the newest tap waiting then plays.
+  const [restUntil, setRestUntil] = useState(0);
   useEffect(() => {
-    if (!seen || reactKey === null || rev <= markedRev.current) return;
-    markedRev.current = rev;
-    setPlay({ reactKey, size: big ? 'big' : 'small', nonce: -rev });
-    report.current?.(rev);
-  }, [seen, reactKey, rev, big]);
-  const done = useCallback(() => setPlay(null), []);
+    if (restUntil === 0) return;
+    const t = setTimeout(() => setRestUntil(0), Math.max(0, restUntil - Date.now()));
+    return () => clearTimeout(t);
+  }, [restUntil]);
+  const waits = receivePlay === 'trailing' && (play !== null || restUntil !== 0);
+  const { seen, seenSince } = view;
+  useEffect(() => {
+    if (!seen || reactKey === null || rev <= markedRev.current || waits) return;
+    const start = () => {
+      markedRev.current = rev;
+      report.current?.(rev);
+      const size = big ? 'big' : 'small';
+      free();
+      // Stale: it arrived long before anyone could see it; the count already shows it.
+      const stale = at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS;
+      slot.current = stale ? null : budget.take(size);
+      setPlay(slot.current ? { reactKey, size, nonce: -rev } : null);
+    };
+    if (!scrollRules) {
+      start();
+      return;
+    }
+    if (seenSince === null) return;
+    // 9b + 9c: the gate's last fast scroll is read when the wait ends, so a scroll costs nothing here; a newer one waits again.
+    // Then the pill waits its turn in the page's pacer (stagger); a fast scroll that came meanwhile sends it back to waiting.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let giveUp: (() => void) | undefined;
+    const waitMs = () => playableAt(seenSince, gate.lastFastAt(), dwellMs, scrollSettleMs) - Date.now();
+    const check = () => {
+      const wait = waitMs();
+      if (wait > 0) {
+        timer = setTimeout(check, wait);
+        return;
+      }
+      giveUp = pacer.request(() => {
+        giveUp = undefined;
+        if (waitMs() > 0) {
+          check();
+          return false;
+        }
+        start();
+        return slot.current !== null;
+      });
+    };
+    check();
+    return () => {
+      clearTimeout(timer);
+      giveUp?.();
+    };
+  }, [seen, seenSince, reactKey, rev, big, at, waits, budget, free, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
+  useEffect(() => free, [free]);
+  const done = useCallback(() => {
+    free();
+    setPlay(null);
+    if (receivePlay !== 'trailing') return;
+    // 18: the load is read after this play let go of its slot and its worker.
+    const ms = adaptiveRest
+      ? restMs({ busy: renderer.stats().busy ?? 0, budget: budget.load() },
+        { minMs: config.receiveRestMinMs, maxMs: receiveCooldownMs, busyThreshold: config.restBusyThreshold, budgetThreshold: config.restBudgetThreshold })
+      : receiveCooldownMs;
+    if (ms > 0) setRestUntil(Date.now() + ms);
+  }, [free, receivePlay, receiveCooldownMs, adaptiveRest, renderer, budget, config.receiveRestMinMs, config.restBusyThreshold, config.restBudgetThreshold]);
+  // 19: fully off screen this long ends the play (its slot and worker time are freed); it was marked played, so it never replays.
+  const { offSince } = view;
+  const running = play !== null;
+  useEffect(() => {
+    if (!scrollRules || !running || offSince === null) return;
+    const t = setTimeout(done, Math.max(0, offSince + offscreenStopMs - Date.now()));
+    return () => clearTimeout(t);
+  }, [scrollRules, running, offSince, offscreenStopMs, done]);
   return { play, done };
+}
+
+/**
+ * The pill's count grew: a new number for its key, so the count's span mounts again and its CSS bump (thread.css, scale 1 → 1.15 → 1,
+ * transform only) plays once. It never touches the renderer, the workers or the received share, so it also shows the taps that
+ * arrive while the pill rests. Not on the first draw, and not when it shrinks; prefers-reduced-motion turns the bump off in CSS.
+ */
+function useCountBump(total: number): number {
+  const { countBump } = ReactionRendererFactory.config();
+  const [bump, setBump] = useState(0);
+  const last = useRef(total);
+  useEffect(() => {
+    if (countBump && total > last.current) setBump((n) => n + 1);
+    last.current = total;
+  }, [total, countBump]);
+  return bump;
 }
 
 /**
@@ -124,8 +236,16 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   }, [receivedBig]);
   const totals = totalsOf(reacts);
   const total = totals.reduce((n, t) => n + t.count, 0);
-  // My own tap's play first; otherwise the receiver's play of another member's tap.
-  const live = (flash && flash.nonce !== ended ? flash : null) ?? playing.play;
+  const bump = useCountBump(total);
+  // My own tap's play first; otherwise the receiver's play of another member's tap. My tap ends a received play on this pill
+  // (it is never drawn, so its slot would be held and a newer received tap would wait on it).
+  const mine = flash && flash.nonce !== ended ? flash : null;
+  const shadowed = mine !== null && playing.play !== null;
+  const endReceived = playing.done;
+  useEffect(() => {
+    if (shadowed) endReceived();
+  }, [shadowed, endReceived]);
+  const live = mine ?? playing.play;
   const bigNonce = live?.size === 'big' ? live.nonce : null;
   const drawn = total > 0;
   // A big play sits on the page's body (the thread's scroll box would clip it), centred where the pill is now.
@@ -146,7 +266,7 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
           {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
             ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
             : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
-          <span className="chat-react-total" data-testid="react-total">{capCount(total)}</span>
+          <span key={bump} className={bump > 0 ? 'chat-react-total chat-react-bump' : 'chat-react-total'} data-testid="react-total">{capCount(total)}</span>
         </button>
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
@@ -446,7 +566,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
         </svg>}
       </button>
       {open && (
-        <span ref={menu} role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-flip={flip || undefined} data-tip-below={(!wide && tipBelow) || undefined} data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
+        <span ref={menu} role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-reaction-row="" data-flip={flip || undefined} data-tip-below={(!wide && tipBelow) || undefined} data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
           data-wide={wide || undefined} data-manage={(wide && manage) || undefined}>
           {wide && (
             <span className="chat-frame-head">

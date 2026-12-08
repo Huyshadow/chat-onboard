@@ -8,6 +8,19 @@ import { createWebDirectory } from '../features/chat/adapters/web/directory-api'
 import { createWorkerChatApi } from '../features/chat/adapters/web/worker-api';
 import { createRespawningWorker } from '../features/chat/adapters/web/respawning-worker';
 import { withOfflineTitles } from '../features/chat/application/offline-directory';
+import { ReactionRendererFactory } from '../features/chat/adapters/reaction-anim/renderer-factory';
+import { loadBenchRenderers } from '../features/chat/presentation/reactions/register-renderers';
+import { reactionConfigOf } from '@shared/reaction-config';
+
+// REACTION_* from the web server (frontend/.env), before anything can make the page's reaction renderer. A failed fetch
+// keeps the default; the chat worker fetches /api/config itself for the servers.
+try {
+  const config = await (await fetch('/api/config', { cache: 'no-store' })).json() as { reaction?: unknown };
+  ReactionRendererFactory.configure(reactionConfigOf(config.reaction));
+} catch {
+  // default config
+}
+await loadBenchRenderers();
 
 // The reaction animation load seam (spec 5.7): only a page the load e2e opened carries the flag.
 if (window.__REACTION_LOAD_E2E__) {

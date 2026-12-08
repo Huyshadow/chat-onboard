@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { AttachmentView } from '../AttachmentView';
 import { FramePicker, ReactChip, type ReactFlash } from '../FramePicker';
 import type { UploadProgress } from '../../utils/attachment-display';
@@ -8,6 +8,7 @@ import { avatarInitial, clockTime, hueOf } from '../../utils/model';
 import { bubbleStatus } from '../../utils/send-status';
 import { pageEffectPlay, pageProbe } from '@renderer/observe/probe';
 import type { ReceiptLabel } from './MessageList';
+import { pointerMotion } from './pointer-motion';
 
 export interface RowActions {
   retry(clientMsgId: string): void;
@@ -87,6 +88,8 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
   // A0 → A1: hovering the bubble, a right-click or a double-click on it asks the picker to open (Esc or a press outside closes it).
   const [openAsk, setOpenAsk] = useState(0);
   const askPicker = m.frameTarget && actions.react ? () => setOpenAsk((n) => n + 1) : undefined;
+  // A hover opens the bar only when the pointer moved onto the bubble, not when the bubble slid under a still pointer (pointer-motion.ts).
+  useEffect(() => pointerMotion.install(), []);
   return (
     <li className="chat-message" data-testid="chat-message" data-mine={m.mine} data-state={m.state} data-first={first} data-last={last} data-hue={m.mine ? undefined : hueOf(m.sender)}>
       {!m.mine && (
@@ -96,7 +99,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
       )}
       <div className="chat-stack">
         <div className="chat-bubble" data-spotlight={spotlit || undefined}
-          onPointerEnter={askPicker && ((e) => { if (e.pointerType !== 'touch') askPicker(); })}
+          onPointerEnter={askPicker && ((e) => { if (e.pointerType !== 'touch' && pointerMotion.movedOnto(e)) askPicker(); })}
           onContextMenu={askPicker && ((e) => { e.preventDefault(); askPicker(); })}
           onDoubleClick={askPicker}
           onAnimationEnd={(e) => { if (e.target === e.currentTarget && e.animationName === 'chat-spot-halo') setSpotlit(false); }}>

@@ -28,7 +28,9 @@ case ${1:-all} in
   backend)
     go test -tags e2e -p 1 -count=1 -json -timeout 90m ./e2e/ > "$APP/.run/live/backend-e2e.jsonl"
     ;;
-  ui)
+  # bench: the same backend and builds as ui, started once, then the renderer benchmark's runner (scripts/bench/renderers.mjs)
+  # runs every bench spec against it, one at a time.
+  ui|bench)
     # Ports are overridable so a second runner (or a lab run) holding the defaults does not block this one.
     ui_core_port=${UI_CORE_PORT:-18001} ui_cs_port=${UI_CS_PORT:-17001} ui_admin_port=${UI_ADMIN_PORT:-19101} ui_auth_port=${UI_AUTH_PORT:-18100}
     go build -o "$APP/.run/live/chat" ./cmd/chat
@@ -75,10 +77,20 @@ case ${1:-all} in
     cd "$APP"
     # The specs launch the built app (`electron .`), which `pnpm start` leaves pointing at a dev server that
     # is gone once it exits: blank windows. Build the web client, the IndexedDB page and a production bundle first.
-    pnpm web:build
-    pnpm exec vite build --config vite.idb-conformance.config.ts
-    pnpm exec electron-forge package
-    CHAT_SERVER=127.0.0.1:$ui_cs_port CHAT_AUTH_URL=http://127.0.0.1:$ui_auth_port DESKFLOW_MEDIA_SERVER=http://127.0.0.1:$ui_core_port DESKFLOW_WEB_E2E_SERVER=localhost:$ui_cs_port pnpm exec playwright test "${@:2}" > ".run/live/electron-direct-e2e.log" 2>&1
+    # Test builds carry the renderer benchmark's renderers (REACTION_BENCH=1), so a spec can pick any REACTION_RENDERER.
+    # TEST_LIVE_PREBUILT=1 (a bench's later runs): the builds of its first run are reused; REACTION_* is read when the app starts.
+    export REACTION_BENCH=${REACTION_BENCH:-1}
+    if [[ ${TEST_LIVE_PREBUILT:-0} != 1 ]]; then
+      pnpm web:build
+      pnpm exec vite build --config vite.idb-conformance.config.ts
+      pnpm exec electron-forge package
+    fi
+    export CHAT_SERVER=127.0.0.1:$ui_cs_port CHAT_AUTH_URL=http://127.0.0.1:$ui_auth_port DESKFLOW_MEDIA_SERVER=http://127.0.0.1:$ui_core_port DESKFLOW_WEB_E2E_SERVER=localhost:$ui_cs_port
+    if [[ $1 == bench ]]; then
+      node scripts/bench/renderers.mjs "${@:2}"
+    else
+      pnpm exec playwright test "${@:2}" > ".run/live/electron-direct-e2e.log" 2>&1
+    fi
     ;;
   all)
     bash "$APP/scripts/test-live.sh" up
@@ -87,5 +99,5 @@ case ${1:-all} in
     bash "$APP/scripts/test-live.sh" ui
     ;;
   down) docker compose stop ;;
-  *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui [playwright args]|all|down]' >&2; exit 2 ;;
+  *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui [playwright args]|bench [--only sweep|kinds|kr1|gate] [--resume <run>] [--repeats n]|all|down]' >&2; exit 2 ;;
 esac

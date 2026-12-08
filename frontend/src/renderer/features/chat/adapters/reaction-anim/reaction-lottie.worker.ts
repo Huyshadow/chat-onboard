@@ -13,7 +13,7 @@ DotLottie.setWasmUrl(wasmUrl);
 const player = createLottiePlayer({
   create: (config) => new DotLottie(config),
   fetch: (src) => fetch(src),
-  post: (reply) => self.postMessage(reply),
+  post: (reply, transfer) => self.postMessage(reply, { transfer: transfer ?? [] }),
   now: () => performance.now(),
 });
 
