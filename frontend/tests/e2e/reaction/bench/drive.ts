@@ -26,7 +26,8 @@ const HOLD_MS = 480;
 export type NoiseMode = 'kr1' | 'heavy' | 'storm';
 export const noiseMode = (): NoiseMode => (process.env.BENCH_NOISE === 'heavy' || process.env.BENCH_NOISE === 'storm' ? process.env.BENCH_NOISE : 'kr1');
 /** BENCH_STORM_TARGETS (default 12): how many of the viewer's messages are flooded. Above ~12 the web page is made taller so they all
- *  stay on screen (only a seen pill plays); `targetsOnScreen` in the result says how many really were. */
+ *  stay on screen (only a seen pill plays); the desktop window fills the screen instead. `targetsOnScreen` in the result says how
+ *  many really were. */
 const STORM_TARGETS = Number(process.env.BENCH_STORM_TARGETS ?? 12);
 const STORM_ROW_PX = 64;
 const STORM_BIG_EVERY = 10;
@@ -82,8 +83,18 @@ export async function setupConversation(env: LiveEnv, run: string): Promise<Benc
     await installEventTiming(context);
   });
   const page = device.page;
-  // Desktop: the Electron window may refuse the emulated size; `targetsOnScreen` then shows how many fit.
-  if (viewerWire && STORM_TARGETS > 12) await page.setViewportSize({ width: 1280, height: Math.min(4000, 200 + STORM_TARGETS * STORM_ROW_PX) }).catch(() => undefined);
+  // storm and heavy, desktop: the app's real window fills the screen's work area, so what the bench measures is what a person sees
+  // (an emulated viewport larger than the window drew rows the window then cut off). How many flooded messages fit is
+  // `targetsOnScreen`. Web (headless): the page is made tall enough for every flooded message.
+  const app = web.apps.at(-1);
+  if (heavy && app) {
+    await app.evaluate(({ BrowserWindow, screen }) => {
+      const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => w.isVisible());
+      if (win) win.setBounds(screen.getDisplayMatching(win.getBounds()).workArea);
+    }).catch(() => undefined);
+  } else if (viewerWire && STORM_TARGETS > 12) {
+    await page.setViewportSize({ width: 1280, height: Math.min(4000, 200 + STORM_TARGETS * STORM_ROW_PX) }).catch(() => undefined);
+  }
   if (viewerWire) {
     // storm: the target page holds the newest 50 rows, so the reacted first message is above it; the viewer's own last one is the anchor.
     await expect(messageRows(page).last()).toContainText(`storm target ${STORM_TARGETS - 1}`, { timeout: 30_000 });
