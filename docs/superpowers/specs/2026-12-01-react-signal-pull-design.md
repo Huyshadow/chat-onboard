@@ -105,6 +105,11 @@ remove from pending (A8) → overlay cleared (A9). Late ACK after a newer pull �
 Pull already at rev ≥ my op (ACK lost) → A8. Socket drop → A10: pull first, then resend.
 Give up > 1 day or over cap → drop from pending, clear overlay.
 
+> **Amended 7 Dec 2026 (react log, protocol v11):** the ACK carries a log seq, not counts. An ACKed op
+> is NOT removed from `pending_reacts`: it is saved with `ackSeq` and never resent, and its +1 is drawn
+> until the page reads the message at rev ≥ `ackSeq`, also after a restart. There is no 5 s hold: a pull
+> that fails leaves the tap drawn (the screen never rolls back); only the 1-day give-up drops it.
+
 Send queue per chat (diagram pseudo-code; batch cap removed by D1):
 ```
 flush()  every 500 ms
