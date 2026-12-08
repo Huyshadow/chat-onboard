@@ -32,10 +32,10 @@ const allowed = (filePath: string, label: string, code: string) =>
   });
 
 describe('the repository itself', () => {
-  it('has no boundary violation in any application folder, chat, db, desktop or renderer adapter folder or domain module', async () => {
+  it('has no boundary violation in any application folder, chat, db, desktop or renderer adapter folder, renderer UI, port or library folder, or domain module', async () => {
     // This check runs first on purpose. The fixtures below lint other text at these same paths, and the linter can
     // keep the last text it saw for a path, so running it afterwards reported fixture imports as repository violations.
-    const folders = ['src/chat/application', 'src/chat/adapters', 'src/db/adapters', 'src/main/application', 'src/main/adapters', 'src/renderer/features/chat/adapters', 'src/renderer/features/chat/application', 'src/renderer/features/chat/ports', 'src/renderer/features/chat/presentation', 'src/renderer/lib/reaction-anim', 'src/shared/domain'];
+    const folders = ['src/chat/application', 'src/chat/adapters', 'src/db/adapters', 'src/main/application', 'src/main/adapters', 'src/renderer/features/chat/adapters', 'src/renderer/features/chat/application', 'src/renderer/features/chat/ports', 'src/renderer/features/chat/presentation', 'src/renderer/app', 'src/renderer/web', 'src/renderer/lib', 'src/renderer/observe', 'src/shared/domain'];
     const files = folders.flatMap((folder) => readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx?$/.test(name)).map((name) => `${folder}/${name}`));
     const results = await Promise.all(files.map(async (file) => (await eslint.lintText(readFileSync(file, 'utf8'), { filePath: file }))[0]!));
     const violations = results.flatMap((r) => r.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => `${r.filePath}: ${m.message}`));
@@ -178,6 +178,93 @@ describe('renderer UI, ports and the reaction animation library', () => {
   forbidden(lib, 'the chat worker', `import '@chat/application/engine/engine';`);
   allowed(lib, 'a renderer library', `import '@renderer/lib/trusted-worker';`);
   allowed(lib, 'a shared value', `import type { ReactionConfig } from '@shared/reaction-config';\nexport type A = ReactionConfig;`);
+});
+
+describe('renderer UI is an allowlist (presentation, app, web)', () => {
+  const ui = 'src/renderer/features/chat/presentation/shell/ChatPanel.tsx';
+  const app = 'src/renderer/app/App.tsx';
+  const webUi = 'src/renderer/web/BrowserThread.tsx';
+  forbidden(ui, 'the main process by alias', `import type { ChatHost } from '@main/chat/chat-host';\nexport type A = ChatHost;`);
+  forbidden(ui, 'the chat worker by alias', `import type { ChatEngine } from '@chat/application/engine/engine';\nexport type A = ChatEngine;`);
+  forbidden(ui, 'the preload script by alias', `import '@preload/preload';`);
+  forbidden(ui, 'the db worker by alias', `import '@db/runtime';`);
+  forbidden(ui, 'the main process by a relative path', `import { x } from '../../../../../main/adapters/ipc/handlers/chat';\nexport const a = x;`);
+  forbidden(ui, 'the chat worker by a relative path', `import { x } from '../../../../../chat/runtime';\nexport const a = x;`);
+  forbidden(ui, 'an adapter by dynamic import', `export const load = () => import('@renderer/features/chat/adapters/desktop/desktop-chat-access');`);
+  forbidden(ui, 'an adapter by relative dynamic import', `export const load = () => import('../../adapters/web/auth-api');`);
+  forbidden(ui, 'the main process by dynamic import', `export const load = () => import('@main/startup');`);
+  forbidden(ui, 'Node by dynamic import', `export const load = () => import('node:fs');`);
+  forbidden(ui, 'a computed dynamic import', `export const load = (name: string) => import(name);`);
+  forbidden(ui, 'an adapter by import type expression', `export type A = import('../../adapters/web/auth-api').WebAuthApi;`);
+  forbidden(ui, 'an adapter by require', `export const a = require('../../adapters/web/auth-api');`);
+  forbidden(ui, 'an adapter by re-export', `export { reactStillUrls } from '../../adapters/web/react-still-urls';`);
+  forbidden(ui, 'a renderer path outside the allowlist', `import '@renderer/main';`);
+  forbidden(ui, 'the web page from the presentation layer', `import '@renderer/web/WebChat';`);
+  forbidden(app, 'the main process', `import type { ChatHost } from '@main/chat/chat-host';\nexport type A = ChatHost;`);
+  forbidden(app, 'an adapter by dynamic import', `export const load = () => import('../features/chat/adapters/desktop/desktop-chat-access');`);
+  forbidden(webUi, 'the chat worker', `import type { ChatEngine } from '@chat/application/engine/engine';\nexport type A = ChatEngine;`);
+  forbidden(webUi, 'the preload script', `import '@preload/preload';`);
+  forbidden(webUi, 'an adapter by dynamic import', `export const load = () => import('../features/chat/adapters/web/worker-api');`);
+  forbidden('src/renderer/web/main.tsx', 'the main process (the entry composes renderer code only)', `import '@main/startup';`);
+  forbidden('src/renderer/main.tsx', 'the chat worker (the entry composes renderer code only)', `import '@chat/runtime';`);
+  allowed('src/renderer/main.tsx', 'an adapter from the entry', `import { createDesktopChatAccess } from './features/chat/adapters/desktop/desktop-chat-access';\nexport const a = createDesktopChatAccess;`);
+  allowed(ui, 'plain shared values', `import type { ChatViewSnapshot } from '@shared/domain/chat-view';\nexport type A = ChatViewSnapshot;`);
+  allowed(ui, 'a renderer library by dynamic import', `export const load = () => import('@renderer/lib/trusted-worker');`);
+  allowed(app, 'a port', `import type { DesktopRendererAccess } from '../features/chat/ports/desktop-access';\nexport type A = DesktopRendererAccess;`);
+  allowed(webUi, 'a sibling presentation module', `import { x } from '../features/chat/presentation/shell/ChatShell';\nexport const a = x;`);
+});
+
+describe('every renderer library (src/renderer/lib)', () => {
+  const lib = 'src/renderer/lib/perf.ts';
+  const deep = 'src/renderer/lib/reaction-anim/core/renderer.ts';
+  forbidden(lib, 'the app', `import { App } from '@renderer/app/App';\nexport const a = App;`);
+  forbidden(lib, 'the web page', `import { WebChat } from '@renderer/web/WebChat';\nexport const a = WebChat;`);
+  forbidden(lib, 'the chat feature', `import type { PageReacts } from '@renderer/features/chat/application/reactions/page-reacts';\nexport type A = PageReacts;`);
+  forbidden(lib, 'the page entry', `import '@renderer/main';`);
+  forbidden(lib, 'chat code', `import '@chat/application/engine/engine';`);
+  forbidden(lib, 'the main process', `import '@main/startup';`);
+  forbidden(lib, 'the app by a relative path', `import { App } from '../app/App';\nexport const a = App;`);
+  forbidden(lib, 'the chat feature by a relative path', `import { x } from '../features/chat/ports/desktop-access';\nexport const a = x;`);
+  forbidden(deep, 'the chat feature by a relative path', `import { x } from '../../../features/chat/ports/desktop-access';\nexport const a = x;`);
+  forbidden(deep, 'the web page by a relative path', `import { x } from '../../../web/WebChat';\nexport const a = x;`);
+  forbidden(deep, 'the chat feature by dynamic import', `export const load = () => import('@renderer/features/chat/application/reactions/page-reacts');`);
+  forbidden(deep, 'the app by relative dynamic import', `export const load = () => import('../../../app/App');`);
+  forbidden(deep, 'the chat feature by import type expression', `export type A = import('@renderer/features/chat/application/reactions/page-reacts').PageReacts;`);
+  forbidden(lib, 'Electron', `import { ipcRenderer } from 'electron';\nexport const a = ipcRenderer;`);
+  forbidden(lib, 'Node by dynamic import', `export const load = () => import('node:fs');`);
+  allowed(lib, 'a sibling library', `import { createReadyReporter } from './ready-reporter';\nexport const a = createReadyReporter;`);
+  allowed(deep, 'a library by dynamic import', `export const load = () => import('@renderer/lib/trusted-worker');`);
+  allowed(deep, 'an npm package by dynamic import', `export const load = () => import('lottie-web/build/player/lottie_light');`);
+});
+
+describe('renderer chat adapters never import the app or web UI', () => {
+  const adapter = 'src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts';
+  forbidden(adapter, 'the app by alias', `import { App } from '@renderer/app/App';\nexport const a = App;`);
+  forbidden(adapter, 'the web UI by alias', `import { WebChat } from '@renderer/web/WebChat';\nexport const a = WebChat;`);
+  forbidden(adapter, 'the app by a relative path', `import { App } from '../../../../app/App';\nexport const a = App;`);
+  forbidden(adapter, 'the web UI by a relative path', `import { WebChat } from '../../../../web/WebChat';\nexport const a = WebChat;`);
+  forbidden('src/renderer/features/chat/adapters/page-observer.ts', 'the web UI by a relative path', `import { WebChat } from '../../../web/WebChat';\nexport const a = WebChat;`);
+});
+
+describe('ports hold types only', () => {
+  const port = 'src/renderer/features/chat/ports/web-auth.ts';
+  forbidden(port, 'an exported constant', `export const LIMIT = 3;`);
+  forbidden(port, 'an exported function', `export function f(): number {\n  return 1;\n}`);
+  forbidden(port, 'an exported arrow function', `export const f = (): number => 1;`);
+  forbidden(port, 'an exported class', `export class C {}`);
+  forbidden(port, 'an exported enum', `export enum E {\n  A,\n}`);
+  forbidden(port, 'a default export', `export default 1;`);
+  forbidden(port, 'a re-exported value', `export { createEngine } from '../application/access/browser-chat';`);
+  forbidden(port, 'a star re-export', `export * from '../application/access/chat-access';`);
+  forbidden(port, 'a local value export', `const x = 1;\nexport { x };`);
+  forbidden(port, 'a top-level runtime statement', `console.log('side effect');`);
+  forbidden(port, 'the main process', `import type { ChatHost } from '@main/chat/chat-host';\nexport type A = ChatHost;`);
+  forbidden(port, 'the app UI', `import type { App } from '@renderer/app/App';\nexport type A = typeof App;`);
+  allowed(port, 'an exported interface', `export interface WebAuth {\n  login(): Promise<void>;\n}`);
+  allowed(port, 'an exported type alias', `export type Id = string;`);
+  allowed(port, 'a type re-export', `export type { DesktopChatAccess } from '../application/access/chat-access';`);
+  allowed(port, 'an inline type re-export', `export { type DesktopChatAccess } from '../application/access/chat-access';`);
+  allowed(port, 'a type-only star re-export', `export type * from '../application/access/chat-access';`);
 });
 
 describe('plain shared values and schemas', () => {

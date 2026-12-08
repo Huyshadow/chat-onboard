@@ -14,6 +14,26 @@ const restrict = (patterns) => ['error', { patterns: patterns.map((pattern) => {
 }) }];
 const node = ['node:*', 'fs', 'fs/*', 'path', 'os', 'child_process', 'crypto', 'net', 'http', 'https', 'url', 'stream', 'worker_threads'];
 
+// Specifier regexes shared by the renderer layers. They are used twice: as no-restricted-imports `regex` patterns (static imports and
+// re-exports) and as ImportExpression / import-type / require selectors, because no-restricted-imports does not look at import().
+// The `/` in a selector regex is written \x2f: esquery ends a regex literal at the first `/`.
+const NODE_OR_ELECTRON = '^(?:node:.*|electron(?:/.*)?|(?:fs|path|os|child_process|crypto|net|http|https|url|stream|worker_threads)(?:/.*)?)$';
+const OTHER_PROCESSES = 'main|chat|db|platform|preload|indexer';
+// Another process, by alias or by a relative path that climbs to the folder of that process.
+const PROCESS_SPECIFIERS = [`^@(?:${OTHER_PROCESSES})/`, `^(?:\\.\\./)+(?:${OTHER_PROCESSES})(?:/|$)`];
+const specifierPatterns = (regexes, message) => regexes.map((regex) => ({ regex, message }));
+const specifierSyntax = (regexes, message, { computed = false } = {}) => ['error',
+  ...regexes.flatMap((regex) => {
+    const body = regex.replaceAll('/', '\\x2f');
+    return [
+      { selector: `ImportExpression[source.value=/${body}/]`, message },
+      { selector: `TSImportType Literal[value=/${body}/]`, message },
+      { selector: `CallExpression[callee.name='require'][arguments.0.value=/${body}/]`, message },
+    ];
+  }),
+  ...(computed ? [{ selector: "ImportExpression[source.type!='Literal']", message: `${message} (a computed import() escapes the allowlist)` }] : []),
+];
+
 // Clean-architecture boundaries. An application module may import a sibling module or the plain shared
 // values it names, nothing else: no framework, Node, adapter, schema or other process's application, whether
 // by import, type-only import, re-export, dynamic import, import type expression or a path that escapes the
@@ -53,22 +73,44 @@ const adapters = (dir, otherProcesses, roots, message, extra = []) => ({
     ]),
   },
 });
+// UI (presentation, app, web) allowlist: renderer code through the UI itself, the ports, the chat application and the libraries; no adapter, no other
+// process, no IPC schema (UI names domain types from the ports).
+const UI_MESSAGE = 'UI code never imports an adapter, another process or an IPC schema: take adapters from the entry that composes the page, and name their types from features/chat/ports.';
+const UI_DENY = [
+  ...PROCESS_SPECIFIERS,
+  '(?:^|/)adapters(?:/|$)',
+  '^@renderer/(?!(?:features/chat/(?:presentation|ports|application)|lib|observe)/)',
+];
+const LIB_MESSAGE = 'A renderer library imports other libraries and shared values; never the app, the web page, the chat feature, the observation probe or another process.';
+const LIB_UPWARD = ['^@renderer/(?:app|web|features|main)(?:/|$)', '^(?:\\.\\./)+(?:app|web|features|main)(?:/|$)'];
+// A port holds types only: no exported value, no re-exported value, no default export, no top-level runtime statement.
+const PORT_MESSAGE = 'A port is type-only: export interfaces and types, never a runtime value.';
+const PORT_TYPE_ONLY = [
+  "ExportNamedDeclaration[exportKind!='type'][declaration.type=/^(?:VariableDeclaration|FunctionDeclaration|ClassDeclaration|TSEnumDeclaration|TSModuleDeclaration)$/]",
+  "ExportNamedDeclaration[exportKind!='type'][source] > ExportSpecifier[exportKind!='type']",
+  "ExportNamedDeclaration[exportKind!='type'][source=null] > ExportSpecifier[exportKind!='type']",
+  "ExportAllDeclaration[exportKind!='type']",
+  'ExportDefaultDeclaration',
+  'Program > VariableDeclaration, Program > FunctionDeclaration, Program > ClassDeclaration, Program > ExpressionStatement',
+];
 const architectureBoundaries = [
   // This block replaces the src/renderer/** import rule for these files, so it repeats the Node and Electron ban.
-  adapters('src/renderer/features/chat', ['presentation', 'main', 'preload'], ['main', 'web/main'], 'A renderer adapter imports the chat application, plain shared values and renderer libraries; never the presentation layer, another process, or the entry that wires it.', [{ group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' }]),
+  adapters('src/renderer/features/chat', ['presentation', 'main', 'preload'], ['main', 'web/main'], 'A renderer adapter imports the chat application, plain shared values and renderer libraries; never the presentation layer, the app or web UI, another process, or the entry that wires it.', [{ group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' }, { regex: '^@renderer/(?:app|web)(?:/|$)', message: 'A renderer adapter never imports the app or web UI.' }, { regex: '^(?:\\.\\./){3,}(?:app|web)(?:/|$)', message: 'A renderer adapter never imports the app or web UI.' }]),
   adapters('src/main', ['renderer', 'preload'], ['compose/.*', 'main', 'startup'], 'A desktop adapter imports the desktop application and plain shared values; never the renderer or preload, and never the compose modules, main entry or startup that wire it.'),
   adapters('src/chat', ['main', 'renderer', 'preload', 'indexer', 'db'], ['runtime', 'chat-worker'], 'A chat adapter imports the chat application and plain shared values only: no other process, and never the runtime or worker entry that composes it.'),
   ...application('src/chat/application', 2, ['chat-domain', 'chat-view', 'react-state'], 'The chat application imports only its own modules and the plain shared chat values.', ['limits', 'observe/event', 'observe/counts-hash']),
   ...application('src/main/application', 2, ['chat-session-domain', 'settings-domain', 'auth-copy'], 'The desktop application imports only its own modules and the plain session and settings values.'),
   ...application('src/renderer/features/chat/application', 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.', ['limits', 'observe/event', 'observe/counts-hash', 'round']),
   {
-    // The reaction animation library knows renderers, workers and its asset files; the chat feature uses it, never the reverse.
-    files: ['src/renderer/lib/reaction-anim/**/*.ts'],
+    // Everything under renderer/lib is a library: it knows the browser, workers, its asset files and shared values. The app, the web page,
+    // the chat feature and the observation probe use it; it never reaches back into any of them or into another process.
+    files: ['src/renderer/lib/**/*.ts'],
     rules: {
       'no-restricted-imports': restrict([
         { group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' },
-        { group: ['**/features/**', '**/chat/**', '**/main/**', '**/preload/**'], message: 'reaction-anim is a library: it imports renderer libraries and shared values, never the chat feature or another process.' },
+        ...specifierPatterns([...PROCESS_SPECIFIERS, ...LIB_UPWARD], LIB_MESSAGE),
       ]),
+      'no-restricted-syntax': specifierSyntax([NODE_OR_ELECTRON, ...PROCESS_SPECIFIERS, ...LIB_UPWARD], LIB_MESSAGE),
     },
   },
   {
@@ -111,29 +153,49 @@ export default tseslint.config(
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
-      // The renderer is untrusted and has no Node: only shared code and the page's own libraries.
-      'no-restricted-imports': restrict([{ group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' }]),
+      // The renderer is untrusted and has no Node: only shared code and the page's own libraries; never another process.
+      'no-restricted-imports': restrict([{ group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' }, ...specifierPatterns(PROCESS_SPECIFIERS, 'The renderer reaches another process only through the preload bridge.')]),
+    },
+  },
+  {
+    // The entries (renderer/main.tsx, web/main.tsx) compose the page: they may name adapters, but still no other process.
+    files: ['src/renderer/main.tsx', 'src/renderer/web/main.tsx'],
+    rules: {
+      'no-restricted-imports': restrict([
+        { group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' },
+        ...specifierPatterns(PROCESS_SPECIFIERS, 'The page entry composes renderer code only; another process is reached through the preload bridge.'),
+      ]),
+      'no-restricted-syntax': specifierSyntax([NODE_OR_ELECTRON, ...PROCESS_SPECIFIERS], 'The page entry composes renderer code only; another process is reached through the preload bridge.'),
     },
   },
   {
     // UI code gets adapters injected by the entries (main.tsx, web/main.tsx) and names them through features/chat/ports.
+    // An allowlist: other renderer code is reached only through the UI, the ports, the chat application and the libraries.
     files: ['src/renderer/features/chat/presentation/**/*.{ts,tsx}', 'src/renderer/app/**/*.{ts,tsx}', 'src/renderer/web/**/*.{ts,tsx}'],
     ignores: ['src/renderer/web/main.tsx'],
     rules: {
       'no-restricted-imports': restrict([
         { group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' },
-        { group: ['**/features/chat/adapters/**', '../adapters/**', '../../adapters/**', '../../../adapters/**'], message: 'UI code never imports an adapter: take it from the entry that composes the page, and name its type from features/chat/ports.' },
+        ...specifierPatterns(UI_DENY, UI_MESSAGE),
       ]),
+      'no-restricted-syntax': specifierSyntax([NODE_OR_ELECTRON, ...UI_DENY], UI_MESSAGE, { computed: true }),
     },
   },
   {
-    // The contracts between UI and adapters: application ports and shared schemas only.
+    // The contracts between UI and adapters: application ports and shared schemas only, and only types.
     files: ['src/renderer/features/chat/ports/**/*.ts'],
+    plugins: { '@typescript-eslint': tseslint.plugin },
     rules: {
       'no-restricted-imports': restrict([
         { group: ['electron', 'electron/*', ...node], message: 'The renderer has no Node or Electron.' },
         { group: ['**/adapters/**', '**/presentation/**', 'react', 'react-dom', 'react-dom/*'], message: 'A port names what UI and adapters agree on; it imports neither of them.' },
+        ...specifierPatterns([...PROCESS_SPECIFIERS, '^@renderer/(?:app|web|main)(?:/|$)'], 'A port names what UI and adapters agree on; it imports neither of them.'),
       ]),
+      '@typescript-eslint/consistent-type-exports': 'error',
+      'no-restricted-syntax': ['error',
+        ...specifierSyntax([NODE_OR_ELECTRON, ...PROCESS_SPECIFIERS], 'A port imports nothing from another process.').slice(1),
+        ...PORT_TYPE_ONLY.map((selector) => ({ selector, message: PORT_MESSAGE })),
+      ],
     },
   },
   {
