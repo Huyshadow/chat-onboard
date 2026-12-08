@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
-import { MAX_REACT_BYTES } from '@shared/limits';
+import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import type { ViewMessage } from '@renderer/features/chat/application/history/history-model';
 import type { IpcResult } from '@shared/ipc/errors';

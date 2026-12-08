@@ -13,9 +13,6 @@ export const FRAME_REACTS = SEEDED_REACTS;
 
 interface FrameReact { id: string; key: string; label: string; custom?: boolean }
 
-// The catalogue context lives with ReactIcon, which draws from it; re-exported for the hosts that provide it.
-export { FrameCatalogue } from './ReactIcon';
-
 /** "My reacts": my custom reacts that are not deleted, from the catalogue (the owner index on the device side). */
 function useMyReacts(me: string | null): readonly FrameReact[] {
   const stored = useContext(FrameCatalogue);

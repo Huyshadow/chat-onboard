@@ -8,6 +8,7 @@
 // It also turns each click into a `ui.click {target}` row. The target is a short name taken from the markup (data-testid, the
 // first class, the role or the tag), never the element's text, so no message body and no file name can reach a row.
 import type { ReactObserver } from '@shared/observe/event';
+import { round1 } from '@shared/round';
 import { notePageClick } from './probe';
 
 export interface QueueSnapshot {
@@ -73,7 +74,6 @@ export function p95(values: readonly number[]): number | undefined {
   return sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)];
 }
 
-const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /**
  * A short, text-free name for what was pressed, and whether it belongs to the reaction UI (bar, chip, picker, a react icon). The name

@@ -5,7 +5,7 @@ import type { ChatViewReact } from '../../src/shared/domain/chat-view';
 import { FramePicker } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { CustomReacts, FrameCatalogue, ReactIcon, ReactStillUrl } from '../../src/renderer/features/chat/presentation/reactions/components/ReactIcon';
 import { CustomReactDialog, CUSTOM_REACT_ACCEPT } from '../../src/renderer/features/chat/presentation/reactions/components/CustomReactDialog';
-import { MAX_REACT_BYTES } from '../../src/shared/limits';
+import { MAX_REACT_BYTES } from '../../src/shared/domain/chat-domain';
 import { renderLottieStill } from '../../src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
 import { renderSvgStill } from '../../src/renderer/lib/reaction-anim/engines/svg-still';
 

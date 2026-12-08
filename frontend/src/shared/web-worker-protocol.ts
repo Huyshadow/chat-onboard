@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
-import type { ReactEvent, ReactOpWire } from './domain/chat-domain';
+import { MAX_REACT_BYTES, type ReactEvent, type ReactOpWire } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState, ReactLast } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_APPLIED, MAX_REACT_BYTES, MAX_REACT_ROWS, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS } from './limits';
 import { WebChatSnapshot, WebMessage, WebReactLast, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */

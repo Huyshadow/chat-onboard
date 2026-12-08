@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { MAX_REACT_BYTES } from '@shared/limits';
+import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
+import { formatSize } from '../../shared/attachment-display';
 import { renderLottieStill } from '@renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
 import { renderSvgStill } from '@renderer/lib/reaction-anim/engines/svg-still';
 
@@ -16,7 +17,6 @@ export function customReactKind(file: { name: string; type: string }): CustomRea
   return null;
 }
 
-const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 export interface CustomReactSubmit {
   file: File;
@@ -109,7 +109,7 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
             </span>
             <span className="chat-custom-react-picked">
               {file
-                ? <><b>{file.name}</b><small>{sizeOf(file.size)} · {kind === 'lottie' ? 'Lottie' : kind?.toUpperCase()} · click to change</small></>
+                ? <><b>{file.name}</b><small>{formatSize(file.size)} · {kind === 'lottie' ? 'Lottie' : kind?.toUpperCase()} · click to change</small></>
                 : <><b>Choose a file or drop it here</b><small>SVG or Lottie JSON</small></>}
             </span>
           </span>

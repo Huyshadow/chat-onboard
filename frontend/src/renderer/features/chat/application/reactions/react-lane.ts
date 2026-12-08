@@ -25,16 +25,13 @@
 import { PENDING_REACT_TTL_MS, REACT_ACK_TIMEOUT_MS, REACT_BACKOFF_MAX_MS, REACT_FLUSH_MS, REACT_PULL_TIMEOUT_MS } from '@shared/limits';
 import type { ReactAck, ReactOpWire } from '@shared/domain/chat-view';
 import { noopObserver, type ReactObserver } from '@shared/observe/event';
+import { round1 } from '@shared/round';
 import { mergePending } from './react-merge-ops';
 import type { PendingOp, PendingReacts } from './pending-reacts';
 
 export { REACT_ACK_TIMEOUT_MS, REACT_BACKOFF_MAX_MS, REACT_FLUSH_MS };
 
 export type LaneState = 'A0' | 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'A6' | 'A7' | 'A8' | 'A9' | 'A10';
-
-/** The row key a message's overlay is filed under: my own rows by client_msg_id (kept after the ACK), others by server_id. */
-export const reactMsgKey = (serverId: number | null, clientMsgId?: string): string =>
-  clientMsgId !== undefined ? `c:${clientMsgId}` : `s:${serverId}`;
 
 export interface OverlayEntry {
   reactKey: string | null;
@@ -177,7 +174,6 @@ const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.l
 export function createReactLane(d: ReactLaneDeps): ReactLane {
   const observe = d.observe ?? noopObserver;
   const mono = d.mono ?? (() => globalThis.performance.now());
-  const round1 = (n: number) => Math.round(n * 10) / 10;
   const chats = new Map<number, Chat>();
   const ops = new Map<string, Op>();
   // `connected` is false from a disconnect until the reconnect's pull has finished: nothing is sent in between (pull first).

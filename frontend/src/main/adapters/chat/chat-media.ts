@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises';
-import { MAX_REACT_BYTES } from '@shared/limits';
+import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
 import path from 'node:path';
 import { mediaBaseUrl } from '@chat/adapters/media/base-url';
 import { createMediaClient, MediaError, type MediaClient, type MediaClientOptions } from '@chat/adapters/media/media-api';

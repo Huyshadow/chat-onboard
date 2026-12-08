@@ -10,7 +10,7 @@ import { checkReact, createReactUploads, isPngHead, MAX_REACT_BYTES as LANE_MAX,
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 import type { ReactUploadRecord } from '../../../src/shared/domain/chat-domain';
-import { MAX_REACT_BYTES } from '../../../src/shared/limits';
+import { MAX_REACT_BYTES } from '../../../src/shared/domain/chat-domain';
 
 const log = createLogger([]);
 const cleanups: (() => void)[] = [];

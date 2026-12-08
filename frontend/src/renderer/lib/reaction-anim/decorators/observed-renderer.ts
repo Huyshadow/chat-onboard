@@ -10,10 +10,10 @@
 // frames a 60 fps play should have drawn in its `ms` and did not; `max_frame_ms` is the worker's longest gap between two frames, and
 // `worker.render.ms` the time it spent inside the draw calls: both are left out when the renderer does not measure them.
 import type { ReactObserver } from '@shared/observe/event';
+import { round1 } from '@shared/round';
 import type { PlayHandle, PlayRequest, ReactionRenderer, RendererKind, RendererStats } from '../core/renderer';
 
 const FRAME_MS = 1000 / 60;
-const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** The renderer the page uses: wrapped when observing is on, the renderer itself otherwise. */
 export const withObservation = (renderer: ReactionRenderer, observe: ReactObserver | undefined): ReactionRenderer =>
