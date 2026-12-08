@@ -56,7 +56,9 @@
     "bench:storm:demo": "STORM_WEB_HEADED=1 STORM_SIDES=${STORM_SIDES:-after} STORM_COMPARE=stagger STORM_CLIENTS=${STORM_CLIENTS:-'web desktop'} STORM_SCENARIOS=scroll STORM_REPEATS=1 STORM_OPEN=1 bash scripts/bench/storm.sh",
     "bench:storm:report": "node scripts/bench/storm-report.mjs --open",
     "bench:gate": "bash scripts/test-live.sh bench --only gate",
-    "bench:bytes": "node scripts/bench/bytes.mjs"
+    "bench:bytes": "node scripts/bench/bytes.mjs",
+    "assets:lottie": "node scripts/import-reaction-assets.mjs --format lottie && rm -rf .vite out .run/web-chat",
+    "test:live:clear": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-clear.spec.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
