@@ -166,6 +166,16 @@
   gap: var(--space-3);
   flex-shrink: 0;
   max-width: 100%;
+  /* A thread scrolled up keeps every row (only the bottom is trimmed): rows off screen skip style, layout and paint, so a
+     window shown again with ~1000 rows does not lay them all out in one task. The height they last had stays reserved. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+/* content-visibility also clips paint to the row: a row in use (picker, reactions dialog) draws past its edges. */
+.chat-message:hover,
+.chat-message:focus-within,
+.chat-message:has([role='dialog']) {
+  content-visibility: visible;
 }
 .chat-message[data-mine='true'] {
   justify-content: flex-end;
