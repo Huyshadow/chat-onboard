@@ -1,6 +1,7 @@
 import { READ_DEBOUNCE_MS } from '../../../src/chat/application/engine/receipts';
 import { describe, expect, it } from 'vitest';
-import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine/engine';
+import { createChatEngine } from '../../../src/chat/application/engine/engine';
+import { IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine/engine-helpers';
 import type { ChatCommand, ChatEngineDeps, ChatEngineState, DifferencePageIn, DifferencePort } from '../../../src/chat/application/engine/chat-engine';
 import type { Update } from '../../../src/chat/application/engine/inbound-queue';
 import type { StoredMessage, SyncPage } from '../../../src/shared/domain/chat-domain';
