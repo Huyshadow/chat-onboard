@@ -1,6 +1,7 @@
 import type { PageReacts } from './page-reacts';
 import type { ChatViewAction, ChatViewEngineEvent, ChatViewMessage, ReactEvent, ChatViewReceipts, ChatViewSnapshot } from '@shared/domain/chat-view';
-import type { CachedRow, ViewMessage } from './history-model';
+import type { DraftStore } from './drafts';
+import type { ViewMessage } from './history-model';
 import type { ReactObserver } from '@shared/observe/event';
 
 export type AccessResult<T> = { ok: true; data: T } | { ok: false; error: { code: string } };
@@ -14,16 +15,6 @@ export interface HistoryQuery {
   convId: number;
   beforeSeq?: number;
   limit: number;
-}
-
-/** The renderer-side cache as the coordinators and panel see it: an optimisation, never the source of truth. */
-export interface ChatCachePort {
-  recent(identity: string, convId: number, limit?: number): Promise<CachedRow[]>;
-  putMessages(identity: string, messages: readonly ViewMessage[]): Promise<void>;
-  loadDraft(identity: string, convId: number): Promise<string>;
-  saveDraft(identity: string, convId: number, text: string): Promise<void>;
-  clearIdentity(identity: string): Promise<void>;
-  close(): void;
 }
 
 /** Desktop only: durable history and read marking live in the chat process. */
@@ -43,7 +34,7 @@ export interface DesktopChatAccess {
     /** The others' receipts; the chat process fetches them on the first ask per connection. */
     receipts?(convId: number): Promise<AccessResult<{ receipts: ChatViewReceipts | null }>>;
   };
-  cache: { open(): Promise<ChatCachePort> };
+  drafts: DraftStore;
 }
 
 /** The harness's hooks on the Page (built only when observing is on): its observer, and where the queue panel reads depths. */

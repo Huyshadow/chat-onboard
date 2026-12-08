@@ -1,21 +1,11 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeDesktop } from '../helpers/fake-desktop';
-import { api, bodies, createFakeCache, deferred, openConversation, page, range, rows, signedIn, toCached, type FakeCache, desktopAccess } from './chat-fixtures';
+import { api, bodies, openConversation, page, range, rows, signedIn, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
-
-const env = vi.hoisted(() => ({ cache: null as FakeCache | null }));
-
-vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({
-  openChatCache: () => (env.cache ? Promise.resolve(env.cache) : Promise.reject(new Error('no IndexedDB'))),
-}));
-
-let cache: FakeCache;
 
 beforeEach(() => {
   fakeDesktop.reset();
-  cache = createFakeCache();
-  env.cache = cache;
 });
 
 afterEach(cleanup);
@@ -24,19 +14,6 @@ const loadOlder = () => screen.queryByRole('button', { name: 'Load older message
 const seqs = (from: number, to: number) => range(from, to).map((m) => m.body);
 
 describe('conversation history ranges', () => {
-  it('a cached paint that does not reach the fresh page is replaced, not kept beside it (C2)', async () => {
-    signedIn();
-    cache.cached.set(1, range(101, 150).map(toCached));
-    const fresh = deferred<ReturnType<typeof page>>();
-    api.chat.messages.mockReturnValue(fresh.promise);
-    render(<ChatPanel access={desktopAccess()} />);
-    await openConversation(1);
-    expect(bodies()).toEqual(seqs(101, 150));
-    await act(async () => fresh.resolve(page(range(251, 300), true)));
-    expect(bodies()).toEqual(seqs(251, 300));
-    expect(loadOlder()).toBeTruthy();
-  });
-
   it('a catch-up larger than a page while the conversation is open does not leave a hole (C2)', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page(range(1, 20), false));

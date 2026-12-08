@@ -7,7 +7,6 @@ import { ChatShell } from './ChatShell';
 import { BLOCKED_STATES, chatMessageFor, chatStateCopy, chatStateScreen, resetMessageFor, RESET_CONFIRM, type BlockedState } from '../utils/ui-copy';
 import { ErrorScreen } from './ErrorScreen';
 import { describeStatus, identityOf, statusTone } from '../utils/model';
-import { useChatCache } from '../hooks/useChatCache';
 import { useChatStatus } from '../hooks/useChatStatus';
 import { LoadingState } from './LoadingState';
 import type { ThemeChoice } from './ThemeMenu';
@@ -17,7 +16,6 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const cache = useChatCache(access);
   const [theme, setTheme] = useState<ThemeChoice>('system');
   const [themeError, setThemeError] = useState<string | null>(null);
   const [unread, setUnread] = useState(0);
@@ -50,12 +48,10 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
   }
 
   async function signOut() {
-    const identity = status ? identityOf(status) : null;
     const res = await access.chat.logout();
     if (res.ok) {
       setNotice(res.data.notice);
       await refresh();
-      if (identity) await cache?.clearIdentity(identity);
     } else setError(chatMessageFor(res.error.code));
   }
 
@@ -133,7 +129,7 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
       onThemeChange={(next) => void changeTheme(next)}
       themeError={themeError}
     >
-      {identity && <ChatBody access={access} identity={identity} cache={cache} visible={visible} connection={status.state} onUnreadChange={setUnread} />}
+      {identity && <ChatBody access={access} identity={identity} visible={visible} connection={status.state} onUnreadChange={setUnread} />}
     </ChatShell>
   );
 }

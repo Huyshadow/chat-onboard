@@ -6,8 +6,6 @@ import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/C
 import { defaultGroupTitle, NewConversationDialog } from '../../src/renderer/features/chat/presentation/conversations/NewConversationDialog';
 import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
 
-vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
-vi.mock('../../src/renderer/features/chat/adapters/search/search-client', () => ({ createChatSearch: () => ({ search: async () => [], dispose: () => undefined }) }));
 
 beforeEach(() => {
   fakeDesktop.reset();

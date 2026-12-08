@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { trailing } from '@renderer/lib/trailing';
-import type { ChatCachePort, DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
+import type { DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
 import { createConversationCoordinator, type ConversationCoordinator, type LocalSends } from '@renderer/features/chat/application/conversation';
 import type { ViewMessage } from '@renderer/features/chat/application/history-model';
 import type { ChatViewReceipts } from '@shared/domain/chat-view';
@@ -21,7 +21,6 @@ export function useConversationMessages({
   access,
   identity,
   convId,
-  cache,
   visible,
   scroll,
   onError,
@@ -29,7 +28,6 @@ export function useConversationMessages({
   access: Pick<DesktopChatAccess, 'history' | 'read'>;
   identity: string;
   convId: number;
-  cache: Pick<ChatCachePort, 'recent' | 'putMessages'> | null;
   visible: boolean;
   scroll: Pick<ScrollAnchor, 'atBottom' | 'captureAnchor'>;
   onError(message: string): void;
@@ -49,7 +47,6 @@ export function useConversationMessages({
       convId,
       history: access.history,
       read: access.read,
-      cache,
       initial: shown.current,
       visible: visibleRef.current,
       page: {
@@ -74,7 +71,7 @@ export function useConversationMessages({
       current.dispose();
       if (coordinator.current === current) coordinator.current = null;
     };
-  }, [access, identity, convId, cache, scroll, onError]);
+  }, [access, identity, convId, scroll, onError]);
 
   useEffect(() => {
     coordinator.current?.setVisible(visible);

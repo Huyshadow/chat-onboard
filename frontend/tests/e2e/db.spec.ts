@@ -66,19 +66,8 @@ test.describe('DB process', () => {
       expect(queued.ok).toBe(true);
       await one.page.getByLabel('Message', { exact: true }).fill('current SQLite draft');
       expect(await one.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.saveDraft({ convId: 1, text: 'current SQLite draft' }))).toMatchObject({ ok: true, data: { saved: true } });
-      // The composer saves to IndexedDB after a debounce; the SQLite save above
-      // is a separate contract. Wait for its actual commit before quitting.
-      await expect.poll(() => one.page.evaluate(() => new Promise<string[]>((resolve, reject) => {
-        const request = indexedDB.open('deskflow-chat');
-        request.onerror = () => reject(request.error);
-        request.onsuccess = () => {
-          const db = request.result;
-          const tx = db.transaction('drafts', 'readonly');
-          const rows = tx.objectStore('drafts').getAll();
-          tx.oncomplete = () => { db.close(); resolve((rows.result as { text: string }[]).map((row) => row.text)); };
-          tx.onerror = () => { db.close(); reject(tx.error); };
-        };
-      }))).toEqual(['current SQLite draft']);
+      // The composer saves the same draft through SQLite after a debounce; wait until it reads back before quitting.
+      await expect.poll(() => one.page.evaluate(() => (window as unknown as DesktopWindow).desktop.chat.loadDraft({ convId: 1 }))).toMatchObject({ ok: true, data: { text: 'current SQLite draft' } });
       const dir = await identityDir(one.userDataDir);
       await one.app.close();
       // Turn the real encrypted profile back into a v2 one: drop what v4 (reactions, offline list) and v5

@@ -1,8 +1,6 @@
 import type { DesktopApi } from '@shared/desktop-api';
 import type { DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
 import type { DirectoryPort } from '@renderer/features/chat/application/directory-port';
-import { openChatCache } from '../cache/cache-db';
-import { createChatSearch } from '../search/search-client';
 import { withOfflineTitles, type TitleCache } from '@renderer/features/chat/application/offline-directory';
 import { createDesktopDirectory } from './desktop-directory';
 import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/message-submission';
@@ -18,7 +16,6 @@ export interface DesktopRendererAccess extends DesktopChatAccess {
   chat: DesktopApi['chat'];
   settings: DesktopApi['settings'];
   directory: DirectoryPort;
-  search: { create(): ReturnType<typeof createChatSearch> };
   /** v1/2: the Page's client_msg_id clock and held queue (R13: one per window), armed by ENGINE_READY. */
   sender: PageSubmission<DesktopSendResult>;
   /** v1/4: the Page's reaction lane, pending_reacts and overlay (§6.5, R8: one per window). */
@@ -97,7 +94,7 @@ function desktopTitleCache(chat: Pick<DesktopApi['chat'], 'keptTitles' | 'keepTi
   };
 }
 
-/** Composition root for the Electron renderer: binds the preload API, IndexedDB cache and search worker. */
+/** Composition root for the Electron renderer: binds the preload API. */
 export function createDesktopChatAccess(api: DesktopApi): DesktopRendererAccess {
   // Wired on first use: the status it needs is read then (every later read and push feeds it too).
   let sendPath: ReturnType<typeof desktopSender> | null = null;
@@ -121,8 +118,15 @@ export function createDesktopChatAccess(api: DesktopApi): DesktopRendererAccess 
       fromServer: (query) => api.chat.history(query),
     },
     read: { markRead: (convId) => api.chat.markRead(convId), receipts: (convId) => api.chat.receipts(convId) },
-    cache: { open: () => openChatCache() },
-    search: { create: () => createChatSearch() },
+    drafts: {
+      load: async (convId) => {
+        const res = await api.chat.loadDraft({ convId }).catch(() => null);
+        return res?.ok ? res.data.text : '';
+      },
+      save: async (convId, text) => {
+        await api.chat.saveDraft({ convId, text }).catch(() => undefined);
+      },
+    },
     get sender() {
       return wired().sender;
     },

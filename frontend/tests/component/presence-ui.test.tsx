@@ -12,8 +12,6 @@ import type { WebAuthApi } from '../../src/renderer/features/chat/adapters/web/a
 import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
 import type { WebChatSnapshot } from '../../src/shared/web-chat';
 
-vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
-vi.mock('../../src/renderer/features/chat/adapters/search/search-client', () => ({ createChatSearch: () => ({ search: async () => [], dispose: () => undefined }) }));
 
 afterEach(cleanup);
 

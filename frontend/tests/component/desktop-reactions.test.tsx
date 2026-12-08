@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
-import { api, createFakeCache, msg, openConversation, page, rows, signedIn, type FakeCache } from './chat-fixtures';
+import { api, msg, openConversation, page, rows, signedIn } from './chat-fixtures';
 import { createDesktopChatAccess } from '../../src/renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { pendingReactsKey } from '../../src/renderer/features/chat/application/pending-reacts';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
@@ -9,15 +9,8 @@ import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reac
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 
-const env = vi.hoisted(() => ({ cache: null as FakeCache | null }));
-
-vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({
-  openChatCache: () => (env.cache ? Promise.resolve(env.cache) : Promise.reject(new Error('no IndexedDB'))),
-}));
-
 beforeEach(() => {
   fakeDesktop.reset();
-  env.cache = createFakeCache();
   localStorage.clear();
 });
 

@@ -109,7 +109,7 @@ describe('desktop adapters (src/main/adapters)', () => {
 });
 
 describe('renderer chat adapters (src/renderer/features/chat/adapters)', () => {
-  const adapter = 'src/renderer/features/chat/adapters/cache/cache-db.ts';
+  const adapter = 'src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts';
   forbidden(adapter, 'the presentation layer', `import { useDraft } from '../../presentation/hooks/useDraft';\nexport const a = useDraft;`);
   forbidden(adapter, 'a type-only presentation import', `import type { ChatPanelProps } from '../../presentation/components/ChatPanel';\nexport type A = ChatPanelProps;`);
   forbidden(adapter, 'the renderer entry', `import '../../../../main';`);
@@ -118,11 +118,11 @@ describe('renderer chat adapters (src/renderer/features/chat/adapters)', () => {
   forbidden(adapter, 'the preload script', `import '../../../../../preload/preload';`);
   forbidden(adapter, 'Electron', `import { ipcRenderer } from 'electron';\nexport const a = ipcRenderer;`);
   forbidden(adapter, 'a Node builtin', `import { readFileSync } from 'node:fs';\nexport const a = readFileSync;`);
-  allowed(adapter, 'the renderer chat application', `import type { ChatCachePort } from '../../application/chat-access';\nexport type A = ChatCachePort;`);
+  allowed(adapter, 'the renderer chat application', `import type { DraftStore } from '../../application/drafts';\nexport type A = DraftStore;`);
   allowed(adapter, 'the plain shared values', `import { foldTerm } from '../../../../../shared/text/fold';\nexport const a = foldTerm;`);
-  allowed(adapter, 'an adapter in another folder', `import { searchCache } from '../search/search-core';\nexport const a = searchCache;`);
+  allowed(adapter, 'an adapter in another folder', `import { createBrowserChatAccess } from '../web/chat-access';\nexport const a = createBrowserChatAccess;`);
   allowed(adapter, 'a renderer library module', `import { trustedWorkerUrl } from '../../../../lib/trusted-worker';\nexport const a = trustedWorkerUrl;`);
-  forbidden(RENDERER_APPLICATION, 'an adapter folder', `import { openChatCache } from '../adapters/cache/cache-db';\nexport const a = openChatCache;`);
+  forbidden(RENDERER_APPLICATION, 'an adapter folder', `import { createDesktopChatAccess } from '../adapters/desktop/desktop-chat-access';\nexport const a = createDesktopChatAccess;`);
 });
 
 describe('desktop application (src/main/application)', () => {
@@ -143,7 +143,6 @@ describe('renderer application (src/renderer/features/chat/application)', () => 
   forbidden(RENDERER_APPLICATION, 'React', `import { useState } from 'react';\nexport const a = useState;`);
   forbidden(RENDERER_APPLICATION, 'a Node builtin', `import path from 'node:path';\nexport const a = path;`);
   forbidden(RENDERER_APPLICATION, 'the desktop global', `import { desktop } from '../../../lib/desktop';\nexport const a = desktop;`);
-  forbidden(RENDERER_APPLICATION, 'the IndexedDB cache', `import { openChatCache } from '../cache/cache-db';\nexport const a = openChatCache;`);
   forbidden(RENDERER_APPLICATION, 'a view helper', `import { rowKey } from '../utils/model';\nexport const a = rowKey;`);
   forbidden(RENDERER_APPLICATION, 'an IPC schema', `import type { ChatMessage } from '../../../../shared/ipc/channels/chat';\nexport type A = ChatMessage;`);
   forbidden(RENDERER_APPLICATION, 'a web schema module', `import type { WebChatSnapshot } from '../../../../shared/web-chat';\nexport type A = WebChatSnapshot;`);
@@ -180,10 +179,10 @@ describe('path aliases preserve architecture boundaries', () => {
   forbidden('src/db/adapters/crypto/crypto.ts', 'an aliased db composition root', `import '@db/runtime';`);
   forbidden('src/main/adapters/lifecycle/disposables.ts', 'an aliased desktop composition root', `import '@main/compose/chat';`);
   forbidden('src/main/adapters/lifecycle/disposables.ts', 'an aliased preload', `import '@preload/preload';`);
-  forbidden('src/renderer/features/chat/adapters/cache/cache-db.ts', 'an aliased presentation module', `import '@renderer/features/chat/presentation/hooks/useDraft';`);
-  forbidden('src/renderer/features/chat/adapters/cache/cache-db.ts', 'an aliased renderer entry', `import '@renderer/main';`);
+  forbidden('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased presentation module', `import '@renderer/features/chat/presentation/hooks/useDraft';`);
+  forbidden('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased renderer entry', `import '@renderer/main';`);
   forbidden('src/shared/web-chat.ts', 'an aliased platform module from shared', `import '@platform/logger';`);
   forbidden('src/platform/logger.ts', 'an aliased chat module from platform', `import '@chat/application/engine';`);
   allowed('src/chat/adapters/server/client.ts', 'an aliased chat application', `import '@chat/application/engine';`);
-  allowed('src/renderer/features/chat/adapters/cache/cache-db.ts', 'an aliased renderer library', `import '@renderer/lib/trusted-worker';`);
+  allowed('src/renderer/features/chat/adapters/desktop/desktop-chat-access.ts', 'an aliased renderer library', `import '@renderer/lib/trusted-worker';`);
 });

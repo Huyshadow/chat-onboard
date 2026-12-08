@@ -11,9 +11,7 @@
 | `features/chat/presentation/shared/` | `shared.css`: visual classes every area and the browser use |
 | `features/chat/application/` | Plain asynchronous data policy: history, drafts and browser polling coordinators, their ports (`chat-access.ts`) and pure history rules. No React, DOM, desktop global, IndexedDB or IPC schema |
 | `features/chat/presentation/hooks/` | React bindings: state, visibility and scroll refs around the coordinators |
-| `features/chat/adapters/cache/` | IndexedDB cache and its schemas |
-| `features/chat/adapters/search/` | Search client, worker and matching logic |
-| `features/chat/adapters/desktop/`, `adapters/web/` | Desktop access (preload API, cache, search) and browser access (Worker snapshot and actions) behind the application's `ChatAccess` ports |
+| `features/chat/adapters/desktop/`, `adapters/web/` | Desktop access (preload API: history, drafts and search in the chat database) and browser access (Worker snapshot and actions) behind the application's `ChatAccess` ports |
 | `features/chat/presentation/utils/` | Message model, UI copy, attachment display and scroll calculations |
 | `lib/` | Renderer utilities used across features. `main.tsx` and `web/main.tsx` are the composition roots |
 
@@ -36,7 +34,7 @@ Tokens live in `app/theme.css` and use the ZaUI names the design canvas uses (`-
 
 Access is injected, never imported: `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
 `web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`. Desktop access
-owns history, read marking, cache, search and the preload chat API; browser access owns only a snapshot, the
+owns history, read marking, drafts, search and the preload chat API; browser access owns only a snapshot, the
 messages the page holds and the login/logout/send/retry actions, so the browser never acquires a desktop-only capability.
 Both platforms give the conversation list and the New chat dialog a `DirectoryPort` (IPC on desktop, the bridge's
 `/api/directory/*` routes in the browser).
