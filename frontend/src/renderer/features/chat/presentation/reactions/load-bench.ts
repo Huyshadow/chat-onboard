@@ -3,7 +3,7 @@
 // window.__reactionLoad. It drives the page's renderer the way the chat does (40 small loops + 1 long press) on its
 // own fixed layer, outside the app UI. Loaded only when the flag is present: a normal page never downloads it.
 import type { PlayHandle, PlayRequest, PlayResult, RendererKind, RendererStats } from '../../adapters/reaction-anim/renderer';
-import { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
+import type { ReactionRendererFactory } from '../../adapters/reaction-anim/renderer-factory';
 import { reactionAsset } from './reaction-assets';
 
 export interface LoadPlay {
@@ -48,12 +48,12 @@ const host = (layer: HTMLElement, px: number): HTMLElement => {
   return el;
 };
 
-export function startReactionLoadBench(): void {
+export function startReactionLoadBench(factory: ReactionRendererFactory): void {
   window.__reactionLoad = {
     assets: reactionAsset('like', 'center.json') !== null,
     rendererKind() {
       // Workers start lazily on the first play, so making and dropping one here starts nothing.
-      const renderer = ReactionRendererFactory.create(ReactionRendererFactory.fromEnvironment(), { log: () => {} });
+      const renderer = factory.create(undefined, { log: () => {} });
       const { kind } = renderer;
       renderer.dispose();
       return kind;
@@ -61,7 +61,7 @@ export function startReactionLoadBench(): void {
     async run({ small, seconds, smallPx, bigPx }) {
       const logs: string[] = [];
       const log = (event: string, f?: object) => logs.push(`${event} ${JSON.stringify(f ?? {})}`);
-      const renderer = ReactionRendererFactory.create(ReactionRendererFactory.fromEnvironment(), { log });
+      const renderer = factory.create(undefined, { log });
       const layer = document.createElement('div');
       layer.dataset.testid = 'reaction-load-layer';
       layer.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#fff;overflow:hidden;padding:8px';

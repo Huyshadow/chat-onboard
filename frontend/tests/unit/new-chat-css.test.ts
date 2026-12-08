@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 // happy-dom has no layout, so the dialog's sizes are asserted on the rules that carry them. The measured boxes are the
 // e2e suite's check.
-const css = readFileSync(path.resolve('src/renderer/features/chat/presentation/components/new-chat.css'), 'utf8');
+const css = readFileSync(path.resolve('src/renderer/features/chat/presentation/conversations/new-chat.css'), 'utf8');
 
 /** The declarations of the first rule that opens with `selector {`. */
 function rule(selector: string, from = 0): string {

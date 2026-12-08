@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { PlayHandle, PlayResult, ReactionClipFile } from '../../adapters/reaction-anim/renderer';
-import { reactionAsset } from '../reactions/reaction-assets';
-import { useReactionRenderer } from '../reactions/renderer-context';
+import type { PlayHandle, PlayResult, ReactionClipFile } from '../../../adapters/reaction-anim/renderer';
+import { reactionAsset } from '../reaction-assets';
+import { useReactionRenderer } from '../renderer-context';
 import { ReactIcon } from './ReactIcon';
 
 export type ReactionClip = 'hover' | 'center' | 'tap' | 'big';

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppRail, type AppRailProps } from '../../src/renderer/features/chat/presentation/components/AppRail';
+import { AppRail, type AppRailProps } from '../../src/renderer/features/chat/presentation/shell/AppRail';
 
 afterEach(cleanup);
 

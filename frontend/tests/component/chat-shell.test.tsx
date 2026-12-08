@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChatShell, type ChatShellProps } from '../../src/renderer/features/chat/presentation/components/ChatShell';
+import { ChatShell, type ChatShellProps } from '../../src/renderer/features/chat/presentation/shell/ChatShell';
 
 afterEach(cleanup);
 

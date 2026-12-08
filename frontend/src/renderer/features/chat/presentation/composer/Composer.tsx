@@ -2,18 +2,15 @@ import { useRef, useState } from 'react';
 import type { DesktopRendererAccess, DesktopSendResult } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import type { PageMessage } from '@renderer/features/chat/application/message-submission';
 import { composerHint } from '../utils/attachment-display';
-import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
 import type { LocalSends } from '@renderer/features/chat/application/conversation';
 import { chatMessageFor } from '../utils/ui-copy';
 import { toastFor, type Toast } from '../utils/send-status';
 import { useDraft } from '../hooks/useDraft';
-import { ComposerView } from './thread/ComposerView';
+import { ComposerView } from './ComposerView';
 
 export interface ComposerProps {
-  access: Pick<DesktopRendererAccess, 'chat' | 'sender'>;
-  identity: string;
+  access: Pick<DesktopRendererAccess, 'chat' | 'sender' | 'drafts'>;
   convId: number;
-  cache: ChatCachePort | null;
   sendBlockedBy?: string | undefined;
   placeholder?: string | undefined;
   /** Draws a text send in the thread at once, before the chat process has saved it. */
@@ -25,8 +22,8 @@ export interface ComposerProps {
 
 type Handed = PageMessage<never>;
 
-export function Composer({ access, identity, convId, cache, sendBlockedBy, placeholder, local, onError, onToast }: ComposerProps) {
-  const [draft, setDraft] = useDraft(cache, identity, convId);
+export function Composer({ access, convId, sendBlockedBy, placeholder, local, onError, onToast }: ComposerProps) {
+  const [draft, setDraft] = useDraft(access.drafts, convId);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   const [sending, setSending] = useState(false);

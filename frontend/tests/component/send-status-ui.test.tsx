@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MessageList } from '../../src/renderer/features/chat/presentation/components/thread/MessageList';
-import { NetworkBanner } from '../../src/renderer/features/chat/presentation/components/NetworkBanner';
-import { Toasts } from '../../src/renderer/features/chat/presentation/components/Toasts';
+import { MessageList } from '../../src/renderer/features/chat/presentation/thread/MessageList';
+import { NetworkBanner } from '../../src/renderer/features/chat/presentation/thread/NetworkBanner';
+import { Toasts } from '../../src/renderer/features/chat/presentation/thread/Toasts';
 import { TOAST_MS, useToasts } from '../../src/renderer/features/chat/presentation/hooks/useToasts';
 import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
 import { WebChat } from '../../src/renderer/web/WebChat';
@@ -13,7 +13,7 @@ import type { DirectoryPort } from '../../src/renderer/features/chat/application
 import type { ChatViewEngineEvent, ChatViewMessage } from '../../src/shared/domain/chat-view';
 import type { WebChatSnapshot } from '../../src/shared/web-chat';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 import { api as desktopApi, composer, desktopAccess, flush, msg, ONLINE, openConversation, page, rows, signedIn } from './chat-fixtures';
 
 afterEach(() => {

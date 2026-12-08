@@ -1,28 +1,17 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fail, fakeDesktop, ok } from '../helpers/fake-desktop';
-import { api, bodies, composer, conv, convList, createFakeCache, deferred, flush, IDENTITY, msg, ONLINE, openConversation, page, rows, signedIn, toCached, type FakeCache, desktopAccess } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-import type { SearchHit } from '../../src/renderer/features/chat/adapters/search/search-core';
+import { api, bodies, composer, conv, convList, deferred, fakeDrafts, flush, msg, ONLINE, openConversation, page, rows, signedIn, desktopAccess } from './chat-fixtures';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
+import type { ChatSearchHit } from '../../src/shared/ipc/channels/chat';
 
-const env = vi.hoisted(() => ({ cache: null as FakeCache | null, search: null as null | ((identity: string, query: string) => Promise<SearchHit[] | null>) }));
-
-vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({
-  openChatCache: () => (env.cache ? Promise.resolve(env.cache) : Promise.reject(new Error('no IndexedDB'))),
-}));
-
-vi.mock('../../src/renderer/features/chat/adapters/search/search-client', () => ({
-  createChatSearch: () => ({ search: (identity: string, query: string) => env.search!(identity, query), dispose: () => undefined }),
-}));
-
-let cache: FakeCache;
+let drafts: Map<number, string>;
 
 beforeEach(() => {
   fakeDesktop.reset();
-  cache = createFakeCache();
-  env.cache = cache;
-  env.search = async () => [];
+  drafts = fakeDrafts();
+  api.chat.search.mockResolvedValue(ok({ hits: [] }));
 });
 
 afterEach(cleanup);
@@ -104,15 +93,14 @@ describe('ChatPanel sign-in', () => {
     expect(screen.getByTestId('chat-status').textContent).toContain('Catching up on cs-1');
   });
 
-  it('signs out and clears the cached identity', async () => {
+  it('signs out', async () => {
     signedIn();
     api.chat.logout.mockResolvedValue(ok({ notice: null }));
     render(<ChatPanel access={desktopAccess()} />);
     await flush();
     api.chat.status.mockResolvedValue(ok(OFF));
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
-    await waitFor(() => expect(cache.clearIdentity).toHaveBeenCalledWith(IDENTITY));
-    expect(api.chat.logout).toHaveBeenCalled();
+    await waitFor(() => expect(api.chat.logout).toHaveBeenCalled());
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
   });
 
@@ -196,7 +184,7 @@ describe('ChatPanel conversations', () => {
     expect(await convList().findByRole('button', { name: /Conversation 1/ })).toBeTruthy();
   });
 
-  it('opens a conversation: loads the newest page, marks it read, caches it', async () => {
+  it('opens a conversation: loads the newest page, marks it read', async () => {
     signedIn([conv(1), conv(2)]);
     api.chat.messages.mockResolvedValue(page([msg(1), msg(2, { sender: 'bob', mine: true })]));
     render(<ChatPanel access={desktopAccess()} />);
@@ -206,21 +194,8 @@ describe('ChatPanel conversations', () => {
     expect(bodies()).toEqual(['m1', 'm2']);
     expect(rows()[1]!.dataset.mine).toBe('true');
     expect(api.chat.markRead).toHaveBeenCalledWith(1);
-    expect(cache.putMessages).toHaveBeenCalledWith(IDENTITY, [msg(1), msg(2, { sender: 'bob', mine: true })]);
     expect(convList().getByRole('button', { name: /Conversation 1/ }).getAttribute('aria-current')).toBe('true');
     expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull();
-  });
-
-  it('paints from the cache first, then replaces it with the chat process page', async () => {
-    signedIn();
-    cache.cached.set(1, [msg(1, { body: 'cached' })].map(toCached));
-    const fresh = deferred<ReturnType<typeof page>>();
-    api.chat.messages.mockReturnValue(fresh.promise);
-    render(<ChatPanel access={desktopAccess()} />);
-    await openConversation(1);
-    expect(bodies()).toEqual(['cached']);
-    await act(async () => fresh.resolve(page([msg(1), msg(2)])));
-    expect(bodies()).toEqual(['m1', 'm2']);
   });
 
   it('reloads the open conversation when it changes', async () => {
@@ -247,7 +222,7 @@ describe('ChatPanel conversations', () => {
 
   it('shows search hits instead of the list while the box has text', async () => {
     signedIn();
-    env.search = async () => [{ convId: 1, seq: 4, sender: 'alice', body: 'gặp nhé', ts: 4 }];
+    api.chat.search.mockResolvedValue(ok({ hits: [{ convId: 1, seq: 4, sender: 'alice', body: 'gặp nhé', ts: 4 }] }));
     render(<ChatPanel access={desktopAccess()} />);
     await flush();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search messages' }), { target: { value: 'gap' } });
@@ -260,16 +235,15 @@ describe('ChatPanel conversations', () => {
 describe('ChatPanel search', () => {
   it('an answer that lands after the box was cleared is dropped (C10)', async () => {
     signedIn();
-    const answer = deferred<SearchHit[] | null>();
-    const search = vi.fn(() => answer.promise);
-    env.search = search;
+    const answer = deferred<ReturnType<typeof ok<{ hits: ChatSearchHit[] }>>>();
+    api.chat.search.mockReturnValue(answer.promise);
     render(<ChatPanel access={desktopAccess()} />);
     await flush();
     const box = screen.getByRole('searchbox', { name: 'Search messages' });
     fireEvent.change(box, { target: { value: 'gap' } });
-    await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.chat.search).toHaveBeenCalledWith({ query: 'gap' }));
     fireEvent.change(box, { target: { value: '' } });
-    await act(async () => answer.resolve([{ convId: 1, seq: 4, sender: 'alice', body: 'late hit', ts: 4 }]));
+    await act(async () => answer.resolve(ok({ hits: [{ convId: 1, seq: 4, sender: 'alice', body: 'late hit', ts: 4 }] })));
     expect(convList().queryByText('late hit')).toBeNull();
     expect(convList().getByRole('button', { name: /Conversation 1/ })).toBeTruthy();
   });
@@ -364,32 +338,32 @@ describe('ChatPanel composer', () => {
 
   it('restores the saved draft and saves it again on leaving the conversation', async () => {
     signedIn([conv(1), conv(2)]);
-    cache.drafts.set(`${IDENTITY}:1`, 'half typed');
+    drafts.set(1, 'half typed');
     render(<ChatPanel access={desktopAccess()} />);
     await openConversation(1);
     await waitFor(() => expect(composer().value).toBe('half typed'));
     fireEvent.change(composer(), { target: { value: 'half typed more' } });
     await openConversation(2);
-    expect(cache.saveDraft).toHaveBeenCalledWith(IDENTITY, 1, 'half typed more');
+    expect(api.chat.saveDraft).toHaveBeenCalledWith({ convId: 1, text: 'half typed more' });
   });
 });
 
 describe('ChatPanel under StrictMode', () => {
   it('restores the saved draft even though effects run twice, and never wipes it (C11)', async () => {
     signedIn();
-    cache.drafts.set(`${IDENTITY}:1`, 'half typed');
+    drafts.set(1, 'half typed');
     const view = render(
       <StrictMode>
         <ChatPanel access={desktopAccess()} />
       </StrictMode>,
     );
     await openConversation(1);
-    await waitFor(() => expect(cache.loadDraft).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.chat.loadDraft).toHaveBeenCalledTimes(2));
     await flush();
     expect(composer().value).toBe('half typed');
     view.unmount();
-    expect(cache.saveDraft).not.toHaveBeenCalledWith(IDENTITY, 1, '');
-    expect(cache.drafts.get(`${IDENTITY}:1`)).toBe('half typed');
+    expect(api.chat.saveDraft).not.toHaveBeenCalledWith({ convId: 1, text: '' });
+    expect(drafts.get(1)).toBe('half typed');
   });
 });
 

@@ -6,14 +6,13 @@ import type { ViewMessage } from '@renderer/features/chat/application/history-mo
 import type { IpcResult } from '@shared/ipc/errors';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import type { UploadProgress } from '../utils/attachment-display';
-import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
-import { CustomReactControls } from './CustomReactControls';
-import type { CustomReactSubmit } from './CustomReactDialog';
-import { Composer } from './Composer';
-import { ThreadHeader } from './thread/ThreadHeader';
-import { MessageList } from './thread/MessageList';
-import { LoadOlder } from './thread/LoadOlder';
-import type { RowActions } from './thread/MessageRow';
+import { CustomReactControls } from '../reactions/components/CustomReactControls';
+import type { CustomReactSubmit } from '../reactions/components/CustomReactDialog';
+import { Composer } from '../composer/Composer';
+import { ThreadHeader } from './ThreadHeader';
+import { MessageList } from './MessageList';
+import { LoadOlder } from './LoadOlder';
+import type { RowActions } from './MessageRow';
 import { chatMessageFor } from '../utils/ui-copy';
 import { fromViewMessage, keepSame } from '../utils/thread-message';
 import { chatBanner, connectionOf, toastFor } from '../utils/send-status';
@@ -29,7 +28,6 @@ export interface ConversationViewProps {
   access: DesktopRendererAccess;
   identity: string;
   convId: number;
-  cache: ChatCachePort | null;
   visible: boolean;
   sendBlockedBy?: string | undefined;
   /** On a narrow window the thread replaces the list; Back returns to it. */
@@ -46,7 +44,7 @@ export interface ConversationViewProps {
   connection?: ChatStatus['state'] | undefined;
 }
 
-export function ConversationView({ access, identity, convId, cache, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence, backUnread, connection = 'online' }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence, backUnread, connection = 'online' }: ConversationViewProps) {
   const [error, setError] = useState<string | null>(null);
   const { toasts, show } = useToasts();
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
@@ -54,7 +52,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
   const [onlineEpoch, setOnlineEpoch] = useState(0);
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
-  const { messages, hasMore, receipts, loadOlder, local } = useConversationMessages({ access, identity, convId, cache, visible, scroll, onError: setError });
+  const { messages, hasMore, receipts, loadOlder, local } = useConversationMessages({ access, identity, convId, visible, scroll, onError: setError });
 
   // v1/4 (§6.5): the rows show the database set; the Page's lane adds the +1 of taps on their way, and "sending…" after a
   // restart. The lane tells when a row draws differently; a message of mine that was ACKed since a tap was kept leaves its gate.
@@ -196,7 +194,7 @@ export function ConversationView({ access, identity, convId, cache, visible, sen
         <NetworkBanner banner={banner} />
         <Toasts toasts={toasts} convId={convId} />
         {error && <p role="alert">{error}</p>}
-        <Composer access={access} identity={identity} convId={convId} cache={cache} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} local={local} onError={setError} onToast={show} />
+        <Composer access={access} convId={convId} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} local={local} onError={setError} onToast={show} />
       </div>
     </section>
   );

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { PlatformTag } from '../features/chat/presentation/components/PlatformTag';
-import { ThemeMenu, type ThemeChoice } from '../features/chat/presentation/components/ThemeMenu';
+import { PlatformTag } from '../features/chat/presentation/shell/PlatformTag';
+import { ThemeMenu, type ThemeChoice } from '../features/chat/presentation/shell/ThemeMenu';
 import { applyTheme, themeStore } from './themeStore';
 
 /** `elsewhere`: this tab never held the chat. `displaced`: it did, and another tab took it. `error`: the Worker failed. */

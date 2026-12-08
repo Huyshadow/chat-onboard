@@ -1,9 +1,9 @@
 import { useMemo, type ReactNode, type RefObject, type UIEventHandler } from 'react';
-import type { UploadProgress } from '../../utils/attachment-display';
+import type { UploadProgress } from '../utils/attachment-display';
 import type { ChatViewMember, ChatViewReceipts } from '@shared/domain/chat-view';
-import type { ThreadMessage } from '../../utils/thread-message';
-import { threadItems } from '../../utils/thread-items';
-import type { ReceiptLabel } from '../../utils/send-status';
+import type { ThreadMessage } from '../utils/thread-message';
+import { threadItems } from '../utils/thread-items';
+import type { ReceiptLabel } from '../utils/send-status';
 import { MessageRow, type RowActions } from './MessageRow';
 
 export interface MessageListProps {
@@ -25,8 +25,6 @@ export interface MessageListProps {
   listRef?: RefObject<HTMLOListElement | null>;
   onScroll?: UIEventHandler<HTMLOListElement>;
 }
-
-export type { ReceiptLabel };
 
 /**
  * What one message of mine shows (G12, R6): Delivered once at least one member's delivered_id reaches it, Seen once

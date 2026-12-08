@@ -1,18 +1,10 @@
 import { cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { ReactionRendererFactory, StaticRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import { ThorvgWorkerRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
+import { ReactionFactoryContext, ReactionRendererContext, useReactionConfig, useReactionRenderer } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
-
-const FACTORY = '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
-const THORVG = '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
-const CONTEXT = '../../src/renderer/features/chat/presentation/reactions/renderer-context';
-
-// The registry is module state: a fresh module per test keeps one test's register() out of the next.
-async function load() {
-  const factory = await import(FACTORY) as typeof import('../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory');
-  const thorvg = await import(THORVG) as typeof import('../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer');
-  return { ...factory, ...thorvg };
-}
 
 class CssRenderer implements ReactionRenderer {
   readonly kind = 'css';
@@ -21,7 +13,6 @@ class CssRenderer implements ReactionRenderer {
   dispose() {}
 }
 
-beforeEach(() => { vi.resetModules(); });
 afterEach(() => {
   cleanup();
   vi.unstubAllEnvs();
@@ -29,56 +20,68 @@ afterEach(() => {
 });
 
 describe('ReactionRendererFactory', () => {
-  it('create() with no kind → ThorvgWorkerRenderer', async () => {
-    const { ReactionRendererFactory, ThorvgWorkerRenderer } = await load();
+  it('create() with no kind → ThorvgWorkerRenderer', () => {
     expect(ReactionRendererFactory.DEFAULT).toBe('thorvg-worker');
-    const renderer = ReactionRendererFactory.create();
+    const renderer = new ReactionRendererFactory().create();
     expect(renderer).toBeInstanceOf(ThorvgWorkerRenderer);
     expect(renderer.kind).toBe('thorvg-worker');
   });
 
-  it("create('css') before it is registered → StaticRenderer", async () => {
-    const { ReactionRendererFactory, StaticRenderer } = await load();
+  it("create('css') before it is registered → StaticRenderer", () => {
+    const factory = new ReactionRendererFactory();
     const log = vi.fn();
-    expect(ReactionRendererFactory.create('css', { log })).toBeInstanceOf(StaticRenderer);
-    expect(ReactionRendererFactory.create('css', { log })).toBeInstanceOf(StaticRenderer);
+    expect(factory.create('css', { log })).toBeInstanceOf(StaticRenderer);
+    expect(factory.create('css', { log })).toBeInstanceOf(StaticRenderer);
     expect(log).toHaveBeenCalledTimes(1);
   });
 
-  it('register then create returns the registered class', async () => {
-    const { ReactionRendererFactory } = await load();
+  it('register then create returns the registered class', () => {
+    const factory = new ReactionRendererFactory();
     const make = vi.fn(() => new CssRenderer());
-    ReactionRendererFactory.register('css', make);
+    factory.register('css', make);
     const opts = { dpr: () => 3 };
-    expect(ReactionRendererFactory.create('css', opts)).toBeInstanceOf(CssRenderer);
+    expect(factory.create('css', opts)).toBeInstanceOf(CssRenderer);
     // The startup config's REACTION_WORKERS and the pool's ceiling (REACTION_WORKERS_MAX within the cores) ride along.
-    expect(make).toHaveBeenCalledWith({ ...opts, workers: 2, maxWorkers: ReactionRendererFactory.maxWorkers() });
+    expect(make).toHaveBeenCalledWith({ ...opts, workers: 2, maxWorkers: factory.maxWorkers() });
   });
 
-  it('maker throws → StaticRenderer', async () => {
-    const { ReactionRendererFactory, StaticRenderer } = await load();
-    ReactionRendererFactory.register('css', () => { throw new Error('no css'); });
+  it('a register on one factory does not reach another', () => {
+    const one = new ReactionRendererFactory();
+    one.register('css', () => new CssRenderer());
+    expect(new ReactionRendererFactory().create('css', { log: () => {} })).toBeInstanceOf(StaticRenderer);
+  });
+
+  it("every renderer gets the factory's defaults (the harness flag); create's own options win", () => {
+    const factory = new ReactionRendererFactory(DEFAULT_REACTION_CONFIG, { harness: true, dpr: () => 1 });
+    const make = vi.fn(() => new CssRenderer());
+    factory.register('css', make);
+    const dpr = () => 2;
+    factory.create('css', { dpr });
+    expect(make).toHaveBeenCalledWith({ harness: true, dpr, workers: 2, maxWorkers: factory.maxWorkers() });
+  });
+
+  it('maker throws → StaticRenderer', () => {
+    const factory = new ReactionRendererFactory();
+    factory.register('css', () => { throw new Error('no css'); });
     const log = vi.fn();
-    expect(ReactionRendererFactory.create('css', { log })).toBeInstanceOf(StaticRenderer);
+    expect(factory.create('css', { log })).toBeInstanceOf(StaticRenderer);
     expect(log).toHaveBeenCalledTimes(1);
   });
 
-  it('fromEnvironment is the configured renderer (startup config), default thorvg-worker', async () => {
-    const { ReactionRendererFactory } = await load();
-    expect(ReactionRendererFactory.fromEnvironment()).toBe('thorvg-worker');
-    ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, renderer: 'static', workers: 3, interactStop: true });
-    expect(ReactionRendererFactory.fromEnvironment()).toBe('static');
-    expect(ReactionRendererFactory.config()).toEqual({ ...DEFAULT_REACTION_CONFIG, renderer: 'static', workers: 3, interactStop: true });
+  it('create() with no kind makes the configured renderer (startup config), default thorvg-worker', () => {
+    expect(new ReactionRendererFactory().config.renderer).toBe('thorvg-worker');
+    const config = { ...DEFAULT_REACTION_CONFIG, renderer: 'static' as const, workers: 3, interactStop: true };
+    const factory = new ReactionRendererFactory(config);
+    expect(factory.create().kind).toBe('static');
+    expect(factory.config).toEqual(config);
   });
 
-  it('the URL no longer picks the renderer', async () => {
-    const { ReactionRendererFactory } = await load();
+  it('the URL no longer picks the renderer', () => {
     window.history.replaceState(null, '', '/?reactionRenderer=static');
-    expect(ReactionRendererFactory.fromEnvironment()).toBe('thorvg-worker');
+    expect(new ReactionRendererFactory().create().kind).toBe('thorvg-worker');
   });
 
-  it('StaticRenderer.play → null', async () => {
-    const { StaticRenderer } = await load();
+  it('StaticRenderer.play → null', () => {
     const renderer = new StaticRenderer();
     expect(renderer.kind).toBe('static');
     const host = document.createElement('div');
@@ -89,12 +92,7 @@ describe('ReactionRendererFactory', () => {
 });
 
 describe('useReactionRenderer', () => {
-  async function loadContext() {
-    return await import(CONTEXT) as typeof import('../../src/renderer/features/chat/presentation/reactions/renderer-context');
-  }
-
-  it('returns the provided renderer', async () => {
-    const { ReactionRendererContext, useReactionRenderer } = await loadContext();
+  it('returns the provided renderer', () => {
     const mine = new CssRenderer();
     let seen: ReactionRenderer | undefined;
     const Probe = () => { seen = useReactionRenderer(); return null; };
@@ -102,34 +100,37 @@ describe('useReactionRenderer', () => {
     expect(seen).toBe(mine);
   });
 
-  it('without a provider, makes one page renderer from the environment, once', async () => {
-    const { ReactionRendererFactory } = await import(FACTORY) as typeof import('../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory');
-    ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, renderer: 'static' });
-    const { useReactionRenderer } = await loadContext();
+  it("without a renderer provider, makes one page renderer from the page's factory, once", () => {
+    const factory = new ReactionRendererFactory({ ...DEFAULT_REACTION_CONFIG, renderer: 'static' });
     const seen: ReactionRenderer[] = [];
     const Probe = () => { seen.push(useReactionRenderer()); return null; };
-    render(<><Probe /><Probe /></>);
+    render(<ReactionFactoryContext.Provider value={factory}><Probe /><Probe /></ReactionFactoryContext.Provider>);
     expect(seen).toHaveLength(2);
     expect(seen[0]!.kind).toBe('static');
     expect(seen[1]).toBe(seen[0]);
   });
-  it('the pool ceiling is REACTION_WORKERS_MAX within half the cores, never under REACTION_WORKERS', async () => {
-    const { ReactionRendererFactory } = await load();
+  it("useReactionConfig is the page factory's config, the default without a provider", () => {
+    const config = { ...DEFAULT_REACTION_CONFIG, countBump: false };
+    const seen: unknown[] = [];
+    const Probe = () => { seen.push(useReactionConfig()); return null; };
+    render(<><Probe /><ReactionFactoryContext.Provider value={new ReactionRendererFactory(config)}><Probe /></ReactionFactoryContext.Provider></>);
+    expect(seen).toEqual([DEFAULT_REACTION_CONFIG, config]);
+  });
+
+  it('the pool ceiling is REACTION_WORKERS_MAX within half the cores, never under REACTION_WORKERS', () => {
     const cores = (n: number) => vi.spyOn(globalThis.navigator, 'hardwareConcurrency', 'get').mockReturnValue(n);
     try {
-      ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, workers: 2, maxWorkers: 4 });
+      const factory = new ReactionRendererFactory({ ...DEFAULT_REACTION_CONFIG, workers: 2, maxWorkers: 4 });
       cores(16);
-      expect(ReactionRendererFactory.maxWorkers()).toBe(4);
+      expect(factory.maxWorkers()).toBe(4);
       cores(6);
-      expect(ReactionRendererFactory.maxWorkers()).toBe(3);
+      expect(factory.maxWorkers()).toBe(3);
       cores(2);
-      expect(ReactionRendererFactory.maxWorkers()).toBe(2);
-      ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, workers: 2, maxWorkers: 2 });
+      expect(factory.maxWorkers()).toBe(2);
       cores(16);
-      expect(ReactionRendererFactory.maxWorkers()).toBe(2);
+      expect(new ReactionRendererFactory({ ...DEFAULT_REACTION_CONFIG, workers: 2, maxWorkers: 2 }).maxWorkers()).toBe(2);
     } finally {
       vi.restoreAllMocks();
-      ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
     }
   });
 });

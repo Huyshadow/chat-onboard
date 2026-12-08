@@ -35,20 +35,6 @@ export interface ViewMessage {
   reactionRev?: number;
 }
 
-export interface CachedRow {
-  convId: number;
-  seq: number;
-  sender: string;
-  body: string;
-  ts: number;
-  mine: boolean;
-}
-
-export function fromCache(m: CachedRow): ViewMessage {
-  // The cache keeps text only; an attachment appears when the chat process's page replaces this a moment later.
-  return { convId: m.convId, seq: m.seq, clientMsgId: null, sender: m.sender, body: m.body, ts: m.ts, mine: m.mine, state: 'sent', attachment: null };
-}
-
 /**
  * Sent messages are identified by seq; unsent ones by clientMsgId, and they always sort after the
  * history. `latest` is the newest page from the chat process: it is authoritative for its seq range

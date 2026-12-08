@@ -3,16 +3,15 @@ import { memo } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop } from '../helpers/fake-desktop';
 import { api, composer, flush, msg, ONLINE, openConversation, page, range, signedIn, desktopAccess } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-import type { ChatBodyProps } from '../../src/renderer/features/chat/presentation/components/ChatBody';
-import type { MessageRowProps } from '../../src/renderer/features/chat/presentation/components/thread/MessageRow';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
+import type { ChatBodyProps } from '../../src/renderer/features/chat/presentation/shell/ChatBody';
+import type { MessageRowProps } from '../../src/renderer/features/chat/presentation/thread/MessageRow';
 
 const renders = vi.hoisted(() => ({ rows: new Map<string, number>(), body: 0 }));
 
-vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
 
-vi.mock('../../src/renderer/features/chat/presentation/components/thread/MessageRow', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/presentation/components/thread/MessageRow')>();
+vi.mock('../../src/renderer/features/chat/presentation/thread/MessageRow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/presentation/thread/MessageRow')>();
   const Counted = memo(function Counted(props: MessageRowProps) {
     const key = props.message.key;
     renders.rows.set(key, (renders.rows.get(key) ?? 0) + 1);
@@ -21,8 +20,8 @@ vi.mock('../../src/renderer/features/chat/presentation/components/thread/Message
   return { ...actual, MessageRow: Counted };
 });
 
-vi.mock('../../src/renderer/features/chat/presentation/components/ChatBody', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/presentation/components/ChatBody')>();
+vi.mock('../../src/renderer/features/chat/presentation/shell/ChatBody', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/presentation/shell/ChatBody')>();
   function Counted(props: ChatBodyProps) {
     renders.body++;
     return <actual.ChatBody {...props} />;

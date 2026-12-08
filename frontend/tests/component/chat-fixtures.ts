@@ -1,6 +1,4 @@
 import { act, screen, within } from '@testing-library/react';
-import { vi } from 'vitest';
-import type { ChatCache, CachedMessage } from '../../src/renderer/features/chat/adapters/cache/cache-db';
 import type { ChatMessage, ChatStatus, Conversation } from '../../src/shared/ipc/channels/chat';
 import { createDesktopChatAccess } from '../../src/renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
@@ -40,29 +38,17 @@ export const conv = (convId: number, over: Partial<Conversation> = {}): Conversa
   ...over,
 });
 
-export type FakeCache = ChatCache & { drafts: Map<string, string>; cached: Map<number, CachedMessage[]> };
-
-/** An in-memory stand-in for the IndexedDB cache, so a test controls what the cached paint shows. */
-export function createFakeCache(): FakeCache {
-  const drafts = new Map<string, string>();
-  const cached = new Map<number, CachedMessage[]>();
-  return {
-    db: null as unknown as IDBDatabase,
-    drafts,
-    cached,
-    putMessages: vi.fn(async () => undefined),
-    recent: vi.fn(async (_identity: string, convId: number) => cached.get(convId) ?? []),
-    saveDraft: vi.fn(async (identity: string, convId: number, text: string) => {
-      if (text === '') drafts.delete(`${identity}:${convId}`);
-      else drafts.set(`${identity}:${convId}`, text);
-    }),
-    loadDraft: vi.fn(async (identity: string, convId: number) => drafts.get(`${identity}:${convId}`) ?? ''),
-    clearIdentity: vi.fn(async () => undefined),
-    close: vi.fn(),
-  };
+/** Drafts kept in memory behind the chat database's draft calls, so a test controls what the composer restores. */
+export function fakeDrafts(): Map<number, string> {
+  const drafts = new Map<number, string>();
+  api.chat.loadDraft.mockImplementation(async ({ convId }) => ok({ text: drafts.get(convId) ?? '' }));
+  api.chat.saveDraft.mockImplementation(async ({ convId, text }) => {
+    if (text === '') drafts.delete(convId);
+    else drafts.set(convId, text);
+    return ok({ saved: true as const });
+  });
+  return drafts;
 }
-
-export const toCached = (m: ChatMessage): CachedMessage => ({ identity: IDENTITY, convId: m.convId, seq: m.seq!, sender: m.sender, body: m.body, ts: m.ts, mine: m.mine });
 
 export function signedIn(conversations: Conversation[] = [conv(1)]) {
   api.chat.status.mockResolvedValue(ok(ONLINE));

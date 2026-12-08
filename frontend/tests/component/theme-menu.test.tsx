@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ThemeMenu } from '../../src/renderer/features/chat/presentation/components/ThemeMenu';
+import { ThemeMenu } from '../../src/renderer/features/chat/presentation/shell/ThemeMenu';
 
 afterEach(cleanup);
 

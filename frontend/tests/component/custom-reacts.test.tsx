@@ -2,9 +2,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewReact } from '../../src/shared/domain/chat-view';
-import { FramePicker } from '../../src/renderer/features/chat/presentation/components/FramePicker';
-import { CustomReacts, FrameCatalogue, ReactIcon, ReactStillUrl } from '../../src/renderer/features/chat/presentation/components/ReactIcon';
-import { CustomReactDialog, CUSTOM_REACT_ACCEPT } from '../../src/renderer/features/chat/presentation/components/CustomReactDialog';
+import { FramePicker } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
+import { CustomReacts, FrameCatalogue, ReactIcon, ReactStillUrl } from '../../src/renderer/features/chat/presentation/reactions/components/ReactIcon';
+import { CustomReactDialog, CUSTOM_REACT_ACCEPT } from '../../src/renderer/features/chat/presentation/reactions/components/CustomReactDialog';
 import { MAX_REACT_BYTES } from '../../src/shared/limits';
 import { renderLottieStill } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
 import { renderSvgStill } from '../../src/renderer/features/chat/adapters/reaction-anim/svg-still';

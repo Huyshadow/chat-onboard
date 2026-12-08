@@ -1,10 +1,10 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewReacts } from '../../src/shared/domain/chat-view';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
-import { ReactChip, type ReactFlash } from '../../src/renderer/features/chat/presentation/components/FramePicker';
-import { ReactionRendererFactory } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import { ReactChip, type ReactFlash } from '../../src/renderer/features/chat/presentation/reactions/components/ReactChip';
+import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 
 // `react.effect_play`'s hook: ReactionLottie's `onEffect`, passed up by ReactChip as `onEffectPlay` with the source of the play. The probe
@@ -37,14 +37,14 @@ class SeenEverything {
 
 beforeEach(() => {
   // The effect report, not when a seen pill starts: no dwell or scroll gate here (receiver-play.test.tsx has those).
-  ReactionRendererFactory.configure({ ...DEFAULT_REACTION_CONFIG, scrollRules: false });
+  setReactionConfig({ ...DEFAULT_REACTION_CONFIG, scrollRules: false });
   vi.stubGlobal('IntersectionObserver', SeenEverything);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
 });
 afterEach(() => {
   cleanup();
-  ReactionRendererFactory.configure(DEFAULT_REACTION_CONFIG);
+  setReactionConfig(DEFAULT_REACTION_CONFIG);
   assets.urls.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -61,7 +61,7 @@ function mount(r: ChatViewReacts, props: { flash?: ReactFlash | null; renderer?:
       <ReactChip reacts={r} viewer="bob" sender="bob" flash={flash ?? null} onUnplayedSeen={() => undefined} onEffectPlay={onEffectPlay} />
     </ReactionRendererContext.Provider>
   );
-  const view = render(chip(props.flash));
+  const view = renderWithReactions(chip(props.flash));
   return { renderer, onEffectPlay, flash: (f: ReactFlash | null) => view.rerender(chip(f)) };
 }
 

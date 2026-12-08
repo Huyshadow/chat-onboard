@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { AccessResult, HistoryPage, HistoryQuery } from '../../src/renderer/features/chat/application/chat-access';
 import { createConversationCoordinator, COALESCE_MS, type ConversationState } from '../../src/renderer/features/chat/application/conversation';
-import type { CachedRow, ViewMessage } from '../../src/renderer/features/chat/application/history-model';
+import type { ViewMessage } from '../../src/renderer/features/chat/application/history-model';
 import { createFakeScheduler } from '../helpers/fake-scheduler';
 
 const msg = (seq: number, over: Partial<ViewMessage> = {}): ViewMessage => ({ convId: 1, seq, clientMsgId: null, sender: 'alice', body: `m${seq}`, ts: seq, mine: false, state: 'sent', attachment: null, ...over });
@@ -15,7 +15,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function fixture(options: { visible?: boolean; cache?: boolean; initial?: ConversationState; atBottom?: boolean; server?: boolean } = {}) {
+function fixture(options: { visible?: boolean; initial?: ConversationState; atBottom?: boolean; server?: boolean } = {}) {
   const clock = createFakeScheduler();
   const calls: HistoryQuery[] = [];
   const replies: Promise<AccessResult<HistoryPage>>[] = [];
@@ -25,15 +25,9 @@ function fixture(options: { visible?: boolean; cache?: boolean; initial?: Conver
   const errors: string[] = [];
   const marked: number[] = [];
   const anchors = { captured: 0 };
-  const cached = { rows: [] as CachedRow[] };
-  const puts: ViewMessage[][] = [];
   // The chat process's history paging (G7): what the page asked, and what it answers.
   const serverCalls: { convId: number; older: boolean; beforeSeq?: number }[] = [];
   const serverReplies: AccessResult<{ loaded: number; more: boolean }>[] = [];
-  const cache = options.cache ? {
-    recent: vi.fn(async () => cached.rows),
-    putMessages: vi.fn(async (_identity: string, messages: readonly ViewMessage[]) => { puts.push([...messages]); }),
-  } : null;
   const coordinator = createConversationCoordinator({
     identity: 'bob@localhost:7001', convId: 1,
     history: {
@@ -47,7 +41,6 @@ function fixture(options: { visible?: boolean; cache?: boolean; initial?: Conver
       }),
     },
     read: { markRead: async (convId) => { marked.push(convId); } },
-    cache,
     initial: options.initial ?? { messages: [], hasMore: null },
     visible: options.visible ?? true,
     page: { visible: () => pageVisible.value, onVisible: (l) => { pageVisible.listeners.add(l); return () => void pageVisible.listeners.delete(l); } },
@@ -62,7 +55,7 @@ function fixture(options: { visible?: boolean; cache?: boolean; initial?: Conver
     onError: (code) => errors.push(code),
   });
   const emit = (convId = 1) => { for (const l of [...changed]) l({ convId }); };
-  return { coordinator, clock, calls, replies, emit, pageVisible, published, errors, marked, anchors, cached, puts, cache, changed, serverCalls, serverReplies };
+  return { coordinator, clock, calls, replies, emit, pageVisible, published, errors, marked, anchors, changed, serverCalls, serverReplies };
 }
 
 describe('conversation coordinator', () => {
@@ -73,28 +66,6 @@ describe('conversation coordinator', () => {
     expect(f.calls).toEqual([{ convId: 1, limit: 50 }]);
     expect(f.published.at(-1)).toEqual({ messages: range(1, 3), hasMore: true });
     expect(f.marked).toEqual([1]);
-  });
-
-  it('paints cached rows first only while nothing is shown', async () => {
-    const f = fixture({ cache: true });
-    f.cached.rows = [{ convId: 1, seq: 1, sender: 'alice', body: 'cached', ts: 1, mine: false }];
-    const reply = deferred<AccessResult<HistoryPage>>();
-    f.replies.push(reply.promise);
-    const loading = f.coordinator.load();
-    await flush();
-    expect(f.published.at(-1)?.messages.map((m) => m.body)).toEqual(['cached']);
-    reply.resolve(page([msg(1, { body: 'fresh' })]));
-    await loading;
-    expect(f.published.at(-1)?.messages.map((m) => m.body)).toEqual(['fresh']);
-    expect(f.puts).toHaveLength(1);
-  });
-
-  it('does not let a cache that answers late replace the history already shown', async () => {
-    const f = fixture({ cache: true });
-    f.replies.push(Promise.resolve(page(range(1, 2))));
-    await f.coordinator.load();
-    f.cached.rows = [{ convId: 1, seq: 9, sender: 'x', body: 'late', ts: 9, mine: false }];
-    expect(f.published.every((s) => s.messages.every((m) => m.body !== 'late'))).toBe(true);
   });
 
   it('coalesces a burst of changes into one reload after 50 ms', async () => {

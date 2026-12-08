@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
-import { createDraftCoordinator, type DraftCoordinator } from '@renderer/features/chat/application/drafts';
+import { createDraftCoordinator, type DraftCoordinator, type DraftStore } from '@renderer/features/chat/application/drafts';
 
 /** React binding for the draft coordinator; the composer text stays React state. */
-export function useDraft(cache: Pick<ChatCachePort, 'loadDraft' | 'saveDraft'> | null, identity: string, convId: number): [string, (text: string) => void] {
+export function useDraft(store: DraftStore, convId: number): [string, (text: string) => void] {
   const [draft, setDraft] = useState('');
   const latest = useRef('');
   latest.current = draft;
@@ -11,9 +10,8 @@ export function useDraft(cache: Pick<ChatCachePort, 'loadDraft' | 'saveDraft'> |
 
   useEffect(() => {
     const current = createDraftCoordinator({
-      identity,
       convId,
-      store: cache,
+      store,
       initial: latest.current,
       schedule: (fn, ms) => {
         const timer = setTimeout(fn, ms);
@@ -27,7 +25,7 @@ export function useDraft(cache: Pick<ChatCachePort, 'loadDraft' | 'saveDraft'> |
       if (coordinator.current === current) coordinator.current = null;
       void current.dispose();
     };
-  }, [identity, convId, cache]);
+  }, [convId, store]);
 
   const edit = useCallback((text: string) => {
     latest.current = text;

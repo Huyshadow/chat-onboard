@@ -8,16 +8,16 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function fixture(options: { stored?: string; store?: boolean; initial?: string } = {}) {
+function fixture(options: { stored?: string; initial?: string } = {}) {
   const clock = createFakeScheduler();
   const saved: string[] = [];
   const published: string[] = [];
   const gate = deferred<string>();
-  const store = options.store === false ? null : {
-    loadDraft: () => (options.stored === undefined ? gate.promise : Promise.resolve(options.stored)),
-    saveDraft: async (_identity: string, _convId: number, text: string) => { saved.push(text); },
+  const store = {
+    load: () => (options.stored === undefined ? gate.promise : Promise.resolve(options.stored)),
+    save: async (_convId: number, text: string) => { saved.push(text); },
   };
-  const coordinator = createDraftCoordinator({ identity: 'bob@s', convId: 1, store, initial: options.initial ?? '', schedule: clock.schedule, publish: (t) => published.push(t) });
+  const coordinator = createDraftCoordinator({ convId: 1, store, initial: options.initial ?? '', schedule: clock.schedule, publish: (t) => published.push(t) });
   return { coordinator, clock, saved, published, gate };
 }
 
@@ -71,16 +71,6 @@ describe('draft coordinator', () => {
     await loading;
     expect(f.published).toEqual([]);
     expect(f.saved).toEqual([]);
-  });
-
-  it('without a store nothing is loaded or saved', async () => {
-    const f = fixture({ store: false });
-    await f.coordinator.load();
-    f.coordinator.edit('x');
-    f.clock.advance(1000);
-    await f.coordinator.dispose();
-    expect(f.saved).toEqual([]);
-    expect(f.published).toEqual([]);
   });
 
   it('saving an emptied composer is still a save, so a sent draft does not come back', async () => {

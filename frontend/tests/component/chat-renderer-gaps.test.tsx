@@ -1,30 +1,14 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
-import { api, bodies, composer, conv, convList, createFakeCache, flush, msg, ONLINE, openConversation, page, signedIn, type FakeCache, desktopAccess } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-import { AttachmentView } from '../../src/renderer/features/chat/presentation/components/AttachmentView';
+import { api, bodies, composer, conv, convList, fakeDrafts, flush, msg, ONLINE, openConversation, page, signedIn, desktopAccess } from './chat-fixtures';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
+import { AttachmentView } from '../../src/renderer/features/chat/presentation/attachments/AttachmentView';
 import { useDraft } from '../../src/renderer/features/chat/presentation/hooks/useDraft';
 import { useScrollAnchor } from '../../src/renderer/features/chat/presentation/hooks/useScrollAnchor';
-import type { SearchHit } from '../../src/renderer/features/chat/adapters/search/search-core';
-
-const env = vi.hoisted(() => ({ cache: null as FakeCache | null, search: null as null | ((identity: string, query: string) => Promise<SearchHit[] | null>) }));
-
-vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({
-  openChatCache: () => (env.cache ? Promise.resolve(env.cache) : Promise.reject(new Error('no IndexedDB'))),
-}));
-
-vi.mock('../../src/renderer/features/chat/adapters/search/search-client', () => ({
-  createChatSearch: () => ({ search: (identity: string, query: string) => env.search!(identity, query), dispose: () => undefined }),
-}));
-
-let cache: FakeCache;
 
 beforeEach(() => {
   fakeDesktop.reset();
-  cache = createFakeCache();
-  env.cache = cache;
-  env.search = async () => [];
 });
 
 afterEach(() => {
@@ -47,7 +31,7 @@ describe('ChatPanel controls', () => {
   it('clicking a search hit opens its conversation', async () => {
     signedIn([conv(1), conv(7)]);
     api.chat.messages.mockResolvedValue(page([msg(4, { convId: 7, body: 'gặp nhé' })]));
-    env.search = async () => [{ convId: 7, seq: 4, sender: 'alice', body: 'gặp nhé', ts: 4 }];
+    api.chat.search.mockResolvedValue(ok({ hits: [{ convId: 7, seq: 4, sender: 'alice', body: 'gặp nhé', ts: 4 }] }));
     render(<ChatPanel access={desktopAccess()} />);
     await flush();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search messages' }), { target: { value: 'gap' } });
@@ -138,17 +122,18 @@ describe('AttachmentView', () => {
 describe('useDraft', () => {
   it('saves the draft 300 ms after typing stops, and flushes the last text on leaving', async () => {
     vi.useFakeTimers();
-    const { result, unmount } = renderHook(() => useDraft(cache, 'bob', 1));
+    fakeDrafts();
+    const { result, unmount } = renderHook(() => useDraft(desktopAccess().drafts, 1));
     await act(async () => undefined);
     act(() => result.current[1]('he'));
     act(() => result.current[1]('hello'));
     await act(() => vi.advanceTimersByTimeAsync(299));
-    expect(cache.saveDraft).not.toHaveBeenCalledWith('bob', 1, 'hello');
+    expect(api.chat.saveDraft).not.toHaveBeenCalledWith({ convId: 1, text: 'hello' });
     await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(cache.saveDraft).toHaveBeenCalledWith('bob', 1, 'hello');
+    expect(api.chat.saveDraft).toHaveBeenCalledWith({ convId: 1, text: 'hello' });
     act(() => result.current[1]('hello!'));
     unmount();
-    expect(cache.saveDraft).toHaveBeenLastCalledWith('bob', 1, 'hello!');
+    expect(api.chat.saveDraft).toHaveBeenLastCalledWith({ convId: 1, text: 'hello!' });
   });
 });
 

@@ -1,21 +1,11 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeDesktop } from '../helpers/fake-desktop';
-import { api, bodies, createFakeCache, flush, openConversation, page, range, signedIn, type FakeCache, desktopAccess } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-
-const env = vi.hoisted(() => ({ cache: null as FakeCache | null }));
-
-vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({
-  openChatCache: () => (env.cache ? Promise.resolve(env.cache) : Promise.reject(new Error('no IndexedDB'))),
-}));
-
-let cache: FakeCache;
+import { api, bodies, flush, openConversation, page, range, signedIn, desktopAccess } from './chat-fixtures';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 
 beforeEach(() => {
   fakeDesktop.reset();
-  cache = createFakeCache();
-  env.cache = cache;
 });
 
 afterEach(cleanup);
@@ -27,13 +17,13 @@ const changed = (convId: number, times = 1) =>
   });
 
 describe('Chat tab visibility (P3)', () => {
-  it('while the tab is hidden a change neither reloads, caches nor marks read; showing it catches up once', async () => {
+  it('while the tab is hidden a change neither reloads nor marks read; showing it catches up once', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page(range(1, 2)));
     const view = render(<ChatPanel access={desktopAccess()} visible />);
     await openConversation(1);
     await settle();
-    const counts = () => [api.chat.messages.mock.calls.length, vi.mocked(cache.putMessages).mock.calls.length, api.chat.markRead.mock.calls.length];
+    const counts = () => [api.chat.messages.mock.calls.length, api.chat.markRead.mock.calls.length];
     const before = counts();
 
     view.rerender(<ChatPanel access={desktopAccess()} visible={false} />);

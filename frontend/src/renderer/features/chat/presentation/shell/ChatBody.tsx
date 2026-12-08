@@ -1,17 +1,15 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { ChatStatus, Conversation, ConversationTitle } from '@shared/ipc/channels/chat';
+import type { ChatSearchHit, ChatStatus, Conversation, ConversationTitle } from '@shared/ipc/channels/chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { trailing } from '@renderer/lib/trailing';
-import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
-import { ConversationView } from './ConversationView';
+import { ConversationView } from '../thread/ConversationView';
 import { mergeRows, totalUnread } from '../utils/rail-rows';
 import { useConversationTitles } from '../hooks/useConversationTitles';
 import { useDesktopOnline } from '../hooks/useDesktopOnline';
 import { useOpenConvObserve } from '../hooks/useOpenConvObserve';
 import { usePresence } from '../hooks/usePresence';
-import { NewConversationDialog } from './NewConversationDialog';
-import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
-import { ConversationRail } from './ConversationRail';
+import { NewConversationDialog } from '../conversations/NewConversationDialog';
+import { ConversationRail } from '../conversations/ConversationRail';
 
 function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
@@ -44,11 +42,9 @@ function useConversations(access: DesktopRendererAccess, identity: string): Conv
   return conversations;
 }
 
-function useMessageSearch(access: DesktopRendererAccess, identity: string, query: string): SearchHit[] | null {
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const search = useMemo(() => access.search.create(), [access]);
-
-  useEffect(() => () => search.dispose(), [search]);
+/** Message search runs in the chat database; a newer query drops the answer to an older one. */
+function useMessageSearch(access: DesktopRendererAccess, query: string): ChatSearchHit[] | null {
+  const [hits, setHits] = useState<ChatSearchHit[] | null>(null);
 
   useEffect(() => {
     if (query.trim() === '') {
@@ -57,22 +53,24 @@ function useMessageSearch(access: DesktopRendererAccess, identity: string, query
     }
     let alive = true;
     const timer = setTimeout(() => {
-      void search.search(identity, query).then((result) => {
-        if (alive && result) setHits(result);
-      });
+      void access.chat.search({ query }).then(
+        (res) => {
+          if (alive && res.ok) setHits(res.data.hits);
+        },
+        () => undefined,
+      );
     }, 150);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [query, identity, search]);
+  }, [query, access]);
   return hits;
 }
 
 export interface ChatBodyProps {
   access: DesktopRendererAccess;
   identity: string;
-  cache: ChatCachePort | null;
   visible: boolean;
   sendBlockedBy?: string | undefined;
   /** The chat process's state: each open chat says "Waiting for network" and the like from it. */
@@ -81,12 +79,12 @@ export interface ChatBodyProps {
   onUnreadChange?(unread: number): void;
 }
 
-export const ChatBody = memo(function ChatBody({ access, identity, cache, visible, sendBlockedBy, connection, onUnreadChange }: ChatBodyProps) {
+export const ChatBody = memo(function ChatBody({ access, identity, visible, sendBlockedBy, connection, onUnreadChange }: ChatBodyProps) {
   const conversations = useConversations(access, identity);
   const [selected, setSelected] = useState<number | null>(null);
   useOpenConvObserve(selected);
   const [query, setQuery] = useState('');
-  const hits = useMessageSearch(access, identity, query);
+  const hits = useMessageSearch(access, query);
   const online = useDesktopOnline(access);
   const [titles, reloadTitles] = useConversationTitles(access.directory, identity, online);
   const [creating, setCreating] = useState(false);
@@ -114,7 +112,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
         onNew={() => setCreating(true)}
         creating={creating}
         presence={presence}
-        search={{ query, onQuery: setQuery, hits, emptyText: 'No cached message matches.' }}
+        search={{ query, onQuery: setQuery, hits, emptyText: 'No message matches.' }}
       />
       {selected === null ? (
         <div className="chat-pick">
@@ -129,7 +127,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, cache, visibl
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} cache={cache} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
       )}
       {creating && (
         <NewConversationDialog

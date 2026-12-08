@@ -1,7 +1,7 @@
 import { mergeReceipts, type ChatViewReceipts } from '@shared/domain/chat-view';
 import { CHAT_PAGE } from '@shared/limits';
-import type { ChatCachePort, DesktopChatAccess } from './chat-access';
-import { fromCache, mergeLatest, oldestSeq, PAGE, prependOlder, trimOldest, type ViewMessage } from './history-model';
+import type { DesktopChatAccess } from './chat-access';
+import { mergeLatest, oldestSeq, PAGE, prependOlder, trimOldest, type ViewMessage } from './history-model';
 
 /** A burst of changes (a catch-up delivers one per message) reloads the conversation once. */
 export const COALESCE_MS = 50;
@@ -19,8 +19,7 @@ export interface ConversationDeps {
   convId: number;
   history: DesktopChatAccess['history'];
   read: DesktopChatAccess['read'];
-  cache: Pick<ChatCachePort, 'recent' | 'putMessages'> | null;
-  /** Shown state to continue from when the same conversation is re-wired (for instance when the cache opens). */
+  /** Shown state to continue from when the same conversation is re-wired. */
   initial: ConversationState;
   visible: boolean;
   page: { visible(): boolean; onVisible(listener: () => void): () => void };
@@ -109,7 +108,6 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
     else if (hasMore === null || pageOnly) hasMore = hasMore === true || res.data.hasMore;
     dropShown();
     publish();
-    void deps.cache?.putMessages(identity, res.data.messages);
     if (!visible) stale = true;
     markReadIfSeen();
   };
@@ -125,13 +123,6 @@ export function createConversationCoordinator(deps: ConversationDeps): Conversat
     async load() {
       if (started || disposed) return;
       started = true;
-      // Paint from the cache first; the chat process's answer replaces it a moment later.
-      void deps.cache?.recent(identity, convId, PAGE).then((cached) => {
-        if (!disposed && cached.length > 0 && messages.length === 0) {
-          messages = cached.map(fromCache);
-          publish();
-        }
-      });
       const reload = deps.trailing(() => void fetchLatest(), COALESCE_MS);
       // The Chat tab stays mounted while another tab shows, and document visibility is per window: reloading,
       // caching and marking read there would be work for nobody and would mark unseen messages read.

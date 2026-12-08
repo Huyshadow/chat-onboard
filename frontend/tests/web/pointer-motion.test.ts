@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPointerMotion } from '../../src/renderer/features/chat/presentation/components/thread/pointer-motion';
+import { createPointerMotion } from '../../src/renderer/features/chat/presentation/thread/pointer-motion';
 
 /** A document that only records its pointermove listener, and a clock the test moves. */
 function setup() {
