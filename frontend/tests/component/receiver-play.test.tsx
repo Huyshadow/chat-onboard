@@ -6,7 +6,8 @@ import { ReactionRendererContext } from '../../src/renderer/features/chat/presen
 import { ReactChip } from '../../src/renderer/features/chat/presentation/reactions/components/ReactChip';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
-import { ReceiveBudgetContext, createReceiveBudget } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
+import { ReceiveBudgetContext } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
+import { createReceiveBudget } from '../../src/renderer/lib/reaction-anim/core/receive-budget';
 import { ScrollGateContext, StartPacerContext, createScrollGate, createStartPacer, type ScrollGate, type StartPacer } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';

@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 
-// When another member's tap may play on my pill (receiver plays, spec 5.6), on top of "seen" (use-pill-seen.ts) and the page's
-// share (receive-budget.ts). All values come from the reaction config (reaction-config.ts); REACTION_SCROLL_RULES=0 and
+// When another member's tap may play on my pill (receiver plays, spec 5.6), on top of "seen" (usePillSeen.ts) and the page's
+// share (lib/reaction-anim/core/receive-budget.ts). All values come from the reaction config (reaction-config.ts); REACTION_SCROLL_RULES=0 and
 // REACTION_ADAPTIVE_REST=0 turn them off for an A/B run.
 //
 //   9b  scroll gate   no new play while the thread scrolls at SPEED_LIMIT px/s or faster; plays may start SETTLE ms after the last

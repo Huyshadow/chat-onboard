@@ -24,7 +24,7 @@ const thorvgMain = (opts: RendererOptions) =>
  * see `ReactionRenderer`. A kind that is not registered, or whose maker throws, gives `StaticRenderer`.
  *
  * The page entry makes one with the startup config (web: /api/config; desktop: the preload) and the harness flag, and
- * hands it to the components (presentation/reactions/renderer-context.tsx); nothing reads a global.
+ * hands it to the components (presentation/reactions/renderer-context.tsx, lib/reaction-anim/page-wiring.ts); nothing reads a global.
  */
 export class ReactionRendererFactory {
   static readonly DEFAULT: RendererKind = 'thorvg-worker';

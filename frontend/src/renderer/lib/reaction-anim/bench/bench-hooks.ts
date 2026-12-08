@@ -10,7 +10,7 @@ export interface ReactionBench {
   events: Record<string, unknown>[];
   /** cached-blit-shared's frame cache stats; null for other kinds. */
   cache(): unknown;
-  /** The page's received-play share: played, dropped, peak at once (receive-budget.ts); null until a received tap asked. */
+  /** The page's received-play share: played, dropped, peak at once (core/receive-budget.ts); null until a received tap asked. */
   receive?(): unknown;
   /** The renderer's own counts: plays now, refused, failed and, for a worker renderer, its pool now and at its largest. */
   renderer?(): unknown;
