@@ -173,7 +173,7 @@ describe('page view = DB set + overlay', () => {
     expect(t.reacts.view(theirs(3), db(['alice', 'heart', 1], ['bob', 'heart', 1]), 6)?.pending).toBe(false);
   });
 
-  it('an ACK read that never comes is not drawn for ever', async () => {
+  it('an ACKed tap stays drawn while the store has not read its seq (a pull that keeps failing), and goes when it has', async () => {
     const t = setup();
     await ready(t);
     t.reacts.tap(theirs(3), heart);
@@ -181,8 +181,9 @@ describe('page view = DB set + overlay', () => {
     t.reacts.event({ type: 'ack', ack: okAck(['r1'], 6) });
     await tick();
     expect(t.reacts.view(theirs(3), db(), 5)?.pending).toBe(true);
-    t.clock.advance(6_000);
-    expect(t.reacts.view(theirs(3), db(), 5)?.pending).toBe(false);
+    t.clock.advance(60_000);
+    expect(t.reacts.view(theirs(3), db(), 5)?.pending).toBe(true);
+    expect(t.reacts.view(theirs(3), db(), 6)?.pending).toBe(false);
   });
 
   it('a rejected op removes the +1: the screen is the DB set again, and it is never sent again', async () => {
