@@ -2,7 +2,7 @@
 // renderer, for benchmarking) are classes behind the same interface, made by a `ReactionRendererFactory`, so a
 // renderer can be swapped without touching the components.
 
-import type { RendererKind } from '@shared/reaction-config';
+import type { RendererKind, WorkerClock } from '@shared/reaction-config';
 
 export type { RendererKind };
 export type AnimSize = 'small' | 'big';
@@ -74,4 +74,6 @@ export interface RendererOptions {
   maxWorkers?: number;
   /** The load/bench harness (window.__REACTION_LOAD_E2E__, read by the page entry): main-thread renderers record each frame's time in `PlayResult.frameTimes`. */
   harness?: boolean;
+  /** REACTION_WORKER_CLOCK: what paces a worker play's frames (worker renderers only). */
+  workerClock?: WorkerClock;
 }

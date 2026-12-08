@@ -35,6 +35,9 @@ export interface LottiePlayerDeps {
   maxLoaded?: number;
   /** Harness only (thorvg-main): send when each frame was drawn in `ended.frame_times`. */
   recordFrames?: boolean;
+  /** The worker's requestAnimationFrame: plays with `clock: 'raf'` draw on display frames instead of a timer. */
+  raf?(callback: () => void): number;
+  cancelRaf?(handle: number): void;
 }
 
 /**
@@ -46,6 +49,8 @@ const MAX_LOADED = 24;
 /** The files are 60 fps; draw every frame (the product floor is 50 fps, so halving is not an option). */
 const FPS = 60;
 const FRAME_MS = 1000 / FPS;
+/** How early a display frame may come and still draw the next 60 fps frame: vsync jitters by a millisecond or two around 16.7 ms. */
+const RAF_EARLY_MS = 4;
 
 /**
  * One clip loaded at one pixel size, on its own canvas. Loading costs far more than a frame (ThorVG, 7 Dec: 4-11 ms for a hover
@@ -71,7 +76,10 @@ interface Play {
   ctx: CopyTarget | null;
   width: number;
   height: number;
-  timer: ReturnType<typeof setTimeout> | undefined;
+  /** Cancels the pending tick (timer or frame request). */
+  cancel: (() => void) | undefined;
+  /** Ticks on the worker's display frames (REACTION_WORKER_CLOCK=raf) rather than a timer. */
+  raf: boolean;
   frames: number;
   /** When the first frame was drawn: `ms` in `ended` counts from here. */
   firstAt: number | null;
@@ -159,7 +167,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
 
   const drop = (p: Play) => {
     plays.delete(p.id);
-    clearTimeout(p.timer);
+    p.cancel?.();
     if (p.loaded) p.loaded.users -= 1;
     p.loaded = null;
     trim();
@@ -188,11 +196,26 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     deps.post({ type: 'failed', id: p.id, reason: error instanceof Error ? error.message : String(error) });
   };
 
+  // The next tick: a timer aimed at `at`, or the next display frame (whose tick skips itself until `at` is near).
+  const schedule = (p: Play, at: number) => {
+    if (p.raf && deps.raf && deps.cancelRaf) {
+      const cancelRaf = deps.cancelRaf;
+      const handle = deps.raf(() => tick(p));
+      p.cancel = () => cancelRaf(handle);
+    } else {
+      const timer = setTimeout(() => tick(p), Math.max(0, at - deps.now()));
+      p.cancel = () => clearTimeout(timer);
+    }
+  };
+
   // Self-driven loop: the frame shown follows elapsed time at the file's own rate, drawn at most 60 times a second.
   const tick = (p: Play) => {
+    p.cancel = undefined;
     if (plays.get(p.id) !== p || !p.anim || p.pausedAt !== null) return;
     try {
       const t = deps.now();
+      // A display faster than 60 Hz (raf clock): a frame that comes well before the next 60 fps slot draws nothing.
+      if (p.firstAt !== null && t < p.firstAt + p.frames * FRAME_MS - RAF_EARLY_MS) return schedule(p, t);
       p.firstAt ??= t;
       const last = Math.max(0, p.anim.totalFrames - 1);
       const rate = p.anim.duration > 0 ? p.anim.totalFrames / p.anim.duration : 60;
@@ -214,7 +237,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
         // The next drawn frame is frame 0 of the next pass.
         p.cycleAt = next;
       }
-      p.timer = setTimeout(() => tick(p), Math.max(0, next - deps.now()));
+      schedule(p, next);
     } catch (error) {
       fail(p, error);
     }
@@ -223,7 +246,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
   const play = async (msg: Extract<WorkerRequest, { type: 'play' }>) => {
     const old = plays.get(msg.id);
     if (old) drop(old);
-    const p: Play = { id: msg.id, loop: msg.loop, anim: null, loaded: null, ctx: null, width: msg.width, height: msg.height, timer: undefined, frames: 0,
+    const p: Play = { id: msg.id, loop: msg.loop, anim: null, loaded: null, ctx: null, width: msg.width, height: msg.height, cancel: undefined, raf: msg.clock === 'raf', frames: 0,
       firstAt: null, cycleAt: 0, drawMs: 0, lastTickAt: null, maxGapMs: 0, pausedAt: null, frameTimes: deps.recordFrames ? [] : null };
     plays.set(msg.id, p);
     try {
@@ -267,8 +290,8 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
   const pause = (p: Play) => {
     if (p.pausedAt !== null) return;
     p.pausedAt = deps.now();
-    clearTimeout(p.timer);
-    p.timer = undefined;
+    p.cancel?.();
+    p.cancel = undefined;
   };
   const resume = (p: Play) => {
     if (p.pausedAt === null) return;

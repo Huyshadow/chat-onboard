@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from '@playwright/test';
-import { perfSamplesInFile, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
+import { perfSamplesInFile, sliceTimesByThread, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
 import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId } from './live';
 import { afterFlingTimeline, captureShots, drive, noiseMode, runBenchNoise, scrollSummary, setupConversation, stormTargetsOnScreen, type Scenario } from './bench/drive';
 import { readInputs, sampleMemory, startTrace } from './bench/probes';
@@ -105,11 +105,13 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     mkdirSync(dir, { recursive: true });
     // After the window and after every reading: the screenshots cannot touch the numbers.
     const shots = await captureShots(page, msg(), dir);
+    // BENCH_TRACE_THREADS=1: where each named thread's time went, by slice name (not nested-aware: a parent and its children both count).
+    if (process.env.BENCH_TRACE_THREADS === '1' && traced) writeFileSync(path.join(dir, 'thread-slices.json'), JSON.stringify(sliceTimesByThread(traced.events), null, 1));
     writeFileSync(path.join(dir, 'raw-plays.json'), JSON.stringify(raw.plays.map((p) => ({ ...p, result: { ...p.result, frameTimes: undefined } }))));
     write({
       status: 'ok', startedAt, durationMs: Date.now() - startedAt, measures, missing,
       shots,
-      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu, receivePlay: process.env.REACTION_RECEIVE_PLAY ?? 'trailing', receiveLimit: process.env.REACTION_RECEIVE_LIMIT ?? '1', workersMax: process.env.REACTION_WORKERS_MAX ?? '4', receiveCooldownMs: process.env.REACTION_RECEIVE_COOLDOWN_MS ?? '2000', scrollRules: process.env.REACTION_SCROLL_RULES ?? '1', adaptiveRest: process.env.REACTION_ADAPTIVE_REST ?? '1', countBump: process.env.REACTION_COUNT_BUMP ?? '1', startStaggerMs: process.env.REACTION_START_STAGGER_MS ?? '80' },
+      conditions: { noise: noiseMode(), cpuThrottle: throttle, gpu, receivePlay: process.env.REACTION_RECEIVE_PLAY ?? 'trailing', receiveLimit: process.env.REACTION_RECEIVE_LIMIT ?? '1', workersMax: process.env.REACTION_WORKERS_MAX ?? '4', receiveCooldownMs: process.env.REACTION_RECEIVE_COOLDOWN_MS ?? '2000', scrollRules: process.env.REACTION_SCROLL_RULES ?? '1', adaptiveRest: process.env.REACTION_ADAPTIVE_REST ?? '1', countBump: process.env.REACTION_COUNT_BUMP ?? '1', startStaggerMs: process.env.REACTION_START_STAGGER_MS ?? '80', workerClock: process.env.REACTION_WORKER_CLOCK ?? 'raf' },
       // storm: the page's received plays (receive-budget.ts): started, dropped (share full), the most at once.
       receive: bench.receive,
       // The renderer's pool: workers now and at its largest (REACTION_WORKERS_MAX above REACTION_WORKERS grows it under load).

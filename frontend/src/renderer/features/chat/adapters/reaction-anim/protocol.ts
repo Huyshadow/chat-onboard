@@ -1,10 +1,17 @@
 import { z } from 'zod/mini';
+import type { WorkerClock } from '@shared/reaction-config';
 
 // Page ↔ animation worker messages. Requests are built by the page itself, so they are plain types; replies
 // cross back from the worker and are parsed, as the search worker's are.
 
-/** Draw `src` on the transferred canvas (thorvg-main: the page's own canvas). `width`/`height` are pixels (CSS size × dpr). */
-export type PlayMsg = { type: 'play'; id: number; canvas: OffscreenCanvas | HTMLCanvasElement; src: string; width: number; height: number; dpr: number; loop: boolean };
+/**
+ * Draw `src` on the transferred canvas (thorvg-main: the page's own canvas). `width`/`height` are pixels (CSS size × dpr).
+ * `clock`: what paces the frames, the worker's requestAnimationFrame or a timer (REACTION_WORKER_CLOCK); no clock = timer.
+ */
+export type PlayMsg = {
+  type: 'play'; id: number; canvas: OffscreenCanvas | HTMLCanvasElement; src: string; width: number; height: number; dpr: number; loop: boolean;
+  clock?: WorkerClock;
+};
 /** The interaction policy: draw nothing for play `id` until `resume`; the clip then continues where it paused. */
 export type PauseMsg = { type: 'pause' | 'resume'; id: number };
 /** Drop play `id`; the worker answers nothing more for it. */

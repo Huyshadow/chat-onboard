@@ -25,12 +25,28 @@ const KIND_OF: Record<string, ThreadKind> = {
   VizCompositorThread: 'gpu',
   CrGpuMain: 'gpu',
 };
-// The scheduler's top-level task: everything else a thread does is nested inside one.
-const TOP_LEVEL = new Set(['RunTask', 'ThreadControllerImpl::RunTask']);
-
 const overlap = (e: TraceEvent, w: Window) => Math.max(0, Math.min((e.ts ?? 0) + (e.dur ?? 0), w.to) - Math.max(e.ts ?? 0, w.from));
 
-/** Busy time of the renderer main thread, all dedicated workers and the GPU/compositor threads, in ms per second of `w`. */
+/** Debug view of a trace: per named thread, the total ms of each complete-slice name, largest first (top 25). */
+export function sliceTimesByThread(events: TraceEvent[]): Record<string, [string, number][]> {
+  const names = new Map<string, string>();
+  for (const e of events) if (e.ph === 'M' && e.name === 'thread_name') names.set(`${e.pid}:${e.tid}`, `${String(e.args?.name ?? '')} ${e.pid}:${e.tid}`);
+  const byThread = new Map<string, Map<string, number>>();
+  for (const e of events) {
+    const thread = names.get(`${e.pid}:${e.tid}`);
+    if (e.ph !== 'X' || !thread || !/Worker|CrRendererMain|Viz|Gpu/.test(thread)) continue;
+    const m = byThread.get(thread) ?? new Map<string, number>();
+    m.set(e.name, (m.get(e.name) ?? 0) + (e.dur ?? 0) / 1000);
+    byThread.set(thread, m);
+  }
+  return Object.fromEntries([...byThread].map(([t, m]) => [t, [...m].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([n, ms]) => [n, Math.round(ms)] as [string, number])]));
+}
+
+/**
+ * Busy time of the renderer main thread, all dedicated workers and the GPU/compositor threads, in ms per second of `w`: the
+ * union of every complete slice on the thread (minus `benchmark` markers). Not only the scheduler's RunTask: a worker's requestAnimationFrame callbacks run
+ * under a top-level FireAnimationFrame (and the canvas flush after it), outside any RunTask (desktop trace, 8 Dec).
+ */
 export function busyByThread(events: TraceEvent[], w: Window): { mainMsPerS: number | null; workerMsPerS: number | null; gpuMsPerS: number | null } {
   const kinds = new Map<string, ThreadKind>();
   for (const e of events) {
@@ -39,11 +55,28 @@ export function busyByThread(events: TraceEvent[], w: Window): { mainMsPerS: num
     if (kind) kinds.set(`${e.pid}:${e.tid}`, kind);
   }
   const seen = new Set<ThreadKind>(kinds.values());
-  const busyUs: Record<ThreadKind, number> = { main: 0, worker: 0, gpu: 0 };
+  const slices = new Map<string, TraceEvent[]>();
   for (const e of events) {
-    if (e.ph !== 'X' || !TOP_LEVEL.has(e.name)) continue;
-    const kind = kinds.get(`${e.pid}:${e.tid}`);
-    if (kind) busyUs[kind] += overlap(e, w);
+    // `benchmark` slices (PipelineReporter) span a frame's whole life, not work on the thread.
+    if (e.ph !== 'X' || e.ts === undefined || !kinds.has(`${e.pid}:${e.tid}`) || e.cat?.split(',').includes('benchmark')) continue;
+    const key = `${e.pid}:${e.tid}`;
+    const list = slices.get(key) ?? [];
+    list.push(e);
+    slices.set(key, list);
+  }
+  const busyUs: Record<ThreadKind, number> = { main: 0, worker: 0, gpu: 0 };
+  for (const [key, list] of slices) {
+    list.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+    // Nested and back-to-back slices merge into one busy stretch, so a parent and its children count once.
+    let from = -Infinity;
+    let to = -Infinity;
+    const flush = () => { if (to > from) busyUs[kinds.get(key)!] += overlap({ ph: 'X', name: '', pid: 0, tid: 0, ts: from, dur: to - from }, w); };
+    for (const e of list) {
+      const start = e.ts ?? 0;
+      const end = start + (e.dur ?? 0);
+      if (start > to) { flush(); from = start; to = end; } else to = Math.max(to, end);
+    }
+    flush();
   }
   const seconds = (w.to - w.from) / 1e6;
   const rate = (k: ThreadKind) => (seen.has(k) && seconds > 0 ? Math.round((busyUs[k] / 1000 / seconds) * 10) / 10 : null);

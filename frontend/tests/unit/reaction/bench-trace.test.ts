@@ -8,8 +8,16 @@ const trace = JSON.parse(readFileSync(path.join(__dirname, 'fixtures/trace-small
 const WINDOW = { from: 0, to: 2_000_000 };
 
 describe('busyByThread', () => {
-  it('sums top-level RunTask per thread kind over the window, in ms per second', () => {
+  it('sums each thread kind\'s busy time over the window, in ms per second', () => {
     expect(busyByThread(trace.traceEvents, WINDOW)).toEqual({ mainMsPerS: 150, workerMsPerS: 300, gpuMsPerS: 20 });
+  });
+
+  it('counts work outside RunTask (worker rAF: FireAnimationFrame) and nested slices once', () => {
+    const meta = { ph: 'M', name: 'thread_name', pid: 1, tid: 9, args: { name: 'DedicatedWorker thread' } };
+    const x = (name: string, ts: number, dur: number) => ({ ph: 'X', name, pid: 1, tid: 9, ts, dur });
+    const events = [meta, x('FireAnimationFrame', 0, 100_000), x('FunctionCall', 10_000, 50_000), x('GpuChannelHost::VerifyFlush', 100_000, 20_000),
+      x('ThreadControllerImpl::RunTask', 500_000, 30_000)];
+    expect(busyByThread(events, { from: 0, to: 1_000_000 }).workerMsPerS).toBe(150);
   });
 
   it('a trace without a GPU thread gives null (missing), not 0', () => {

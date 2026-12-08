@@ -12,6 +12,8 @@ const player = createLottiePlayer({
   fetch: (src) => fetch(src),
   post: (reply, transfer) => self.postMessage(reply, { transfer: transfer ?? [] }),
   now: () => performance.now(),
+  raf: (callback) => self.requestAnimationFrame(callback),
+  cancelRaf: (handle) => self.cancelAnimationFrame(handle),
 });
 
 self.onmessage = (event: MessageEvent<unknown>) => player.handle(event.data);

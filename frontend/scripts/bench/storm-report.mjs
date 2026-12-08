@@ -17,6 +17,7 @@ const out = path.resolve(args.includes('--out') ? args[args.indexOf('--out') + 1
 const COMPARES = {
   rules: { title: 'Receive rules', before: '#277 rules', after: 'New rules' },
   stagger: { title: 'Start stagger', before: 'All at once', after: '80 ms apart' },
+  clock: { title: 'Worker clock', before: '60 fps timer', after: 'Worker rAF' },
   receive: { title: 'Receive strategy', before: 'Restart, no share', after: 'Trailing + share' },
   cooldown: { title: 'Cooldown', before: 'No rest', after: '2 s rest' },
   workers: { title: 'Worker pool', before: 'Pool 2', after: 'Pool 2 → 4' },

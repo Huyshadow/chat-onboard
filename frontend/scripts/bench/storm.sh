@@ -18,6 +18,9 @@
 #                                             REACTION_COUNT_BUMP); both thorvg-worker, pool 2 -> 4; results in .run/bench/storm-rules
 #   STORM_COMPARE=stagger                     before = every held-back play starts at once (REACTION_START_STAGGER_MS=0), after = 80 ms
 #                                             apart; both with the defaults otherwise; results in .run/bench/storm-stagger
+#   STORM_COMPARE=clock                       before = worker plays paced by a 60 fps timer (REACTION_WORKER_CLOCK=timeout), after =
+#                                             the worker's requestAnimationFrame (raf); both with the defaults otherwise; results in
+#                                             .run/bench/storm-clock
 #   STORM_NOISE=storm|heavy                   storm (default) = the reaction flood on the viewer's own messages; heavy = the message
 #                                             storm (new messages followed at the bottom, reactions on them, two other busy chats);
 #                                             a heavy run's results go in .run/bench/<dir>-heavy
@@ -68,13 +71,16 @@ export OKR_CLIENT=$client
 if [ "$client" = web ] && [ "${STORM_WEB_HEADED:-1}" = 1 ]; then export HEADED=1; else unset HEADED; fi
   for side in ${STORM_SIDES:-before after}; do
     # The receive rules of this branch are on unless a side turns them off (the default modes measure other things with them on).
-    export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1 REACTION_START_STAGGER_MS=80
+    export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1 REACTION_START_STAGGER_MS=80 REACTION_WORKER_CLOCK=raf
     if [ "$compare" = rules ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
       if [ "$side" = before ]; then export REACTION_SCROLL_RULES=0 REACTION_ADAPTIVE_REST=0 REACTION_COUNT_BUMP=0; fi
     elif [ "$compare" = stagger ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
       if [ "$side" = before ]; then export REACTION_START_STAGGER_MS=0; fi
+    elif [ "$compare" = clock ]; then
+      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
+      if [ "$side" = before ]; then export REACTION_WORKER_CLOCK=timeout; fi
     elif [ "$compare" = workers ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=0 REACTION_WORKERS=2
       if [ "$side" = before ]; then export REACTION_WORKERS_MAX=2; else export REACTION_WORKERS_MAX=4; fi

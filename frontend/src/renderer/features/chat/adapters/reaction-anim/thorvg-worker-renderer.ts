@@ -1,4 +1,5 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
+import type { WorkerClock } from '@shared/reaction-config';
 import { MAX_REACT_STILL_BYTES } from '@shared/limits';
 import type { WorkerPort } from './in-page-port';
 import { WorkerReply, type WorkerRequest } from './protocol';
@@ -96,6 +97,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   private readonly reducedMotion: () => boolean;
   private readonly dpr: () => number;
   private readonly log: (event: string, f?: object) => void;
+  private readonly clock: WorkerClock;
   private readonly pool: (WorkerPort | null)[];
   /** The fixed part of the pool; slots above it are added under load and stopped when idle. */
   private readonly minPool: number;
@@ -118,6 +120,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     this.reducedMotion = opts.reducedMotion ?? (() => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
     this.dpr = opts.dpr ?? (() => globalThis.devicePixelRatio || 1);
     this.log = opts.log ?? ((event, f) => console.warn(event, f));
+    this.clock = opts.workerClock ?? 'raf';
     this.minPool = Math.max(1, opts.poolSize ?? 2);
     this.maxPool = Math.max(this.minPool, opts.maxWorkers ?? this.minPool);
     this.pool = new Array<WorkerPort | null>(this.minPool).fill(null);
@@ -154,10 +157,10 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
       const src = new URL(r.src, location.href).href;
       // A *-main kind runs its player in the page (in-page-port.ts): the canvas is handed over as is, not transferred.
       if (this.kind.endsWith('-main')) {
-        worker.postMessage({ type: 'play', id, canvas, src, width, height, dpr, loop: r.loop } satisfies WorkerRequest);
+        worker.postMessage({ type: 'play', id, canvas, src, width, height, dpr, loop: r.loop, clock: this.clock } satisfies WorkerRequest);
       } else {
         const offscreen = canvas.transferControlToOffscreen();
-        worker.postMessage({ type: 'play', id, canvas: offscreen, src, width, height, dpr, loop: r.loop } satisfies WorkerRequest, [offscreen]);
+        worker.postMessage({ type: 'play', id, canvas: offscreen, src, width, height, dpr, loop: r.loop, clock: this.clock } satisfies WorkerRequest, [offscreen]);
       }
     } catch {
       // A canvas that was already transferred, or a worker that cannot take it: no animation, the static image stays.
