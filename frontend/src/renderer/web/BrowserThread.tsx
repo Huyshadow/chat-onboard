@@ -3,14 +3,14 @@ import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
 import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
 import type { PageReacts } from '../features/chat/application/page-reacts';
-import { CustomReactControls } from '../features/chat/presentation/components/CustomReactControls';
-import type { CustomReactSubmit } from '../features/chat/presentation/components/CustomReactDialog';
-import { ReactStillUrl } from '../features/chat/presentation/components/ReactIcon';
-import { ComposerView } from '../features/chat/presentation/components/thread/ComposerView';
-import { LoadOlder } from '../features/chat/presentation/components/thread/LoadOlder';
-import { MessageList } from '../features/chat/presentation/components/thread/MessageList';
-import type { RowActions } from '../features/chat/presentation/components/thread/MessageRow';
-import { ThreadHeader } from '../features/chat/presentation/components/thread/ThreadHeader';
+import { CustomReactControls } from '../features/chat/presentation/reactions/components/CustomReactControls';
+import type { CustomReactSubmit } from '../features/chat/presentation/reactions/components/CustomReactDialog';
+import { ReactStillUrl } from '../features/chat/presentation/reactions/components/ReactIcon';
+import { ComposerView } from '../features/chat/presentation/composer/ComposerView';
+import { LoadOlder } from '../features/chat/presentation/thread/LoadOlder';
+import { MessageList } from '../features/chat/presentation/thread/MessageList';
+import type { RowActions } from '../features/chat/presentation/thread/MessageRow';
+import { ThreadHeader } from '../features/chat/presentation/thread/ThreadHeader';
 import { useReactEpoch } from '../features/chat/presentation/hooks/useReactView';
 import { useScrollAnchor } from '../features/chat/presentation/hooks/useScrollAnchor';
 import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';
@@ -18,8 +18,8 @@ import { webMediaUrl } from '../features/chat/presentation/utils/attachment-disp
 import { fromChatViewMessage, keepUnchanged, type ThreadMessage } from '../features/chat/presentation/utils/thread-message';
 import { chatMessageFor } from '../features/chat/presentation/utils/ui-copy';
 import { chatBanner, connectionOf, type Toast } from '../features/chat/presentation/utils/send-status';
-import { NetworkBanner } from '../features/chat/presentation/components/NetworkBanner';
-import { Toasts } from '../features/chat/presentation/components/Toasts';
+import { NetworkBanner } from '../features/chat/presentation/thread/NetworkBanner';
+import { Toasts } from '../features/chat/presentation/thread/Toasts';
 
 export interface ThreadControls {
   draft: string;

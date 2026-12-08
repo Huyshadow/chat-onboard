@@ -3,15 +3,15 @@ import type { ChatStatus, Conversation, ConversationTitle } from '@shared/ipc/ch
 import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
 import { trailing } from '@renderer/lib/trailing';
 import type { ChatCachePort } from '@renderer/features/chat/application/chat-access';
-import { ConversationView } from './ConversationView';
+import { ConversationView } from '../thread/ConversationView';
 import { mergeRows, totalUnread } from '../utils/rail-rows';
 import { useConversationTitles } from '../hooks/useConversationTitles';
 import { useDesktopOnline } from '../hooks/useDesktopOnline';
 import { useOpenConvObserve } from '../hooks/useOpenConvObserve';
 import { usePresence } from '../hooks/usePresence';
-import { NewConversationDialog } from './NewConversationDialog';
+import { NewConversationDialog } from '../conversations/NewConversationDialog';
 import type { SearchHit } from '@renderer/features/chat/adapters/search/search-core';
-import { ConversationRail } from './ConversationRail';
+import { ConversationRail } from '../conversations/ConversationRail';
 
 function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
   const [conversations, setConversations] = useState<Conversation[] | null>(null);

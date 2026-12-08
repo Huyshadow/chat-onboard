@@ -4,7 +4,7 @@ import type { ChatViewMessage, ChatViewReacts, ChatViewSnapshot } from '../../sr
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
-import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/components/FramePicker';
+import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.

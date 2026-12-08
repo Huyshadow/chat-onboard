@@ -2,8 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../utils/model';
 import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from '../utils/rail-rows';
 import { useChatListObserve } from '../hooks/useChatListObserve';
-import { LoadingState } from './LoadingState';
-import { ReactIcon } from './ReactIcon';
+import { LoadingState } from '../shell/LoadingState';
+import { ReactIcon } from '../reactions/components/ReactIcon';
 
 export type { RailHit };
 

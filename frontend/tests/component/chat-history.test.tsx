@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop } from '../helpers/fake-desktop';
 import { api, bodies, createFakeCache, deferred, openConversation, page, range, rows, signedIn, toCached, type FakeCache, desktopAccess } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 
 const env = vi.hoisted(() => ({ cache: null as FakeCache | null }));
 

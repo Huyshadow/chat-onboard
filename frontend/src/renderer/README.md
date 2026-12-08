@@ -6,7 +6,9 @@
 | --- | --- |
 | `app/` | Desktop app shell and shared web/desktop theme |
 | `web/` | Browser page and entry point; imports the shared theme and chat styles |
-| `features/chat/presentation/components/` | Chat UI; shared visual classes also used by the browser |
+| `features/chat/presentation/{shell,conversations,thread,composer,attachments}/` | Chat UI by screen area, each component with its stylesheet: `shell/` (panel, app rail, login, loading, error, theme menu), `conversations/` (conversation list, new chat), `thread/` (conversation view, header, message list and rows, banners), `composer/`, `attachments/` |
+| `features/chat/presentation/reactions/` | Reaction UI in `components/` (pill, who-reacted dialog, picker, icons, Lottie, custom reacts) and its page wiring (renderer and factory context, receive budget and rules, bench hooks) |
+| `features/chat/presentation/shared/` | `shared.css`: visual classes every area and the browser use |
 | `features/chat/application/` | Plain asynchronous data policy: history, drafts and browser polling coordinators, their ports (`chat-access.ts`) and pure history rules. No React, DOM, desktop global, IndexedDB or IPC schema |
 | `features/chat/presentation/hooks/` | React bindings: state, visibility and scroll refs around the coordinators |
 | `features/chat/adapters/cache/` | IndexedDB cache and its schemas |
@@ -15,14 +17,14 @@
 | `features/chat/presentation/utils/` | Message model, UI copy, attachment display and scroll calculations |
 | `lib/` | Renderer utilities used across features. `main.tsx` and `web/main.tsx` are the composition roots |
 
-Desktop reading order: `app/App.tsx` → `features/chat/presentation/components/ChatPanel.tsx`
-→ `ChatBody.tsx` → `ConversationView.tsx` → `thread/MessageRow.tsx` and `Composer.tsx`.
+Desktop reading order: `app/App.tsx` → `features/chat/presentation/shell/ChatPanel.tsx`
+→ `shell/ChatBody.tsx` → `thread/ConversationView.tsx` → `thread/MessageRow.tsx` and `composer/Composer.tsx`.
 Each component imports the hooks and helpers it uses directly. Both entry points import `styles.css`,
 which loads `app/theme.css` and then one stylesheet per area, in this order (it is the only place they are imported, so
-the cascade is the same in both apps): `components/shared.css` (metadata line, avatar and sender hues, text actions,
-platform tag), `shell.css` (grid, account header, theme menu, pane switching), `rail.css` (conversation list),
-`thread/thread.css`, `attachment.css`, `thread/composer.css`, `new-chat.css`, `loading.css`, `login.css`,
-`error-screen.css`, `web/tab-notice.css`, `presence.css`. A rule's narrow- and medium-window media queries live in its area's file. Make a
+the cascade is the same in both apps): `shared/shared.css` (metadata line, avatar and sender hues, text actions,
+platform tag), `shell/shell.css` (grid, account header, theme menu, pane switching), `shell/app-rail.css`, `conversations/rail.css` (conversation list),
+`thread/thread.css`, `attachments/attachment.css`, `composer/composer.css`, `thread/chat-status.css`, `conversations/new-chat.css`, `shell/loading.css`, `shell/login.css`,
+`shell/error-screen.css`, `web/tab-notice.css`, `thread/presence.css`. A rule's narrow- and medium-window media queries live in its area's file. Make a
 visual change in the file of the area it changes so browser and desktop stay aligned.
 
 Tokens live in `app/theme.css` and use the ZaUI names the design canvas uses (`--background`, `--surface`, `--surface-pressed`,

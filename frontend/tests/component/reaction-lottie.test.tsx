@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
 import { StaticRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
-import { ReactionLottie, type ReactionLottieProps } from '../../src/renderer/features/chat/presentation/components/ReactionLottie';
+import { ReactionLottie, type ReactionLottieProps } from '../../src/renderer/features/chat/presentation/reactions/components/ReactionLottie';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));

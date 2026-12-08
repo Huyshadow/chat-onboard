@@ -3,7 +3,7 @@ import type { WebAuthApi } from '../features/chat/adapters/web/auth-api';
 import type { BrowserChatAccess } from '../features/chat/application/chat-access';
 import type { BrowserAction } from '../features/chat/application/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory-port';
-import { ChatShell } from '../features/chat/presentation/components/ChatShell';
+import { ChatShell } from '../features/chat/presentation/shell/ChatShell';
 import { useBrowserChat } from '../features/chat/presentation/hooks/useBrowserChat';
 import { useWebSession } from '../features/chat/presentation/hooks/useWebSession';
 import { statusTone } from '../features/chat/presentation/utils/model';

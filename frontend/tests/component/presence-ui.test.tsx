@@ -2,9 +2,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop, ok as desktopOk } from '../helpers/fake-desktop';
 import { api, conv, desktopAccess, flush, signedIn } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-import { ConversationRail } from '../../src/renderer/features/chat/presentation/components/ConversationRail';
-import { PresenceLabel } from '../../src/renderer/features/chat/presentation/components/PresenceLabel';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
+import { ConversationRail } from '../../src/renderer/features/chat/presentation/conversations/ConversationRail';
+import { PresenceLabel } from '../../src/renderer/features/chat/presentation/thread/PresenceLabel';
 import type { RailRow } from '../../src/renderer/features/chat/presentation/utils/rail-rows';
 import { WebChat } from '../../src/renderer/web/WebChat';
 import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';

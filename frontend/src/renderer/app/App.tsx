@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ChatPanel } from '../features/chat/presentation/components/ChatPanel';
+import { ChatPanel } from '../features/chat/presentation/shell/ChatPanel';
 import type { DesktopRendererAccess } from '../features/chat/adapters/desktop/desktop-chat-access';
 import { readyReporter } from '../lib/perf';
 

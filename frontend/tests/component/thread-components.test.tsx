@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ComposerView } from '../../src/renderer/features/chat/presentation/components/thread/ComposerView';
-import { MessageList } from '../../src/renderer/features/chat/presentation/components/thread/MessageList';
-import { ThreadHeader } from '../../src/renderer/features/chat/presentation/components/thread/ThreadHeader';
+import { ComposerView } from '../../src/renderer/features/chat/presentation/composer/ComposerView';
+import { MessageList } from '../../src/renderer/features/chat/presentation/thread/MessageList';
+import { ThreadHeader } from '../../src/renderer/features/chat/presentation/thread/ThreadHeader';
 import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
 
 afterEach(cleanup);

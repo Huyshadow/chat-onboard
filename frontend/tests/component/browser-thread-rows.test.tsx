@@ -5,9 +5,9 @@ import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/
 
 // Counts each row's renders and mounts, keyed by seq, around the real MessageRow.
 const rowsSeen = vi.hoisted(() => ({ renders: new Map<number, number>(), mounts: new Map<number, number>() }));
-vi.mock('../../src/renderer/features/chat/presentation/components/thread/MessageRow', async (orig) => {
+vi.mock('../../src/renderer/features/chat/presentation/thread/MessageRow', async (orig) => {
   const React = await import('react');
-  const mod = await orig<typeof import('../../src/renderer/features/chat/presentation/components/thread/MessageRow')>();
+  const mod = await orig<typeof import('../../src/renderer/features/chat/presentation/thread/MessageRow')>();
   type Props = Parameters<typeof mod.MessageRow>[0];
   const Inner = (mod.MessageRow as unknown as { type: (p: Props) => React.ReactNode }).type;
   const Counted = React.memo(function Counted(p: Props) {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewReacts } from '../../src/shared/domain/chat-view';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
-import { ReactChip, type ReactFlash } from '../../src/renderer/features/chat/presentation/components/FramePicker';
+import { ReactChip, type ReactFlash } from '../../src/renderer/features/chat/presentation/reactions/components/ReactChip';
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 

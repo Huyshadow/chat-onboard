@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, conv, desktopAccess, flush, ONLINE, openConversation, signedIn, msg, page } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 
 vi.mock('../../src/renderer/features/chat/adapters/cache/cache-db', () => ({ openChatCache: () => Promise.reject(new Error('no IndexedDB')) }));
 vi.mock('../../src/renderer/features/chat/adapters/search/search-client', () => ({ createChatSearch: () => ({ search: async () => [], dispose: () => undefined }) }));

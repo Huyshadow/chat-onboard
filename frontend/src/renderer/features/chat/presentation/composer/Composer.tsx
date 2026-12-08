@@ -7,7 +7,7 @@ import type { LocalSends } from '@renderer/features/chat/application/conversatio
 import { chatMessageFor } from '../utils/ui-copy';
 import { toastFor, type Toast } from '../utils/send-status';
 import { useDraft } from '../hooks/useDraft';
-import { ComposerView } from './thread/ComposerView';
+import { ComposerView } from './ComposerView';
 
 export interface ComposerProps {
   access: Pick<DesktopRendererAccess, 'chat' | 'sender'>;

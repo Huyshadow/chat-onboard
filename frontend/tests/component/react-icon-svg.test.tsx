@@ -1,7 +1,7 @@
 // A builtin react is drawn from the best still this build has: idle.svg (the SVG set), else idle.webp (the Lottie set), else its glyph.
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ReactIcon } from '../../src/renderer/features/chat/presentation/components/ReactIcon';
+import { ReactIcon } from '../../src/renderer/features/chat/presentation/reactions/components/ReactIcon';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));

@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, bodies, composer, conv, convList, createFakeCache, flush, msg, ONLINE, openConversation, page, signedIn, type FakeCache, desktopAccess } from './chat-fixtures';
-import { ChatPanel } from '../../src/renderer/features/chat/presentation/components/ChatPanel';
-import { AttachmentView } from '../../src/renderer/features/chat/presentation/components/AttachmentView';
+import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
+import { AttachmentView } from '../../src/renderer/features/chat/presentation/attachments/AttachmentView';
 import { useDraft } from '../../src/renderer/features/chat/presentation/hooks/useDraft';
 import { useScrollAnchor } from '../../src/renderer/features/chat/presentation/hooks/useScrollAnchor';
 import type { SearchHit } from '../../src/renderer/features/chat/adapters/search/search-core';
