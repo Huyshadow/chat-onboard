@@ -885,6 +885,18 @@ export const CASES: Case[] = [
       check.equal(await backend.reacts(1, 61), { rev: 6, rows: [{ userId: '', reactKey: 'like', count: 2 }, { userId: 'alice', reactKey: 'like', count: 1 }, { userId: 'carol', reactKey: 'like', count: 1 }] }, 'mine: who rows kept');
     },
   },
+  {
+    name: 'C51 a clear-all that removed nothing (key "", amount 0) is a row like any other: it moves the rev and the cursor, and the page after it is written',
+    async run(backend, check) {
+      const s = await backend.open();
+      await s.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 1 });
+      // The server logs a clear-all with nothing to clear as one row with a NULL react_key, sent as key "". A store that refused the
+      // page would leave the chat's cursor before it for ever: every later tap in the chat would never reach this device's counts.
+      await reactions(s).applyReactLog(1, [row(1, 'alice'), clearRow(2, 'alice', 0, ''), row(3, 'alice')], 3);
+      check.equal(await backend.reacts(1, 1), { rev: 3, rows: [{ userId: '', reactKey: 'heart', count: 2 }] }, 'the no-op changed no count; the rows on both sides of it are in');
+      check.equal(await reactions(s).reactLastSeq(1), 3, 'the cursor is past it');
+    },
+  },
 ];
 
 /** A log row of chat 1, message `m`: an add (amount 1). */
