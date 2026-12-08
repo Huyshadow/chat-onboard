@@ -29,6 +29,7 @@
 #                                             Each run writes storm-<client>-<scenario>-<side>-r<n>.
 #   STORM_WEB_HEADED=1                        web runs open a visible Chromium window that fills the screen (to watch or demo a run),
 #                                             like the desktop app's window; 0 = headless with a page tall enough for every message
+#   STORM_SIDES=after                         run only these sides (default "before after"); after = today's defaults, for a quick demo
 #   STORM_RESUME=1                            keep runs that already have an ok result (finish a stopped bench)
 #   At the end the HTML report of every storm run in .run/bench (storm-report.mjs) is written to .run/bench/storm-report.html;
 #   STORM_OPEN=1 opens it.
@@ -63,7 +64,7 @@ if [ "$client" = web ] && [ "${STORM_WEB_HEADED:-0}" = 1 ]; then export HEADED=1
 for scenario in $scenarios; do
 export BENCH_SCENARIO=$scenario
 for ((r = 1; r <= repeats; r++)); do
-  for side in before after; do
+  for side in ${STORM_SIDES:-before after}; do
     # The receive rules of this branch are on unless a side turns them off (the default modes measure other things with them on).
     export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1 REACTION_START_STAGGER_MS=80
     if [ "$compare" = rules ]; then
@@ -92,11 +93,11 @@ for ((r = 1; r <= repeats; r++)); do
 done
 done
 done
-RUN_DIR=$run_dir CLIENTS=$clients SCENARIOS=$scenarios REPEATS=$repeats node -e '
+RUN_DIR=$run_dir CLIENTS=$clients SCENARIOS=$scenarios REPEATS=$repeats SIDES=${STORM_SIDES:-before after} node -e '
   const fs = require("fs");
   const median = (xs) => { const v = xs.filter((x) => typeof x === "number").sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
   const keys = ["pageFpsMin", "pageFpsAvg", "playFpsMin", "shortStops", "mainMsPerS", "workerMsPerS", "gpuMsPerS", "canvasPeak", "longTasks"];
-  for (const client of process.env.CLIENTS.split(" ").filter(Boolean)) for (const scenario of process.env.SCENARIOS.split(" ").filter(Boolean)) for (const side of ["before", "after"]) {
+  for (const client of process.env.CLIENTS.split(" ").filter(Boolean)) for (const scenario of process.env.SCENARIOS.split(" ").filter(Boolean)) for (const side of process.env.SIDES.split(" ").filter(Boolean)) {
     const runs = [];
     for (let r = 1; r <= Number(process.env.REPEATS); r++) {
       const f = `.run/bench/${process.env.RUN_DIR}/storm-${client}-${scenario}-${side}-r${r}/result.json`;
