@@ -104,13 +104,14 @@ describe('react.latency: one row per acked op', () => {
     expect('t_paint_ack' in rows[0]!).toBe(false);
   });
 
-  it('an ACKed op nobody read back still gets its row when the overlay hold ends', async () => {
-    const t = rig({ afterPaint: () => undefined });
+  it('an ACKed op read back late still gets its row then: there is no hold that ends it first', async () => {
+    const t = rig();
     t.lane.tap(add(100));
     t.clock.advance(REACT_FLUSH_MS);
     t.lane.onAck(ok(['r1']));
+    t.clock.advance(60_000);
     expect(find(t.events, 'react.latency')).toHaveLength(0);
-    t.clock.advance(5_001);
+    t.lane.observed(1, 100, 4);
     expect(find(t.events, 'react.latency')).toHaveLength(1);
     expect('t_paint_ack' in find(t.events, 'react.latency')[0]!).toBe(false);
   });
