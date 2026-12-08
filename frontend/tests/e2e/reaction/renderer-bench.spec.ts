@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from '@playwright/test';
-import { perfSamplesInFile, sliceTimesByThread, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
+import { clickImpact, perfSamplesInFile, sliceTimesByThread, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
 import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId } from './live';
 import { afterFlingTimeline, captureShots, drive, noiseMode, runBenchNoise, scrollSummary, setupConversation, stormTargetsOnScreen, type Scenario } from './bench/drive';
 import { readInputs, sampleMemory, startTrace } from './bench/probes';
@@ -116,6 +116,8 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
       receive: bench.receive,
       // The renderer's pool: workers now and at its largest (REACTION_WORKERS_MAX above REACTION_WORKERS grows it under load).
       renderer: bench.renderer,
+      // click: worker tick gaps, dropped frames and main-thread work right after each click vs away from clicks.
+      ...(scenario === 'click' && { click: traced ? clickImpact(traced.events, { from: traced.startUs, to: traced.endUs }) : null }),
       ...(targetsOnScreen !== null && { storm: { targets: chat.targets.length, targetsOnScreen } }),
       // scroll: frames per phase and the received plays that started in each (raw.plays carry their start on the same clock).
       ...(driven.scroll && { scroll: scrollSummary(driven.scroll, raw.plays), afterFling: afterFlingTimeline(driven.scroll, raw.plays), scrollPhases: driven.scroll }),
