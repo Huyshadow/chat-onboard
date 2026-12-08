@@ -154,14 +154,14 @@ export class WireDevice {
     return done;
   }
 
-  /** Sends one REACT of one op and waits for its REACT_ACK_BATCH. */
-  async react(conv: number, msg: number, emoji: string): Promise<void> {
+  /** Sends one REACT of one op and waits for its REACT_ACK_BATCH. `effect: 'big'` is a long press (the receiver plays the big clip). */
+  async react(conv: number, msg: number, emoji: string, effect?: 'big'): Promise<void> {
     const id = randomUUID();
     const done = new Promise<{ status: string }>((resolve, reject) => {
       this.reactAcks.set(id, resolve);
       setTimeout(() => reject(new Error(`${this.user}: no REACT_ACK_BATCH`)), 10_000);
     });
-    this.sock.write(encodeFrame(FrameType.React, { conv, ops: [{ client_react_id: id, msg, op: 'add', emoji }] }));
+    this.sock.write(encodeFrame(FrameType.React, { conv, ops: [{ client_react_id: id, msg, op: 'add', emoji, ...(effect && { effect }) }] }));
     const ack = await done;
     if (ack.status !== 'OK') throw new Error(`${this.user}: REACT answered ${ack.status}`);
   }

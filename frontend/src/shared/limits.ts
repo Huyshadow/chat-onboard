@@ -55,6 +55,15 @@ export const REACT_BACKOFF_MAX_MS = 30_000;
 export const REACT_LOG_PAGE = 500;
 /** Most rows one log page may carry before this client refuses it (the page asked for REACT_LOG_PAGE; the server adds one to know `more`). */
 export const MAX_LOG_ROWS = 501;
+/**
+ * Received reacts (another member's tap on my message) the page plays at once, out of the renderer's 40 small plays and one big
+ * group: the other 8 small stay for the picker's hover loops and my own taps. Big stays 1: the renderer plays one big group at a
+ * time and a new one stops it. A received tap over this is dropped, not queued (receive-budget.ts).
+ */
+export const RECEIVE_PLAYS_SMALL = 32;
+export const RECEIVE_PLAYS_BIG = 1;
+/** A received tap not played within this long of arriving never plays: scrolling back to it later shows only its count. */
+export const RECEIVE_PLAY_TTL_MS = 10_000;
 /** Minimum time between consecutive pull requests for one chat. */
 export const REACT_PULL_MIN_INTERVAL_MS = 100;
 /** A failed pull of a chat on screen is asked again after this long, then twice as long each time (up to REACT_BACKOFF_MAX_MS). */

@@ -56,7 +56,7 @@ export interface ChatViewReacts {
    * The newest tap by another member this device has not played yet (spec 5.6): the author's page plays it once when
    * the pill is seen, then sends `markReactionPlayed`. Absent or null: nothing to play (history, or already played).
    */
-  unplayed?: { reactKey: string; rev: number; effect?: 'big' } | null;
+  unplayed?: { reactKey: string; rev: number; effect?: 'big'; /** Date.now() when the page learned it (RECEIVE_PLAY_TTL_MS); absent = never expires. */ at?: number } | null;
 }
 
 /** One other member's progress (G12): every message up to `deliveredId` is on a device of theirs, up to `readId` read at `readAt` (ms; null: never said). */

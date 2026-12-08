@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { ThorvgWorkerRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
+import { ThorvgWorkerRenderer, WORKER_GROW_AT, WORKER_IDLE_MS } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
 import type { PlayRequest, RendererOptions } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
 import type { WorkerRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/protocol';
 
@@ -270,7 +270,7 @@ describe('ThorvgWorkerRenderer', () => {
     workers[0]!.reply({ type: 'failed', id: 9999, reason: 'late' });
     workers[0]!.reply({ type: 'ended', id, frames: 6, ms: 120 });
     await expect(handle.done).resolves.toEqual({ outcome: 'stopped', frames: 5, ms: 100 });
-    expect(renderer.stats()).toEqual({ small: 0, big: 0, refused: 0, failed: 0 });
+    expect(renderer.stats()).toEqual({ small: 0, big: 0, refused: 0, failed: 0, workers: 1, peakWorkers: 1, busy: 0 });
     // The freed slot is usable: 40 more small plays fit.
     expect(Array.from({ length: 40 }, () => renderer.play(req())).every((h) => h !== null)).toBe(true);
   });
@@ -296,4 +296,67 @@ it('posts src resolved against the page URL, not the worker URL', () => {
   const { renderer, workers } = setup();
   renderer.play(req({ src: './assets/reactions/like/center.json' }));
   expect(workers[0]!.plays()[0]!.src).toBe(new URL('./assets/reactions/like/center.json', location.href).href);
+});
+
+describe('adaptive pool (maxWorkers above poolSize)', () => {
+  const adaptive = (over: { poolSize?: number; maxWorkers?: number } = {}) => setup({ poolSize: 2, maxWorkers: 4, ...over } as RendererOptions & { poolSize?: number });
+  const end = (w: FakeWorker, id: number) => w.reply({ type: 'ended', id, frames: 1, ms: 1 });
+
+  it('a new play goes to the least busy worker, not the next in turn', () => {
+    const { renderer, workers } = adaptive();
+    renderer.play(req());
+    renderer.play(req());
+    renderer.play(req());
+    expect(workers).toHaveLength(2);
+    expect(workers.map((w) => w.plays().length)).toEqual([2, 1]);
+    // Worker 0's two plays end: the next play goes to worker 0 (0 running) rather than in turn to worker 1 (1 running).
+    for (const p of workers[0]!.plays()) end(workers[0]!, p.id);
+    renderer.play(req());
+    expect(workers.map((w) => w.plays().length)).toEqual([3, 1]);
+  });
+
+  it('adds a worker when every worker runs WORKER_GROW_AT plays, up to maxWorkers', () => {
+    const { renderer, workers } = adaptive();
+    for (let i = 0; i < 2 * WORKER_GROW_AT; i += 1) renderer.play(req());
+    expect(workers).toHaveLength(2);
+    renderer.play(req());
+    expect(workers).toHaveLength(3);
+    expect(workers[2]!.plays()).toHaveLength(1);
+    for (let i = 0; i < 40; i += 1) renderer.play(req());
+    expect(workers).toHaveLength(4);
+    expect(renderer.stats()).toMatchObject({ workers: 4, peakWorkers: 4 });
+  });
+
+  it('a big play counts as several small ones', () => {
+    const { renderer, workers } = adaptive();
+    renderer.play(req({ size: 'big', file: 'effect.json', group: 'g1' }));
+    renderer.play(req());
+    // Worker 0 holds the big play: the next small one goes to worker 1.
+    renderer.play(req());
+    expect(workers.map((w) => w.plays().length)).toEqual([1, 2]);
+  });
+
+  it('an added worker idle for 10 s is stopped; the first poolSize never are', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { renderer, workers } = adaptive();
+    for (let i = 0; i <= 2 * WORKER_GROW_AT; i += 1) renderer.play(req());
+    expect(workers).toHaveLength(3);
+    for (const w of workers) for (const p of w.plays()) end(w, p.id);
+    vi.advanceTimersByTime(WORKER_IDLE_MS - 1_000);
+    expect(workers[2]!.terminated).toBe(false);
+    vi.advanceTimersByTime(3_000);
+    expect(workers[2]!.terminated).toBe(true);
+    expect(workers[0]!.terminated || workers[1]!.terminated).toBe(false);
+    expect(renderer.stats()).toMatchObject({ workers: 2, peakWorkers: 3 });
+  });
+
+  it('a busy added worker is kept', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { renderer, workers } = adaptive();
+    for (let i = 0; i <= 2 * WORKER_GROW_AT; i += 1) renderer.play(req());
+    vi.advanceTimersByTime(WORKER_IDLE_MS * 2);
+    expect(workers[2]!.terminated).toBe(false);
+  });
 });

@@ -46,7 +46,12 @@ export interface PlayHandle {
   resume?(): void;
 }
 /** Plays running now (`small`, `big`) and refusals/failures since the renderer was made. */
-export interface RendererStats { small: number; big: number; refused: number; failed: number }
+/** `workers` / `peakWorkers`: the worker pool now and at its largest (worker renderers only). */
+export interface RendererStats {
+  small: number; big: number; refused: number; failed: number; workers?: number; peakWorkers?: number;
+  /** How busy the drawing is now, 0..1: the worker pool's load over what its largest size carries, or the small cap's use on the main thread. */
+  busy?: number;
+}
 
 export interface ReactionRenderer {
   readonly kind: RendererKind;
@@ -62,4 +67,6 @@ export interface RendererOptions {
   log?: (event: string, f?: object) => void;
   /** REACTION_WORKERS: the animation worker pool size; 0 = the same engine on the main thread. */
   workers?: number;
+  /** REACTION_WORKERS_MAX: above `workers`, the pool grows under a wave of plays up to this many and shrinks when idle. */
+  maxWorkers?: number;
 }

@@ -35,6 +35,12 @@ export class ReactionRendererFactory {
     return this.current;
   }
 
+  /** REACTION_WORKERS_MAX, never past half the CPU cores (a weak machine would fight its own animations), never under REACTION_WORKERS. */
+  static maxWorkers(): number {
+    const cores = globalThis.navigator?.hardwareConcurrency || 4;
+    return Math.max(this.current.workers, Math.min(this.current.maxWorkers, Math.floor(cores / 2)));
+  }
+
   static register(kind: RendererKind, make: (opts: RendererOptions) => ReactionRenderer): void {
     this.makers.set(kind, make);
   }
@@ -42,7 +48,7 @@ export class ReactionRendererFactory {
   static create(kind: RendererKind = ReactionRendererFactory.DEFAULT, opts: RendererOptions = {}): ReactionRenderer {
     const make = this.makers.get(kind);
     try {
-      if (make) return make({ workers: this.current.workers, ...opts });
+      if (make) return make({ workers: this.current.workers, maxWorkers: this.maxWorkers(), ...opts });
       this.logOnce(opts, `${kind}: not registered`);
     } catch {
       this.logOnce(opts, `${kind}: maker threw`);

@@ -10,6 +10,10 @@ export interface ReactionBench {
   events: Record<string, unknown>[];
   /** cached-blit-shared's frame cache stats; null for other kinds. */
   cache(): unknown;
+  /** The page's received-play share: played, dropped, peak at once (receive-budget.ts); null until a received tap asked. */
+  receive?(): unknown;
+  /** The renderer's own counts: plays now, refused, failed and, for a worker renderer, its pool now and at its largest. */
+  renderer?(): unknown;
 }
 
 declare global {
@@ -27,6 +31,7 @@ export function withBenchLog(renderer: ReactionRenderer): ReactionRenderer {
   const b = bench();
   const withCache = renderer as ReactionRenderer & { cacheStats?: () => unknown };
   if (withCache.cacheStats) b.cache = () => withCache.cacheStats!();
+  b.renderer = () => renderer.stats();
   return {
     get kind() { return renderer.kind; },
     play(r: PlayRequest): PlayHandle | null {
@@ -50,4 +55,9 @@ export function benchObserver(probe: ReactObserver | undefined): ReactObserver |
       probe?.emit(event, fields);
     },
   };
+}
+
+/** The page's received-play budget, for the storm bench to read: played, dropped and the most at once. */
+export function benchReceive(budget: { stats(): unknown }): void {
+  if (on()) bench().receive = () => budget.stats();
 }
