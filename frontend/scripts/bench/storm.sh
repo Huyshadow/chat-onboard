@@ -20,6 +20,11 @@
 #                                             storm (new messages followed at the bottom, reactions on them, two other busy chats);
 #                                             a heavy run's results go in .run/bench/<dir>-heavy
 #   The renderer is REACTION_RENDERER (default thorvg-worker, the app's default).
+#   STORM_SCENARIOS="idle interaction"        which scenarios (default idle); interaction = typing in the composer and 600 px wheel
+#                                             scrolls during the storm (input delay, INP, freezes; it also crosses the scroll gate).
+#                                             Each run writes storm-<client>-<scenario>-<side>-r<n>.
+#   At the end the HTML report of every storm run in .run/bench (storm-report.mjs) is written to .run/bench/storm-report.html;
+#   STORM_OPEN=1 opens it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 compare=${STORM_COMPARE:-receive}
@@ -28,7 +33,7 @@ case $noise in storm|heavy) ;; *) echo "STORM_NOISE=$noise is not storm or heavy
 run_dir=storm; [ "$compare" != receive ] && run_dir=storm-$compare
 [ "$noise" = heavy ] && run_dir=$run_dir-heavy
 export REACTION_RENDERER=${REACTION_RENDERER:-thorvg-worker}
-export BENCH_KIND=$REACTION_RENDERER BENCH_NOISE=$noise BENCH_RUN=$run_dir BENCH_SCENARIO=${BENCH_SCENARIO:-idle} BENCH_STORM_TARGETS=${BENCH_STORM_TARGETS:-24}
+export BENCH_KIND=$REACTION_RENDERER BENCH_NOISE=$noise BENCH_RUN=$run_dir BENCH_STORM_TARGETS=${BENCH_STORM_TARGETS:-24}
 # Like the renderer bench (renderers.mjs): web draws on the Mac's GPU (not SwiftShader), and the desktop app's CPU, GPU % and memory
 # come from its perf.sample lines, through the observe collector (started here when none answers).
 export BENCH_WEB_GPU=real CHAT_OBSERVE=1 CHAT_OBSERVE_URL=${CHAT_OBSERVE_URL:-http://127.0.0.1:7090} OKR_RUN_ID=bench-storm
@@ -39,11 +44,14 @@ if ! curl --silent --fail --max-time 1 "$CHAT_OBSERVE_URL/metrics" >/dev/null; t
 fi
 repeats=${STORM_REPEATS:-3}
 clients=${STORM_CLIENTS:-web desktop}
+scenarios=${STORM_SCENARIOS:-${BENCH_SCENARIO:-idle}}
 # The live stack (its own compose project): idempotent when it is already up.
 bash scripts/test-live.sh up
 status=0
 for client in $clients; do
 export OKR_CLIENT=$client
+for scenario in $scenarios; do
+export BENCH_SCENARIO=$scenario
 for ((r = 1; r <= repeats; r++)); do
   for side in before after; do
     # The receive rules of this branch are on unless a side turns them off (the default modes measure other things with them on).
@@ -62,30 +70,36 @@ for ((r = 1; r <= repeats; r++)); do
     else
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=0 REACTION_WORKERS_MAX=2
     fi
-    export BENCH_RUN_ID="storm-$client-$side-r$r" BENCH_REPEAT=$r
+    export BENCH_RUN_ID="storm-$client-$scenario-$side-r$r" BENCH_REPEAT=$r
     bash scripts/test-live.sh ui tests/e2e/reaction/renderer-bench.spec.ts || status=$?
   done
 done
 done
-RUN_DIR=$run_dir CLIENTS=$clients REPEATS=$repeats node -e '
+done
+RUN_DIR=$run_dir CLIENTS=$clients SCENARIOS=$scenarios REPEATS=$repeats node -e '
   const fs = require("fs");
   const median = (xs) => { const v = xs.filter((x) => typeof x === "number").sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
   const keys = ["pageFpsMin", "pageFpsAvg", "playFpsMin", "shortStops", "mainMsPerS", "workerMsPerS", "gpuMsPerS", "canvasPeak", "longTasks"];
-  for (const client of process.env.CLIENTS.split(" ").filter(Boolean)) for (const side of ["before", "after"]) {
+  for (const client of process.env.CLIENTS.split(" ").filter(Boolean)) for (const scenario of process.env.SCENARIOS.split(" ").filter(Boolean)) for (const side of ["before", "after"]) {
     const runs = [];
     for (let r = 1; r <= Number(process.env.REPEATS); r++) {
-      const f = `.run/bench/${process.env.RUN_DIR}/storm-${client}-${side}-r${r}/result.json`;
+      const f = `.run/bench/${process.env.RUN_DIR}/storm-${client}-${scenario}-${side}-r${r}/result.json`;
       if (fs.existsSync(f)) runs.push(JSON.parse(fs.readFileSync(f, "utf8")));
     }
     const ok = runs.filter((x) => x.status === "ok");
-    if (ok.length === 0) { console.log(client, side, "no result"); process.exitCode = 1; continue; }
+    if (ok.length === 0) {
+      const why = [...new Set(runs.map((x) => `${x.status}: ${x.error ?? x.reason ?? ""}`))].join("; ");
+      console.log(client, scenario, side, "no result", why); process.exitCode = 1; continue;
+    }
     const m = Object.fromEntries(keys.map((k) => [k, median(ok.map((x) => x.measures?.[k]))]));
     const rec = (k) => median(ok.map((x) => x.receive?.[k]));
     const peak = (k) => median(ok.map((x) => x.receive?.peak?.[k]));
-    console.log(client.padEnd(8), side.padEnd(7), `${ok.length}/${runs.length} ok`, JSON.stringify({
+    console.log(client.padEnd(8), scenario.padEnd(12), side.padEnd(7), `${ok.length}/${runs.length} ok`, JSON.stringify({
       median: m, played: rec("played"), dropped: rec("dropped"), peakSmall: peak("small"), peakBig: peak("big"),
       onScreen: ok.map((x) => x.storm?.targetsOnScreen), targets: ok[0].storm?.targets,
       peakWorkers: ok.map((x) => x.renderer?.peakWorkers),
     }));
   }'
+open_flag=; [ "${STORM_OPEN:-0}" = 1 ] && open_flag=--open
+node scripts/bench/storm-report.mjs $open_flag || status=$?
 exit "$status"

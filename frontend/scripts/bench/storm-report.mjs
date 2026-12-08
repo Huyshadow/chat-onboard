@@ -1,0 +1,415 @@
+#!/usr/bin/env node
+// The reaction storm bench as one HTML page: every storm run under .run/bench (storm.sh writes them) with its FPS, CPU, GPU, memory,
+// interaction and receive numbers, "before" against "after" for each bench and scenario. Self-contained (no network): open the file.
+//   node scripts/bench/storm-report.mjs [--open] [--out <file>] [--bench <dir>]   default .run/bench → .run/bench/storm-report.html
+// Numbers are the medians of the ok runs; every run is a dot too. A run that skipped or failed is listed with its reason.
+import { execSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const args = process.argv.slice(2);
+const BENCH = path.resolve(args.includes('--bench') ? args[args.indexOf('--bench') + 1] : path.join(ROOT, '.run/bench'));
+const out = path.resolve(args.includes('--out') ? args[args.indexOf('--out') + 1] : path.join(BENCH, 'storm-report.html'));
+
+// Which bench a run folder is, and what its two sides mean (storm.sh STORM_COMPARE / STORM_NOISE).
+const COMPARES = {
+  rules: { title: 'Receive rules', before: '#277 rules', after: 'New rules' },
+  receive: { title: 'Receive strategy', before: 'Restart, no share', after: 'Trailing + share' },
+  cooldown: { title: 'Cooldown', before: 'No rest', after: '2 s rest' },
+  workers: { title: 'Worker pool', before: 'Pool 2', after: 'Pool 2 → 4' },
+};
+function benchOf(dir) {
+  const heavy = dir.endsWith('-heavy');
+  const compare = dir.replace(/-heavy$/, '').replace(/^storm-?/, '') || 'receive';
+  const c = COMPARES[compare] ?? { title: compare, before: 'Before', after: 'After' };
+  return { dir, compare, noise: heavy ? 'Message storm' : 'Reaction storm', ...c };
+}
+
+// [key, label, unit, better, section]; `better` is the direction that is good (null = neither).
+const METRICS = [
+  ['measures.pageFpsMin', 'Page FPS, min', 'fps', 'up', 'FPS'],
+  ['measures.pageFpsP5', 'Page FPS, p5', 'fps', 'up', 'FPS'],
+  ['measures.pageFpsAvg', 'Page FPS, average', 'fps', 'up', 'FPS'],
+  ['measures.playFpsMin', 'Burst FPS, min (frames of the plays)', 'fps', 'up', 'FPS'],
+  ['measures.playFpsP10', 'Burst FPS, p10 (frames of the plays)', 'fps', 'up', 'FPS'],
+  ['measures.shortStops', 'Plays cut short', '', 'down', 'FPS'],
+  ['measures.longTasks', 'Long tasks (> 50 ms)', '', 'down', 'FPS'],
+  ['measures.droppedPct', 'Dropped frames', '%', 'down', 'FPS'],
+  ['cpu.totalMsPerS', 'CPU, main + workers', 'ms/s', 'down', 'CPU'],
+  ['measures.mainMsPerS', 'CPU, main thread', 'ms/s', 'down', 'CPU'],
+  ['measures.workerMsPerS', 'CPU, animation workers', 'ms/s', 'down', 'CPU'],
+  ['measures.cpuDropMsPerS', 'CPU saved by a tap stop', 'ms/s', 'up', 'CPU'],
+  ['measures.gpuMsPerS', 'GPU time', 'ms/s', 'down', 'GPU'],
+  ['measures.gpuPct', 'GPU busy', '%', 'down', 'GPU'],
+  ['measures.workingSetMb', 'Memory, working set', 'MB', 'down', 'Memory'],
+  ['measures.heapPeakMb', 'Memory, JS heap peak', 'MB', 'down', 'Memory'],
+  ['measures.domPeak', 'DOM nodes, peak', '', 'down', 'Memory'],
+  ['measures.canvasPeak', 'Canvases, peak', '', 'down', 'Memory'],
+  ['measures.inputP95', 'Input delay, p95', 'ms', 'down', 'Interaction'],
+  ['measures.inp', 'INP (interaction to next paint)', 'ms', 'down', 'Interaction'],
+  ['measures.maxFreezeMs', 'Longest freeze', 'ms', 'down', 'Interaction'],
+  ['measures.framesLost', 'Frames lost while interacting', '', 'down', 'Interaction'],
+  ['scenarioRun.inputs', 'Inputs made', '', null, 'Interaction'],
+  ['scenarioRun.failedActions', 'Actions that failed', '', 'down', 'Interaction'],
+  ['receive.played', 'Received plays started', '', null, 'Receive'],
+  ['receive.dropped', 'Received plays dropped', '', null, 'Receive'],
+  ['receive.peak.small', 'Most small plays at once', '', null, 'Receive'],
+  ['receive.peak.big', 'Most big plays at once', '', null, 'Receive'],
+  ['renderer.refused', 'Plays refused by the renderer', '', 'down', 'Receive'],
+  ['renderer.peakWorkers', 'Workers, peak', '', null, 'Receive'],
+  ['scenarioRun.reactions', 'Reactions sent by the storm', '', null, 'Receive'],
+  ['storm.targetsOnScreen', 'Flooded messages on screen', '', null, 'Receive'],
+];
+const SECTIONS = ['FPS', 'CPU', 'GPU', 'Memory', 'Interaction', 'Receive'];
+// The targets in the task: page FPS min 59 today, burst FPS must not drop below ~55.
+const LINES = { 'measures.pageFpsMin': { at: 59, label: 'baseline 59' }, 'measures.playFpsP10': { at: 55, label: 'floor 55' }, 'measures.playFpsMin': { at: 55, label: 'floor 55' } };
+
+const get = (o, key) => key.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
+
+function loadRuns() {
+  if (!fs.existsSync(BENCH)) return [];
+  const runs = [];
+  for (const dir of fs.readdirSync(BENCH).filter((d) => d.startsWith('storm')).sort()) {
+    const base = path.join(BENCH, dir);
+    if (!fs.statSync(base).isDirectory()) continue;
+    const bench = benchOf(dir);
+    for (const runDir of fs.readdirSync(base).sort()) {
+      const file = path.join(base, runDir, 'result.json');
+      if (!fs.existsSync(file)) continue;
+      let r;
+      try { r = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
+      const side = /-(before|after)-r\d+$/.exec(runDir)?.[1];
+      if (!side) continue;
+      const m = r.measures ?? {};
+      const cpu = m.mainMsPerS == null && m.workerMsPerS == null ? null : (m.mainMsPerS ?? 0) + (m.workerMsPerS ?? 0);
+      runs.push({
+        ...r, cpu: { totalMsPerS: cpu }, bench, side, sideLabel: bench[side], client: r.target ?? 'web', scenario: r.scenario ?? 'idle',
+        folder: `${dir}/${runDir}`, at: r.startedAt ?? fs.statSync(file).mtimeMs,
+        why: r.status === 'ok' ? '' : String(r.error ?? r.reason ?? r.status ?? ''),
+      });
+    }
+  }
+  return runs;
+}
+
+const median = (xs) => {
+  const v = xs.filter((x) => typeof x === 'number' && Number.isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+};
+
+function build(runs) {
+  const groups = new Map();
+  for (const r of runs) {
+    const id = `${r.bench.dir}|${r.client}|${r.scenario}`;
+    if (!groups.has(id)) groups.set(id, { id, bench: r.bench, client: r.client, scenario: r.scenario, runs: [] });
+    groups.get(id).runs.push(r);
+  }
+  const list = [...groups.values()].sort((a, b) => (a.bench.compare === 'rules' ? 0 : 1) - (b.bench.compare === 'rules' ? 0 : 1)
+    || a.bench.noise.localeCompare(b.bench.noise) || a.bench.dir.localeCompare(b.bench.dir) || a.client.localeCompare(b.client)
+    || a.scenario.localeCompare(b.scenario));
+  return list.map((g) => {
+    const sides = {};
+    for (const side of ['before', 'after']) {
+      const all = g.runs.filter((r) => r.side === side).sort((a, b) => a.repeat - b.repeat);
+      const ok = all.filter((r) => r.status === 'ok');
+      sides[side] = {
+        label: g.bench[side], total: all.length, ok: ok.length,
+        values: Object.fromEntries(METRICS.map(([k]) => [k, { median: median(ok.map((r) => get(r, k))), runs: ok.map((r) => get(r, k) ?? null) }])),
+        missing: Object.fromEntries(METRICS.map(([k]) => [k, ok.map((r) => get(r.missing ?? {}, k.replace(/^measures\./, ''))).find(Boolean) ?? null])),
+      };
+    }
+    const first = g.runs.find((r) => r.status === 'ok') ?? g.runs[0];
+    return {
+      id: g.id, title: `${g.bench.title} · ${g.bench.noise} · ${g.scenario}`, bench: g.bench.title, noise: g.bench.noise, compare: g.bench.compare,
+      client: g.client, scenario: g.scenario, sides,
+      conditions: { ...(first?.conditions ?? {}), kind: first?.kind, targets: first?.storm?.targets, noisePerSec: first?.scenarioRun?.noisePerSec, seconds: first?.scenarioRun?.seconds },
+    };
+  });
+}
+
+function gitInfo() {
+  try {
+    return execSync('git rev-parse --abbrev-ref HEAD && git rev-parse --short HEAD', { cwd: ROOT, encoding: 'utf8' }).trim().split('\n');
+  } catch {
+    return ['?', '?'];
+  }
+}
+
+function page(groups, runs) {
+  const [branch, commit] = gitInfo();
+  const data = {
+    generated: new Date().toISOString(), branch, commit, groups,
+    metrics: METRICS.map(([key, label, unit, better, section]) => ({ key, label, unit, better, section })), sections: SECTIONS, lines: LINES,
+    runs: runs.map((r) => ({
+      folder: r.folder, noise: r.bench.noise, bench: r.bench.title, client: r.client, scenario: r.scenario, side: r.sideLabel, repeat: r.repeat,
+      status: r.status, why: r.why, at: r.at, durationMs: r.durationMs, shots: (r.shots ?? []).map((s) => `${r.folder}/${s}`),
+    })),
+  };
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reaction Storm Bench</title>
+<style>
+:root {
+  color-scheme: light;
+  --surface-0: #f4f4f2; --surface-1: #fcfcfb; --border: #e2e1dd; --grid: #ecebe7;
+  --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #77766f;
+  --series-after: #2a78d6; --series-before: #eb6834;
+  --good: #1a7f37; --good-bg: #e6f4ea; --bad: #c62828; --bad-bg: #fdecea; --neutral-bg: #efeeea;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface-0: #121211; --surface-1: #1a1a19; --border: #2f2f2d; --grid: #262624;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+    --series-after: #3987e5; --series-before: #d95926;
+    --good: #5cc27a; --good-bg: #16301e; --bad: #ef6b6b; --bad-bg: #3a1c1c; --neutral-bg: #262624;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #121211; --surface-1: #1a1a19; --border: #2f2f2d; --grid: #262624;
+  --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #96958c;
+  --series-after: #3987e5; --series-before: #d95926;
+  --good: #5cc27a; --good-bg: #16301e; --bad: #ef6b6b; --bad-bg: #3a1c1c; --neutral-bg: #262624;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface-0); color: var(--text-primary); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 32px 0 12px; }
+h3 { font-size: 13px; margin: 0 0 8px; font-weight: 600; }
+.sub { color: var(--text-secondary); margin: 0 0 16px; }
+.muted { color: var(--text-muted); }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 16px 0; position: sticky; top: 0; z-index: 5;
+  background: var(--surface-0); padding: 8px 0; border-bottom: 1px solid var(--border); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface-1); color: var(--text-secondary); padding: 5px 10px; font: inherit; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+.legend { display: inline-flex; gap: 14px; align-items: center; color: var(--text-secondary); font-size: 13px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.tile .name { color: var(--text-secondary); font-size: 12px; }
+.tile .big { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tile .was { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; margin-left: 6px; vertical-align: 2px; }
+.badge.good { color: var(--good); background: var(--good-bg); }
+.badge.bad { color: var(--bad); background: var(--bad-bg); }
+.badge.neutral { color: var(--text-secondary); background: var(--neutral-bg); }
+.group-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 24px 0 10px; }
+.group-head h3 { font-size: 15px; margin: 0; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .delta { font-size: 12px; font-variant-numeric: tabular-nums; }
+.tip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.15); max-width: 280px; display: none; }
+.tip b { font-variant-numeric: tabular-nums; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1); }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface-1); }
+thead th { color: var(--text-secondary); font-weight: 600; }
+tr.section td { text-align: left; font-weight: 650; color: var(--text-secondary); background: var(--surface-0); }
+td.good { color: var(--good); } td.bad { color: var(--bad); }
+.status-ok { color: var(--good); } .status-bad { color: var(--bad); }
+a { color: var(--series-after); }
+.empty { padding: 40px; text-align: center; color: var(--text-secondary); }
+details summary { cursor: pointer; color: var(--text-secondary); margin: 8px 0; }
+@media (max-width: 560px) { .charts { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Reaction storm bench</h1>
+  <p class="sub" id="meta"></p>
+  <div id="root"></div>
+</main>
+<div class="tip" id="tip" role="tooltip"></div>
+<script id="data" type="application/json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>
+<script>
+${CLIENT_JS}
+</script>
+</body>
+</html>`;
+}
+
+// Draws the page from the embedded JSON in the browser (so a filter redraws without a rebuild).
+const CLIENT_JS = String.raw`
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmt = (v, unit) => v == null ? '—' : (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString() + (unit ? (unit === '%' ? '%' : ' ' + unit) : '');
+const metric = Object.fromEntries(D.metrics.map((m) => [m.key, m]));
+$('#meta').innerHTML = 'Branch <b>' + esc(D.branch) + '</b> @ ' + esc(D.commit) + ' · generated ' + esc(new Date(D.generated).toLocaleString())
+  + ' · ' + D.runs.length + ' runs (' + D.runs.filter((r) => r.status === 'ok').length + ' ok)';
+
+const state = { noise: 'all', scenario: 'all', client: 'all', view: 'charts' };
+try { Object.assign(state, JSON.parse(localStorage.getItem('storm-report') || '{}')); } catch {}
+const uniq = (k) => [...new Set(D.groups.map((g) => g[k]))];
+
+function verdict(m, before, after) {
+  if (before == null || after == null || !m.better || before === after) return 'neutral';
+  const up = after > before;
+  return (m.better === 'up') === up ? 'good' : 'bad';
+}
+function deltaText(m, before, after) {
+  if (before == null || after == null) return '';
+  const d = after - before;
+  const pct = before !== 0 ? ' (' + (d > 0 ? '+' : '') + Math.round((d / Math.abs(before)) * 100) + '%)' : '';
+  return (d > 0 ? '+' : '') + fmt(d, m.unit) + pct;
+}
+
+function controls() {
+  const seg = (key, label, values) => '<span class="muted">' + label + '</span><span class="seg" role="group" aria-label="' + label + '">'
+    + ['all', ...values].map((v) => '<button data-k="' + key + '" data-v="' + esc(v) + '" aria-pressed="' + (state[key] === v) + '">' + esc(v === 'all' ? 'All' : v) + '</button>').join('') + '</span>';
+  return '<div class="controls">' + seg('noise', 'Bench', uniq('noise')) + seg('scenario', 'Scenario', uniq('scenario'))
+    + (uniq('client').length > 1 ? seg('client', 'Client', uniq('client')) : '')
+    + '<span class="seg" role="group" aria-label="View">' + [['charts', 'Charts'], ['table', 'Table']].map(([v, l]) => '<button data-k="view" data-v="' + v + '" aria-pressed="' + (state.view === v) + '">' + l + '</button>').join('') + '</span>'
+    + '<span class="legend"><span><span class="swatch" style="background:var(--series-before)"></span>Before</span><span><span class="swatch" style="background:var(--series-after)"></span>After</span><span class="muted">dot = one run · ring = median</span></span></div>';
+}
+
+function tiles(groups) {
+  const pick = ['measures.pageFpsMin', 'measures.playFpsP10', 'cpu.totalMsPerS', 'measures.gpuPct', 'measures.workingSetMb', 'measures.inp'];
+  return groups.map((g) => {
+    const b = g.sides.before, a = g.sides.after;
+    const cells = pick.map((k) => {
+      const m = metric[k], bv = b.values[k].median, av = a.values[k].median;
+      if (av == null && bv == null) return '';
+      const line = D.lines[k];
+      const gate = line && av != null ? (av >= line.at ? '<span class="badge good">≥ ' + line.at + '</span>' : '<span class="badge bad">below ' + line.at + '</span>') : '';
+      const v = verdict(m, bv, av);
+      return '<div class="card tile"><div class="name">' + esc(m.label) + '</div><div class="big">' + fmt(av, m.unit) + gate + '</div>'
+        + '<div class="was">' + esc(a.label) + ' · ' + esc(b.label) + ' was ' + fmt(bv, m.unit)
+        + (bv != null && av != null ? ' <span class="badge ' + v + '">' + esc(deltaText(m, bv, av)) + '</span>' : '') + '</div></div>';
+    }).join('');
+    return '<div class="group-head"><h3>' + esc(g.title) + '</h3><span class="muted">' + esc(g.client) + ' · '
+      + esc(g.conditions.kind ?? '') + ' · ' + (g.conditions.targets ?? '?') + ' messages · ' + (g.conditions.noisePerSec ?? '?') + ' reactions/s · runs ok '
+      + b.ok + '/' + b.total + ' before, ' + a.ok + '/' + a.total + ' after</span></div><div class="tiles">' + cells + '</div>';
+  }).join('');
+}
+
+// One dot chart per metric: a row per side, each run a dot, the median a ring with its value. Dots need no zero baseline.
+function chart(m, g) {
+  const rows = [['before', 'var(--series-before)'], ['after', 'var(--series-after)']].map(([side, color]) => ({ side, color, s: g.sides[side], v: g.sides[side].values[m.key] }));
+  const all = rows.flatMap((r) => r.v.runs.filter((x) => x != null));
+  const line = D.lines[m.key];
+  if (!all.length) {
+    const why = rows.map((r) => r.s.missing[m.key]).find(Boolean);
+    return '<div class="card chart"><h3>' + esc(m.label) + '</h3><div class="muted">No data' + (why ? ': ' + esc(why) : '') + '</div></div>';
+  }
+  let lo = Math.min(...all, line ? line.at : Infinity), hi = Math.max(...all, line ? line.at : -Infinity);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+  if (lo < 0 && Math.min(...all) >= 0) lo = 0;
+  const W = 340, L = 92, R = 16, rowH = 30, top = 8, H = top + rows.length * rowH + 22;
+  const x = (v) => L + ((v - lo) / (hi - lo)) * (W - L - R);
+  const ticks = [0, 0.5, 1].map((f) => lo + f * (hi - lo));
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(m.label) + '">';
+  for (const t of ticks) svg += '<line x1="' + x(t) + '" x2="' + x(t) + '" y1="' + top + '" y2="' + (H - 18) + '" stroke="var(--grid)"/>'
+    + '<text x="' + x(t) + '" y="' + (H - 4) + '" font-size="10" text-anchor="middle" fill="var(--text-muted)">' + fmt(t) + '</text>';
+  if (line) svg += '<line x1="' + x(line.at) + '" x2="' + x(line.at) + '" y1="' + top + '" y2="' + (H - 18) + '" stroke="var(--text-secondary)" stroke-dasharray="3 3"/>';
+  rows.forEach((r, i) => {
+    const y = top + i * rowH + rowH / 2;
+    svg += '<text x="0" y="' + (y + 4) + '" font-size="11" fill="var(--text-secondary)">' + esc(r.s.label) + '</text>';
+    for (const v of r.v.runs) if (v != null) svg += '<circle cx="' + x(v) + '" cy="' + y + '" r="4" fill="' + r.color + '" fill-opacity="0.55" stroke="var(--surface-1)" stroke-width="2"/>';
+    if (r.v.median != null) {
+      const mx = x(r.v.median);
+      svg += '<circle cx="' + mx + '" cy="' + y + '" r="7" fill="none" stroke="' + r.color + '" stroke-width="2"/>'
+        + '<text x="' + Math.min(mx, W - R - 24) + '" y="' + (y - 10) + '" font-size="10.5" text-anchor="middle" fill="var(--text-primary)">' + fmt(r.v.median) + '</text>';
+    }
+    svg += '<rect x="0" y="' + (y - rowH / 2) + '" width="' + W + '" height="' + rowH + '" fill="transparent" data-tip="' + esc(JSON.stringify({ m: m.key, side: r.side, g: g.id })) + '"/>';
+  });
+  svg += '</svg>';
+  const bv = g.sides.before.values[m.key].median, av = g.sides.after.values[m.key].median;
+  const v = verdict(m, bv, av);
+  return '<div class="card chart"><h3>' + esc(m.label) + (m.unit ? ' <span class="muted">(' + esc(m.unit) + ')</span>' : '')
+    + (bv != null && av != null ? ' <span class="badge ' + v + ' delta">' + esc(deltaText(m, bv, av)) + '</span>' : '')
+    + (line ? ' <span class="muted" style="font-weight:400">┆ ' + esc(line.label) + '</span>' : '') + '</h3>' + svg + '</div>';
+}
+
+function charts(groups) {
+  return groups.map((g) => '<div class="group-head"><h3>' + esc(g.title) + '</h3><span class="muted">' + esc(g.client) + '</span></div>'
+    + D.sections.map((sec) => {
+      const cards = D.metrics.filter((m) => m.section === sec).map((m) => chart(m, g)).join('');
+      return '<h2>' + esc(sec) + '</h2><div class="charts">' + cards + '</div>';
+    }).join('')).join('');
+}
+
+function table(groups) {
+  let h = '<div class="table-wrap"><table><thead><tr><th>Metric</th>' + groups.map((g) => '<th colspan="3">' + esc(g.title) + ' · ' + esc(g.client) + '</th>').join('') + '</tr><tr><th></th>'
+    + groups.map((g) => '<th>' + esc(g.sides.before.label) + '</th><th>' + esc(g.sides.after.label) + '</th><th>Δ</th>').join('') + '</tr></thead><tbody>';
+  for (const sec of D.sections) {
+    h += '<tr class="section"><td colspan="' + (1 + groups.length * 3) + '">' + esc(sec) + '</td></tr>';
+    for (const m of D.metrics.filter((x) => x.section === sec)) {
+      h += '<tr><td>' + esc(m.label) + (m.unit ? ' <span class="muted">' + esc(m.unit) + '</span>' : '') + '</td>';
+      for (const g of groups) {
+        const bv = g.sides.before.values[m.key].median, av = g.sides.after.values[m.key].median;
+        const why = g.sides.after.missing[m.key] || g.sides.before.missing[m.key];
+        const v = verdict(m, bv, av);
+        h += '<td title="' + esc(why || '') + '">' + fmt(bv) + '</td><td title="' + esc(why || '') + '">' + fmt(av) + '</td><td class="' + (v === 'neutral' ? '' : v) + '">' + esc(deltaText(m, bv, av)) + '</td>';
+      }
+      h += '</tr>';
+    }
+  }
+  return h + '</tbody></table></div>';
+}
+
+function runList() {
+  const rows = D.runs.slice().sort((a, b) => a.at - b.at).map((r) => '<tr><td>' + esc(r.folder) + '</td><td>' + esc(r.noise) + '</td><td>' + esc(r.scenario) + '</td><td>' + esc(r.side) + '</td><td>' + r.repeat
+    + '</td><td class="' + (r.status === 'ok' ? 'status-ok' : 'status-bad') + '">' + esc(r.status) + '</td><td style="text-align:left;white-space:normal">' + esc(r.why)
+    + '</td><td>' + (r.durationMs ? Math.round(r.durationMs / 1000) + ' s' : '') + '</td><td style="text-align:left">' + r.shots.map((s) => '<a href="' + esc(s) + '">' + esc(s.split('/').pop()) + '</a>').join(' ') + '</td></tr>').join('');
+  return '<h2>Every run</h2><div class="table-wrap"><table><thead><tr><th>Run</th><th>Bench</th><th>Scenario</th><th>Side</th><th>#</th><th>Status</th><th style="text-align:left">Reason</th><th>Time</th><th style="text-align:left">Screenshots</th></tr></thead><tbody>'
+    + rows + '</tbody></table></div>';
+}
+
+function conditions(groups) {
+  const c = groups[0]?.conditions ?? {};
+  return '<details><summary>Conditions and how to read this</summary><div class="card"><p>GPU: ' + esc(c.gpu ?? '?') + ' · CPU throttle ' + esc(c.cpuThrottle ?? '?') + ' · measured window ' + esc(c.seconds ?? '?') + ' s per run.</p>'
+    + '<p><b>Page FPS</b> is the whole page’s frame rate; <b>burst FPS</b> is the frame rate of the reaction plays themselves (min and p10 over the plays). '
+    + 'The dashed lines are the targets: page FPS min 59 today, burst FPS must stay at or above ~55. <b>CPU</b> is main-thread plus animation-worker time per second. '
+    + '<b>Interaction</b> numbers exist only in the <i>interaction</i> scenario (typing in the composer and 600 px wheel scrolls during the storm); '
+    + 'in <i>idle</i> nothing is typed or scrolled. Each number is the median of the ok runs; hover a row to see every run. A coloured Δ is better (green) or worse (red) after.</p></div></details>';
+}
+
+function draw() {
+  const groups = D.groups.filter((g) => (state.noise === 'all' || g.noise === state.noise) && (state.scenario === 'all' || g.scenario === state.scenario) && (state.client === 'all' || g.client === state.client));
+  if (!D.groups.length) { $('#root').innerHTML = '<div class="card empty">No storm runs yet in .run/bench. Run <code>pnpm bench:storm:both</code>.</div>' + runList(); return; }
+  $('#root').innerHTML = controls() + conditions(groups) + '<h2>Summary</h2>' + tiles(groups) + (state.view === 'table' ? '<h2>All numbers</h2>' + table(groups) : charts(groups)) + runList();
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-k]');
+  if (!b) return;
+  state[b.dataset.k] = b.dataset.v;
+  try { localStorage.setItem('storm-report', JSON.stringify(state)); } catch {}
+  draw();
+});
+const tip = $('#tip');
+document.addEventListener('mousemove', (e) => {
+  const t = e.target.closest && e.target.closest('[data-tip]');
+  if (!t) { tip.style.display = 'none'; return; }
+  const { m, side, g } = JSON.parse(t.dataset.tip);
+  const grp = D.groups.find((x) => x.id === g), s = grp.sides[side], mm = metric[m], v = s.values[m];
+  tip.innerHTML = '<div><b>' + esc(s.label) + '</b> · ' + esc(grp.title) + '</div><div>' + esc(mm.label) + '</div><div>median <b>' + fmt(v.median, mm.unit) + '</b></div><div class="muted">runs: '
+    + v.runs.map((x) => fmt(x)).join(', ') + '</div>';
+  tip.style.display = 'block';
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8) + 'px';
+});
+draw();
+`;
+
+const runs = loadRuns();
+const groups = build(runs);
+fs.mkdirSync(path.dirname(out), { recursive: true });
+fs.writeFileSync(out, page(groups, runs));
+const ok = runs.filter((r) => r.status === 'ok').length;
+console.log(`storm report: ${out} (${runs.length} runs, ${ok} ok, ${groups.length} groups)`);
+if (args.includes('--open')) spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [out], { detached: true, stdio: 'ignore' }).unref();

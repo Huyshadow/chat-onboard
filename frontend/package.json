@@ -48,9 +48,10 @@
     "assets:reactions": "node scripts/import-reaction-assets.mjs",
     "bench:renderers": "bash scripts/test-live.sh bench",
     "bench:storm": "bash scripts/bench/storm.sh",
-    "bench:storm:rules": "STORM_COMPARE=rules STORM_CLIENTS=desktop bash scripts/bench/storm.sh",
-    "bench:storm:messages": "STORM_COMPARE=rules STORM_NOISE=heavy STORM_CLIENTS=desktop bash scripts/bench/storm.sh",
-    "bench:storm:both": "pnpm bench:storm:rules && pnpm bench:storm:messages",
+    "bench:storm:rules": "STORM_COMPARE=rules STORM_CLIENTS=desktop STORM_SCENARIOS='idle interaction' STORM_OPEN=${STORM_OPEN:-1} bash scripts/bench/storm.sh",
+    "bench:storm:messages": "STORM_COMPARE=rules STORM_NOISE=heavy STORM_CLIENTS=desktop STORM_SCENARIOS='idle interaction' STORM_OPEN=${STORM_OPEN:-1} bash scripts/bench/storm.sh",
+    "bench:storm:both": "bash scripts/bench/storm-both.sh",
+    "bench:storm:report": "node scripts/bench/storm-report.mjs --open",
     "bench:gate": "bash scripts/test-live.sh bench --only gate",
     "bench:bytes": "node scripts/bench/bytes.mjs"
   },
