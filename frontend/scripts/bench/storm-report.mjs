@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The reaction storm bench as one HTML page: every storm run under .run/bench (storm.sh writes them) with its FPS, CPU, GPU, memory,
-// interaction and receive numbers, "before" against "after" for each bench and scenario. Self-contained (no network): open the file.
+// interaction and receive numbers. It opens on "Latest": the newest runs of today's build (CURRENT below), one number per metric
+// against the targets, and the list of benchmarks we have; "Comparisons" shows each bench's before against after. Self-contained.
 //   node scripts/bench/storm-report.mjs [--open] [--out <file>] [--bench <dir>]   default .run/bench → .run/bench/storm-report.html
 // Numbers are the medians of the ok runs; every run is a dot too. A run that skipped or failed is listed with its reason.
 import { execSync, spawn } from 'node:child_process';
@@ -111,7 +112,7 @@ function loadRuns() {
           mainPct: m.mainMsPerS != null ? m.mainMsPerS / 10 : null, perWorkerPct: perWorker != null ? perWorker / 10 : null,
           totalCores: cpu != null ? cpu / 1000 : null,
         }, bench, side, sideLabel: bench[side], client: r.target ?? 'web', scenario: r.scenario ?? 'idle',
-        folder: `${dir}/${runDir}`, at: r.startedAt ?? fs.statSync(file).mtimeMs,
+        folder: `${dir}/${runDir}`, at: r.startedAt ?? fs.statSync(file).mtimeMs, headed: (r.target ?? 'web') === 'web' && r.storm?.targetsOnScreen != null && r.storm.targetsOnScreen < (r.storm.targets ?? 0),
         why: r.status === 'ok' ? '' : String(r.error ?? r.reason ?? r.status ?? ''),
       });
     }
@@ -163,6 +164,48 @@ function build(runs) {
       conditions: { ...(first?.conditions ?? {}), kind: first?.kind, targets: first?.storm?.targets, noisePerSec: first?.scenarioRun?.noisePerSec, seconds: first?.scenarioRun?.seconds },
     };
   });
+}
+
+// Today's build: the app's defaults (reaction-config.ts). A run is "latest" when it ran with all of them on the reaction storm;
+// a run from before a key existed (no startStaggerMs in its conditions) is not.
+const CURRENT = { scrollRules: '1', adaptiveRest: '1', countBump: '1', startStaggerMs: '80', receivePlay: 'trailing', receiveLimit: '1', receiveCooldownMs: '2000', workersMax: '4' };
+const CURRENT_KIND = 'thorvg-worker';
+const isCurrent = (r) => r.status === 'ok' && r.kind === CURRENT_KIND && r.bench.noise === 'Reaction storm'
+  && Object.entries(CURRENT).every(([k, v]) => String(r.conditions?.[k] ?? '') === v);
+
+/** The latest view: per client and scenario, the current runs (medians, every run's value, the after-fling timeline). */
+function latestOf(runs) {
+  const by = new Map();
+  for (const r of runs.filter(isCurrent)) {
+    const id = `${r.client}|${r.scenario}`;
+    if (!by.has(id)) by.set(id, { id, client: r.client, scenario: r.scenario, runs: [] });
+    by.get(id).runs.push(r);
+  }
+  const order = { scroll: 0, idle: 1, interaction: 2 };
+  return [...by.values()].sort((a, b) => (order[a.scenario] ?? 9) - (order[b.scenario] ?? 9) || b.client.localeCompare(a.client)).map((g) => ({
+    id: g.id, client: g.client, scenario: g.scenario, count: g.runs.length,
+    from: Math.min(...g.runs.map((r) => r.at)), to: Math.max(...g.runs.map((r) => r.at)),
+    headed: g.runs.some((r) => r.headed), onScreen: g.runs[0].storm?.targetsOnScreen ?? null, targets: g.runs[0].storm?.targets ?? null,
+    noisePerSec: g.runs[0].scenarioRun?.noisePerSec ?? null,
+    values: Object.fromEntries(METRICS.map(([k]) => [k, { median: median(g.runs.map((r) => get(r, k))), runs: g.runs.map((r) => get(r, k) ?? null) }])),
+    afterFling: meanTimeline(g.runs.map((r) => r.afterFling).filter(Boolean)),
+  }));
+}
+
+/** The benchmarks we have: one row per bench folder, with its dates, what ran and its headline findings. */
+function benchmarksOf(groups, runs) {
+  const by = new Map();
+  for (const r of runs) {
+    if (!by.has(r.bench.dir)) by.set(r.bench.dir, { ...r.bench, runs: [] });
+    by.get(r.bench.dir).runs.push(r);
+  }
+  return [...by.values()].map((b) => ({
+    title: b.title, noise: b.noise, before: b.before, after: b.after, runs: b.runs.length, ok: b.runs.filter((r) => r.status === 'ok').length,
+    to: Math.max(...b.runs.map((r) => r.at)),
+    // Build's group ids start with the bench folder; the first few good or bad findings of each client and scenario.
+    findings: groups.filter((g) => g.id.startsWith(`${b.dir}|`)).flatMap((g) => insightsOf(g).filter((i) => i.tone !== 'neutral').slice(0, 3)
+      .map((i) => ({ tone: i.tone, where: `${g.client} · ${g.scenario}`, title: i.title }))),
+  })).sort((a, b) => b.to - a.to);
 }
 
 // Insights: plain sentences from the medians, one list per group, so the page reads without the charts. Each has a tone
@@ -270,8 +313,9 @@ function page(groups, runs) {
     generated: new Date().toISOString(), branch, commit, groups,
     metrics: METRICS.map(([key, label, unit, better, section]) => ({ key, label, unit, better, section })), sections: SECTIONS, lines: LINES,
     insights: Object.fromEntries(groups.map((g) => [g.id, insightsOf(g)])),
+    latest: latestOf(runs), current: { ...CURRENT, kind: CURRENT_KIND }, benchmarks: benchmarksOf(groups, runs),
     runs: runs.map((r) => ({
-      folder: r.folder, noise: r.bench.noise, bench: r.bench.title, client: r.client, scenario: r.scenario, side: r.sideLabel, repeat: r.repeat,
+      folder: r.folder, current: isCurrent(r), noise: r.bench.noise, bench: r.bench.title, client: r.client, scenario: r.scenario, side: r.sideLabel, repeat: r.repeat,
       status: r.status, why: r.why, at: r.at, durationMs: r.durationMs, shots: (r.shots ?? []).map((s) => `${r.folder}/${s}`),
     })),
   };
@@ -355,6 +399,9 @@ tr.section td { text-align: left; font-weight: 650; color: var(--text-secondary)
 td.good { color: var(--good); } td.bad { color: var(--bad); }
 .status-ok { color: var(--good); } .status-bad { color: var(--bad); }
 a { color: var(--series-after); }
+.intro { margin: 8px 0 4px; line-height: 1.5; }
+.good { color: var(--good); } .bad { color: var(--bad); }
+button.link { border: 0; background: none; padding: 0; color: var(--series-after); font: inherit; cursor: pointer; text-decoration: underline; }
 .empty { padding: 40px; text-align: center; color: var(--text-secondary); }
 details summary { cursor: pointer; color: var(--text-secondary); margin: 8px 0; }
 @media (max-width: 560px) { .charts { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr; } .tile .big { font-size: 26px; } }
@@ -385,7 +432,7 @@ const metric = Object.fromEntries(D.metrics.map((m) => [m.key, m]));
 $('#meta').innerHTML = 'Branch <b>' + esc(D.branch) + '</b> @ ' + esc(D.commit) + ' · generated ' + esc(new Date(D.generated).toLocaleString())
   + ' · ' + D.runs.length + ' runs (' + D.runs.filter((r) => r.status === 'ok').length + ' ok)';
 
-const state = { noise: 'all', scenario: 'all', client: 'all', view: 'charts' };
+const state = { mode: 'latest', noise: 'all', scenario: 'all', client: 'all', view: 'charts' };
 try { Object.assign(state, JSON.parse(localStorage.getItem('storm-report') || '{}')); } catch {}
 const uniq = (k) => [...new Set(D.groups.map((g) => g[k]))];
 
@@ -404,10 +451,14 @@ function deltaText(m, before, after) {
 function controls() {
   const seg = (key, label, values) => '<span class="muted">' + label + '</span><span class="seg" role="group" aria-label="' + label + '">'
     + ['all', ...values].map((v) => '<button data-k="' + key + '" data-v="' + esc(v) + '" aria-pressed="' + (state[key] === v) + '">' + esc(v === 'all' ? 'All' : v) + '</button>').join('') + '</span>';
-  return '<div class="controls">' + seg('noise', 'Bench', uniq('noise')) + seg('scenario', 'Scenario', uniq('scenario'))
+  return '<div class="controls">' + modeSeg() + seg('noise', 'Bench', uniq('noise')) + seg('scenario', 'Scenario', uniq('scenario'))
     + (uniq('client').length > 1 ? seg('client', 'Client', uniq('client')) : '')
     + '<span class="seg" role="group" aria-label="View">' + [['charts', 'Charts'], ['table', 'Table']].map(([v, l]) => '<button data-k="view" data-v="' + v + '" aria-pressed="' + (state.view === v) + '">' + l + '</button>').join('') + '</span>'
     + '<span class="legend"><span><span class="swatch" style="background:var(--series-before)"></span>Before</span><span><span class="swatch" style="background:var(--series-after)"></span>After</span><span class="muted">dot = one run · ring = median</span></span></div>';
+}
+
+function modeSeg() {
+  return '<span class="seg" role="group" aria-label="Show">' + [['latest', 'Latest'], ['compare', 'Comparisons']].map(([v, l]) => '<button data-k="mode" data-v="' + v + '" aria-pressed="' + (state.mode === v) + '">' + l + '</button>').join('') + '</span>';
 }
 
 function tiles(groups) {
@@ -473,28 +524,76 @@ function chart(m, g) {
 function flingChart(g) {
   const b = g.sides.before.afterFling, a = g.sides.after.afterFling;
   if (!b && !a) return '';
-  const t = a ?? b, n = t.perFling.length, bin = t.binMs;
-  const hi = Math.max(1, ...(b?.perFling ?? []), ...(a?.perFling ?? []));
+  return flingBars([['before', b, 'var(--series-before)', g.sides.before.label], ['after', a, 'var(--series-after)', g.sides.after.label]], 'Highest bar: '
+    + esc(g.sides.before.label) + ' ' + (b ? fmt(Math.max(...b.perFling)) : '–') + ' → ' + esc(g.sides.after.label) + ' ' + (a ? fmt(Math.max(...a.perFling)) : '–'));
+}
+
+// The bars behind flingChart: one series per [side, timeline, color, label]; a single series fills the bin.
+function flingBars(series, caption) {
+  const live = series.filter((x) => x[1]);
+  const t = live[0][1], n = t.perFling.length, bin = t.binMs;
+  const hi = Math.max(1, ...live.flatMap((x) => x[1].perFling));
   const W = 880, L = 36, R = 12, top = 12, H = 220, plotH = H - top - 30;
-  const slot = (W - L - R) / n, barW = Math.max(2, slot / 2 - 2);
+  const barW = Math.max(2, (W - L - R) / n / live.length - 2), slot = (W - L - R) / n;
   const y = (v) => top + plotH - (v / hi) * plotH;
   let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Plays started after a fling stops">';
   for (const f of [0, 0.5, 1]) svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(hi * f) + '" y2="' + y(hi * f) + '" stroke="var(--grid)"/>'
     + '<text x="' + (L - 6) + '" y="' + (y(hi * f) + 4) + '" font-size="10" text-anchor="end" fill="var(--text-muted)">' + fmt(hi * f) + '</text>';
-  [['before', b, 'var(--series-before)', 0], ['after', a, 'var(--series-after)', 1]].forEach(([side, tl, color, k]) => {
-    if (!tl) return;
+  live.forEach(([, tl, color, label], k) => {
     tl.perFling.forEach((v, i) => {
       if (v <= 0) return;
       const x = L + i * slot + 1 + k * (barW + 1);
       svg += '<rect x="' + x + '" y="' + y(v) + '" width="' + barW + '" height="' + (top + plotH - y(v)) + '" rx="1.5" fill="' + color + '">'
-        + '<title>' + esc(g.sides[side].label) + ': ' + fmt(v) + ' plays per fling, ' + i * bin + '–' + (i + 1) * bin + ' ms</title></rect>';
+        + '<title>' + esc(label) + ': ' + fmt(v) + ' plays per fling, ' + i * bin + '–' + (i + 1) * bin + ' ms</title></rect>';
     });
   });
   for (let i = 0; i <= n; i += 2) svg += '<text x="' + (L + i * slot) + '" y="' + (H - 12) + '" font-size="10" text-anchor="middle" fill="var(--text-muted)">' + i * bin + '</text>';
   svg += '<text x="' + ((W + L) / 2) + '" y="' + H + '" font-size="10.5" text-anchor="middle" fill="var(--text-secondary)">ms after the fling stops</text></svg>';
-  const peak = (tl) => (tl ? fmt(Math.max(...tl.perFling)) : '–');
   return '<div class="card chart wide"><h3>Plays started after a fling stops <span class="muted">(per fling, ' + bin + ' ms bins; one tap draws 2 layers)</span></h3>'
-    + '<div class="muted">Highest bar: ' + esc(g.sides.before.label) + ' ' + peak(b) + ' → ' + esc(g.sides.after.label) + ' ' + peak(a) + '</div>' + svg + '</div>';
+    + '<div class="muted">' + caption + '</div>' + svg + '</div>';
+}
+
+// Latest: today's build only. Each tile is the median of its runs, checked against the target where there is one.
+const LATEST_TILES = [
+  ['measures.pageFpsMin', 59], ['measures.playFpsMin', 55], ['measures.playFpsP10', 55], ['measures.longTasks', null],
+  ['scroll.stillPeak100', null], ['scroll.fastStarts', null], ['measures.shortStops', null],
+  ['cpu.mainPct', null], ['cpu.perWorkerPct', null], ['measures.gpuMsPerS', null], ['measures.workingSetMb', null], ['receive.played', null],
+];
+const SETUPS = [['web', 'scroll'], ['desktop', 'scroll'], ['web', 'idle'], ['desktop', 'idle']];
+
+function latestView() {
+  const c = D.current;
+  let h = '<div class="card intro"><b>Today’s build</b>: renderer ' + esc(c.kind) + ', worker pool 2 → ' + esc(c.workersMax) + ', scroll rules on (no new play in a fast scroll, 100 ms dwell, off-screen stop), '
+    + 'rest after a play 300 ms → 2 s by load, count bump, plays start ' + esc(c.startStaggerMs) + ' ms apart. The storm: 24 of my messages get other members’ reactions at ~180 a second.</div>';
+  for (const g of D.latest) {
+    const tiles = LATEST_TILES.map(([k, target]) => {
+      const m = metric[k], v = g.values[k];
+      if (!m || v.median == null) return '';
+      const gate = target == null ? '' : v.median >= target ? '<span class="badge good">≥ ' + target + ' target</span>' : '<span class="badge bad">below ' + target + '</span>';
+      return '<div class="card tile"><div class="name">' + esc(m.label) + '</div><div class="big">' + fmt(v.median, m.unit) + gate + '</div>'
+        + '<div class="was">' + (v.runs.length > 1 ? 'runs: ' + v.runs.map((x) => fmt(x)).join(', ') : '1 run') + '</div></div>';
+    }).join('');
+    const tl = g.afterFling ? flingBars([['now', g.afterFling, 'var(--series-after)', 'Today’s build']], 'Highest bar ' + fmt(Math.max(...g.afterFling.perFling))
+      + ' plays per fling: the plays a fast scroll held back start one after another, ' + esc(c.startStaggerMs) + ' ms apart.') : '';
+    h += '<div class="group-head"><h3>' + esc(g.client === 'web' ? 'Web' : 'Desktop app') + ' · ' + esc(g.scenario) + '</h3><span class="muted">' + g.count + ' run' + (g.count > 1 ? 's' : '')
+      + ' · ' + esc(new Date(g.to).toLocaleString()) + (g.onScreen != null ? ' · ' + g.onScreen + ' of ' + g.targets + ' flooded messages on screen' : '')
+      + (g.client === 'web' ? (g.headed ? ' · visible window' : ' · headless') : '') + '</span></div>'
+      + (tl ? '<div class="charts">' + tl + '</div>' : '') + '<div class="tiles">' + tiles + '</div>';
+  }
+  const missing = SETUPS.filter(([cl, sc]) => !D.latest.some((g) => g.client === cl && g.scenario === sc));
+  if (missing.length) h += '<div class="card muted" style="margin-top:14px">Not run on today’s build yet: ' + missing.map(([cl, sc]) => cl + ' · ' + sc).join(', ')
+    + '. Run <code>STORM_COMPARE=stagger STORM_CLIENTS="' + [...new Set(missing.map((x) => x[0]))].join(' ') + '" STORM_SCENARIOS="' + [...new Set(missing.map((x) => x[1]))].join(' ') + '" bash scripts/bench/storm.sh</code>.</div>';
+  return h + benchmarks();
+}
+
+function benchmarks() {
+  const icon = { good: '✓', bad: '!' };
+  const rows = D.benchmarks.map((b) => '<tr><td><b>' + esc(b.title) + '</b><div class="muted">' + esc(b.noise) + '</div></td><td style="text-align:left">' + esc(b.before) + ' → ' + esc(b.after)
+    + '</td><td>' + esc(new Date(b.to).toLocaleDateString()) + '</td><td>' + b.ok + '/' + b.runs + '</td><td style="text-align:left;white-space:normal">'
+    + b.findings.map((f) => '<div class="' + f.tone + '">' + icon[f.tone] + ' <span class="muted">' + esc(f.where) + ':</span> ' + esc(f.title) + '</div>').join('') + '</td></tr>').join('');
+  return '<h2>Benchmarks we have</h2><div class="table-wrap"><table><thead><tr><th>Benchmark</th><th style="text-align:left">Compares</th><th>Last run</th><th>Runs ok</th>'
+    + '<th style="text-align:left">Findings</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    + '<p class="muted">Each one’s charts: <button class="link" data-k="mode" data-v="compare">Comparisons</button>.</p>';
 }
 
 function charts(groups) {
@@ -525,11 +624,11 @@ function table(groups) {
   return h + '</tbody></table></div>';
 }
 
-function runList() {
-  const rows = D.runs.slice().sort((a, b) => a.at - b.at).map((r) => '<tr><td>' + esc(r.folder) + '</td><td>' + esc(r.noise) + '</td><td>' + esc(r.scenario) + '</td><td>' + esc(r.side) + '</td><td>' + r.repeat
+function runList(only) {
+  const rows = D.runs.filter((r) => !only || only(r)).slice().sort((a, b) => a.at - b.at).map((r) => '<tr><td>' + esc(r.folder) + '</td><td>' + esc(r.noise) + '</td><td>' + esc(r.scenario) + '</td><td>' + esc(r.side) + '</td><td>' + r.repeat
     + '</td><td class="' + (r.status === 'ok' ? 'status-ok' : 'status-bad') + '">' + esc(r.status) + '</td><td style="text-align:left;white-space:normal">' + esc(r.why)
     + '</td><td>' + (r.durationMs ? Math.round(r.durationMs / 1000) + ' s' : '') + '</td><td style="text-align:left">' + r.shots.map((s) => '<a href="' + esc(s) + '">' + esc(s.split('/').pop()) + '</a>').join(' ') + '</td></tr>').join('');
-  return '<h2>Every run</h2><div class="table-wrap"><table><thead><tr><th>Run</th><th>Bench</th><th>Scenario</th><th>Side</th><th>#</th><th>Status</th><th style="text-align:left">Reason</th><th>Time</th><th style="text-align:left">Screenshots</th></tr></thead><tbody>'
+  return '<h2>' + (only ? 'The runs above' : 'Every run') + '</h2><div class="table-wrap"><table><thead><tr><th>Run</th><th>Bench</th><th>Scenario</th><th>Side</th><th>#</th><th>Status</th><th style="text-align:left">Reason</th><th>Time</th><th style="text-align:left">Screenshots</th></tr></thead><tbody>'
     + rows + '</tbody></table></div>';
 }
 
@@ -554,6 +653,7 @@ function insights(groups) {
 function draw() {
   const groups = D.groups.filter((g) => (state.noise === 'all' || g.noise === state.noise) && (state.scenario === 'all' || g.scenario === state.scenario) && (state.client === 'all' || g.client === state.client));
   if (!D.groups.length) { $('#root').innerHTML = '<div class="card empty">No storm runs yet in .run/bench. Run <code>pnpm bench:storm:both</code>.</div>' + runList(); return; }
+  if (state.mode === 'latest') { $('#root').innerHTML = '<div class="controls">' + modeSeg() + '</div>' + latestView() + runList((r) => r.current); return; }
   $('#root').innerHTML = controls() + conditions(groups) + insights(groups) + '<h2>Summary</h2>' + tiles(groups) + (state.view === 'table' ? '<h2>All numbers</h2>' + table(groups) : charts(groups)) + runList();
 }
 
