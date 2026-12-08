@@ -245,16 +245,78 @@ export async function captureShots(page: Page, msg: Locator, dir: string): Promi
   return saved;
 }
 
-export type Scenario = 'idle' | 'load' | 'interaction' | 'abort-off' | 'abort-on';
+export type Scenario = 'idle' | 'load' | 'interaction' | 'scroll' | 'abort-off' | 'abort-on';
+
+/** One phase of a scroll cycle, on the page's clock (performance.now): how fast it scrolled and how smoothly the page drew. */
+export interface ScrollPhase { name: ScrollPhaseName; from: number; to: number; px: number; frames: number; maxGapMs: number }
+export type ScrollPhaseName = 'fast-away' | 'off-screen' | 'fast-back' | 'settle' | 'slow-read' | 'bounce' | 'rest';
+/** px/s of the flings and of the reading scroll: above and below REACTION_SCROLL_SPEED_LIMIT_PX_S (800). */
+export const SCROLL_FAST_PX_S = 3_000;
+export const SCROLL_SLOW_PX_S = 400;
+
+// scroll: one cycle (~5 s) driven inside the page on requestAnimationFrame, so the speeds are exact and the page's own scroll
+// events reach the receive rules' gate (receive-rules.ts). A fast fling takes the flooded messages off screen, they stay off
+// 500 ms (a running received play must stop), a fling brings them back, then a slow reading scroll (plays may start), a short
+// bounce (a play must not be cut) and a rest.
+async function scrollCycle(page: Page): Promise<ScrollPhase[]> {
+  return page.getByRole('log', { name: 'Messages' }).evaluate(async (box, speeds) => {
+    const phases: ScrollPhase[] = [];
+    const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
+    // Moves the box by `px` (negative = up) at `pxS`, or holds still `holdMs`; one frame at a time.
+    const run = async (name: ScrollPhaseName, px: number, pxS: number, holdMs = 0) => {
+      const from = await frame();
+      let last = from;
+      let frames = 0;
+      let maxGapMs = 0;
+      let moved = 0;
+      const ms = holdMs || (Math.abs(px) / pxS) * 1000;
+      while (last - from < ms) {
+        const now = await frame();
+        frames += 1;
+        maxGapMs = Math.max(maxGapMs, now - last);
+        if (px !== 0) {
+          const step = Math.sign(px) * Math.min(Math.abs(px) - Math.abs(moved), (pxS * (now - last)) / 1000);
+          box.scrollTop += step;
+          moved += step;
+        }
+        last = now;
+      }
+      phases.push({ name, from, to: last, px: Math.round(Math.abs(moved)), frames, maxGapMs: Math.round(maxGapMs * 10) / 10 });
+    };
+    const toBottom = () => Math.max(0, box.scrollHeight - box.clientHeight - box.scrollTop);
+    await run('fast-away', -Math.min(2_400, box.scrollTop), speeds.fast);
+    await run('off-screen', 0, 1, 500);
+    await run('fast-back', toBottom(), speeds.fast);
+    await run('settle', 0, 1, 300);
+    await run('slow-read', -Math.min(300, box.scrollTop), speeds.slow);
+    await run('slow-read', toBottom(), speeds.slow);
+    await run('bounce', -Math.min(120, box.scrollTop), 2_400);
+    await run('bounce', toBottom(), 2_400);
+    await run('rest', 0, 1, 1_500);
+    return phases;
+  }, { fast: SCROLL_FAST_PX_S, slow: SCROLL_SLOW_PX_S });
+}
 
 /** Drives `scenario` for `seconds`; returns how many cycles ran and how many actions failed (a closed picker, a moved row). */
-export async function drive(page: Page, msgOf: () => Locator, scenario: Scenario, seconds: number): Promise<{ cycles: number; failed: number }> {
+export async function drive(page: Page, msgOf: () => Locator, scenario: Scenario, seconds: number): Promise<{ cycles: number; failed: number; scroll?: ScrollPhase[] }> {
   const until = Date.now() + seconds * 1000;
   let cycles = 0;
   let failed = 0;
   if (scenario === 'idle') {
     await pause(seconds * 1000);
     return { cycles, failed };
+  }
+  if (scenario === 'scroll') {
+    const scroll: ScrollPhase[] = [];
+    while (Date.now() < until - 5_500) {
+      try {
+        scroll.push(...(await scrollCycle(page)));
+      } catch {
+        failed += 1;
+      }
+      cycles += 1;
+    }
+    return { cycles, failed, scroll };
   }
   while (Date.now() < until - 500) {
     try {
@@ -268,6 +330,27 @@ export async function drive(page: Page, msgOf: () => Locator, scenario: Scenario
   }
   await page.keyboard.press('Escape').catch(() => undefined);
   return { cycles, failed };
+}
+
+/**
+ * scroll: what the phases add up to. FPS per kind of phase (frames over its time), the longest gap between two frames, and the
+ * plays that started inside each kind: none should start in a fast fling (9b) or while the pill is off screen, a slow reading
+ * scroll still plays, and `cut` counts plays that ended `stopped` (19: the off-screen stop; a bounce must not add to it).
+ */
+export function scrollSummary(phases: ScrollPhase[], plays: { at: number; result: { outcome: string } }[]) {
+  const kinds: Record<string, ScrollPhaseName[]> = { fast: ['fast-away', 'fast-back'], off: ['off-screen'], slow: ['slow-read'], bounce: ['bounce'], still: ['settle', 'rest'] };
+  const out: Record<string, number | null> = {};
+  for (const [kind, names] of Object.entries(kinds)) {
+    const ps = phases.filter((p) => names.includes(p.name));
+    const ms = ps.reduce((n, p) => n + (p.to - p.from), 0);
+    out[`${kind}Fps`] = ms > 0 ? Math.round((ps.reduce((n, p) => n + p.frames, 0) / ms) * 10_000) / 10 : null;
+    out[`${kind}MaxGapMs`] = ps.length ? Math.max(...ps.map((p) => p.maxGapMs)) : null;
+    out[`${kind}Starts`] = plays.filter((pl) => ps.some((p) => pl.at >= p.from && pl.at <= p.to)).length;
+  }
+  out.cut = plays.filter((p) => p.result.outcome === 'stopped').length;
+  out.cycles = phases.filter((p) => p.name === 'rest').length;
+  out.px = phases.reduce((n, p) => n + p.px, 0);
+  return out;
 }
 
 /** storm: how many of the viewer's flooded messages have their pill at least half on screen (the rule a received play needs). */

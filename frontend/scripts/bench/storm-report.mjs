@@ -52,6 +52,19 @@ const METRICS = [
   ['measures.framesLost', 'Frames lost while interacting', '', 'down', 'Interaction'],
   ['scenarioRun.inputs', 'Inputs made', '', null, 'Interaction'],
   ['scenarioRun.failedActions', 'Actions that failed', '', 'down', 'Interaction'],
+  ['scroll.fastFps', 'FPS during fast flings (3000 px/s)', 'fps', 'up', 'Scroll'],
+  ['scroll.slowFps', 'FPS during slow reading (400 px/s)', 'fps', 'up', 'Scroll'],
+  ['scroll.bounceFps', 'FPS during short bounces', 'fps', 'up', 'Scroll'],
+  ['scroll.stillFps', 'FPS while still (settle + rest)', 'fps', 'up', 'Scroll'],
+  ['scroll.fastMaxGapMs', 'Longest frame gap in a fling', 'ms', 'down', 'Scroll'],
+  ['scroll.slowMaxGapMs', 'Longest frame gap while reading', 'ms', 'down', 'Scroll'],
+  ['scroll.fastStarts', 'Plays started during a fling (should be ~0)', '', 'down', 'Scroll'],
+  ['scroll.offStarts', 'Plays started while off screen', '', 'down', 'Scroll'],
+  ['scroll.slowStarts', 'Plays started while reading', '', null, 'Scroll'],
+  ['scroll.bounceStarts', 'Plays started in a bounce', '', null, 'Scroll'],
+  ['scroll.stillStarts', 'Plays started while still', '', null, 'Scroll'],
+  ['scroll.cut', 'Plays cut short (stopped)', '', null, 'Scroll'],
+  ['scroll.cycles', 'Scroll cycles run', '', null, 'Scroll'],
   ['receive.played', 'Received plays started', '', null, 'Receive'],
   ['receive.dropped', 'Received plays dropped', '', null, 'Receive'],
   ['receive.peak.small', 'Most small plays at once', '', null, 'Receive'],
@@ -61,7 +74,7 @@ const METRICS = [
   ['scenarioRun.reactions', 'Reactions sent by the storm', '', null, 'Receive'],
   ['storm.targetsOnScreen', 'Flooded messages on screen', '', null, 'Receive'],
 ];
-const SECTIONS = ['FPS', 'CPU', 'GPU', 'Memory', 'Interaction', 'Receive'];
+const SECTIONS = ['FPS', 'CPU', 'GPU', 'Memory', 'Interaction', 'Scroll', 'Receive'];
 // The targets in the task: page FPS min 59 today, burst FPS must not drop below ~55.
 const LINES = { 'measures.pageFpsMin': { at: 59, label: 'baseline 59' }, 'measures.playFpsP10': { at: 55, label: 'floor 55' }, 'measures.playFpsMin': { at: 55, label: 'floor 55' } };
 
@@ -180,8 +193,8 @@ function page(groups, runs) {
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--surface-0); color: var(--text-primary); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 64px; }
-h1 { font-size: 22px; margin: 0 0 4px; }
+main { max-width: 2200px; margin: 0 auto; padding: 24px clamp(16px, 3vw, 48px) 64px; }
+h1 { font-size: 28px; margin: 0 0 4px; }
 h2 { font-size: 17px; margin: 32px 0 12px; }
 h3 { font-size: 13px; margin: 0 0 8px; font-weight: 600; }
 .sub { color: var(--text-secondary); margin: 0 0 16px; }
@@ -195,17 +208,18 @@ h3 { font-size: 13px; margin: 0 0 8px; font-weight: 600; }
 .seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
 .legend { display: inline-flex; gap: 14px; align-items: center; color: var(--text-secondary); font-size: 13px; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
-.tile .name { color: var(--text-secondary); font-size: 12px; }
-.tile .big { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.tile .was { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.tile { padding: 18px 20px; }
+.tile .name { color: var(--text-secondary); font-size: 14px; }
+.tile .big { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.tile .was { color: var(--text-muted); font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; margin-left: 6px; vertical-align: 2px; }
 .badge.good { color: var(--good); background: var(--good-bg); }
 .badge.bad { color: var(--bad); background: var(--bad-bg); }
 .badge.neutral { color: var(--text-secondary); background: var(--neutral-bg); }
 .group-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 24px 0 10px; }
-.group-head h3 { font-size: 15px; margin: 0; }
-.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.group-head h3 { font-size: 18px; margin: 0; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
 .chart .delta { font-size: 12px; font-variant-numeric: tabular-nums; }
 .tip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
@@ -222,7 +236,7 @@ td.good { color: var(--good); } td.bad { color: var(--bad); }
 a { color: var(--series-after); }
 .empty { padding: 40px; text-align: center; color: var(--text-secondary); }
 details summary { cursor: pointer; color: var(--text-secondary); margin: 8px 0; }
-@media (max-width: 560px) { .charts { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .charts { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr; } .tile .big { font-size: 26px; } }
 </style>
 </head>
 <body>
@@ -276,7 +290,7 @@ function controls() {
 }
 
 function tiles(groups) {
-  const pick = ['measures.pageFpsMin', 'measures.playFpsP10', 'cpu.totalMsPerS', 'measures.gpuPct', 'measures.workingSetMb', 'measures.inp'];
+  const pick = ['measures.pageFpsMin', 'measures.playFpsP10', 'cpu.totalMsPerS', 'measures.gpuPct', 'measures.workingSetMb', 'measures.inp', 'scroll.fastFps', 'scroll.fastStarts'];
   return groups.map((g) => {
     const b = g.sides.before, a = g.sides.after;
     const cells = pick.map((k) => {
@@ -375,6 +389,8 @@ function conditions(groups) {
     + '<p><b>Page FPS</b> is the whole page’s frame rate; <b>burst FPS</b> is the frame rate of the reaction plays themselves (min and p10 over the plays). '
     + 'The dashed lines are the targets: page FPS min 59 today, burst FPS must stay at or above ~55. <b>CPU</b> is main-thread plus animation-worker time per second. '
     + '<b>Interaction</b> numbers exist only in the <i>interaction</i> scenario (typing in the composer and 600 px wheel scrolls during the storm); '
+    + '<b>Scroll</b> numbers only in the <i>scroll</i> scenario: cycles of a 3000 px/s fling that takes the flooded messages off screen, 500 ms off, a fling back, '
+    + 'a 400 px/s reading scroll, a 120 px bounce and a rest, with the FPS of each kind of phase and the plays that started in it; '
     + 'in <i>idle</i> nothing is typed or scrolled. Each number is the median of the ok runs; hover a row to see every run. A coloured Δ is better (green) or worse (red) after.</p></div></details>';
 }
 

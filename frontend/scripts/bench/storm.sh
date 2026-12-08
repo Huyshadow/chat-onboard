@@ -22,6 +22,8 @@
 #   The renderer is REACTION_RENDERER (default thorvg-worker, the app's default).
 #   STORM_SCENARIOS="idle interaction"        which scenarios (default idle); interaction = typing in the composer and 600 px wheel
 #                                             scrolls during the storm (input delay, INP, freezes; it also crosses the scroll gate).
+#                                             scroll = cycles of fast flings (3000 px/s) that take the flooded messages off
+#                                             screen and back, a slow reading scroll (400 px/s), a short bounce and a rest.
 #                                             Each run writes storm-<client>-<scenario>-<side>-r<n>.
 #   At the end the HTML report of every storm run in .run/bench (storm-report.mjs) is written to .run/bench/storm-report.html;
 #   STORM_OPEN=1 opens it.

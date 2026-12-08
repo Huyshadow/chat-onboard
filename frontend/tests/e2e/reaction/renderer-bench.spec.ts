@@ -3,7 +3,7 @@ import path from 'node:path';
 import { test } from '@playwright/test';
 import { perfSamplesInFile, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
 import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId } from './live';
-import { captureShots, drive, noiseMode, runBenchNoise, setupConversation, stormTargetsOnScreen, type Scenario } from './bench/drive';
+import { captureShots, drive, noiseMode, runBenchNoise, scrollSummary, setupConversation, stormTargetsOnScreen, type Scenario } from './bench/drive';
 import { readInputs, sampleMemory, startTrace } from './bench/probes';
 
 // Renderer benchmark (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md): ONE run of one scenario with
@@ -115,6 +115,8 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
       // The renderer's pool: workers now and at its largest (REACTION_WORKERS_MAX above REACTION_WORKERS grows it under load).
       renderer: bench.renderer,
       ...(targetsOnScreen !== null && { storm: { targets: chat.targets.length, targetsOnScreen } }),
+      // scroll: frames per phase and the received plays that started in each (raw.plays carry their start on the same clock).
+      ...(driven.scroll && { scroll: scrollSummary(driven.scroll, raw.plays), scrollPhases: driven.scroll }),
       scenarioRun: { seconds: SECONDS, cycles: driven.cycles, failedActions: driven.failed, noisePerSec: noise.perSec, plays: raw.plays.length, inputs: raw.inputs.length, reactions: noise.reactions },
     });
   } catch (error) {
