@@ -17,6 +17,7 @@
     "src/platform",
     "src/shared",
     "tests/unit",
+    "tests/helpers/chat-model-server.ts",
     "tests/contract",
     "tests/stress",
     "tests/reaction-e2e",

@@ -156,7 +156,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   };
 
   /** A chat that is not open: its messages become stale. The store skips what it does not hold. */
-  async function markStale(conv: number, items: { msg: number; seq: number; by: string }[], me: string): Promise<void> {
+  async function markStale(conv: number, items: { msg: number; seq: number; by: string }[]): Promise<void> {
     if (items.length === 0) return;
     try {
       const known = new Map((await deps.store.knownRevs(conv, items.map((i) => i.msg))).map((k) => [k.msg, k.rev]));
@@ -296,7 +296,6 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   /** One chat's pull for the screen: the log from its cursor, with what the SIGNALs and the view want to learn from it. */
   async function pull(conv: number): Promise<void> {
     const c = chatOf(conv);
-    const me = deps.me();
     const dirty = new Map(c.dirty);
     const wantView = new Set(c.view);
     const need = c.needSeq;
@@ -342,7 +341,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         // The chat left the screen while this pull waited: what it still owed is stale now, and no paint follows.
         const owed = [...dirty].map(([msg, d]) => ({ msg, seq: d.seq, by: d.by }));
         for (const { msg } of owed) skip(msg, 'chat_closed');
-        await markStale(conv, owed, me);
+        await markStale(conv, owed);
         return;
       }
       if (result.status === 'forbidden') {
@@ -400,12 +399,12 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         c.needSeq = Math.max(c.needSeq, need);
         retryLater(conv, c);
       }
-      await markStale(conv, marks, me);
+      await markStale(conv, marks);
     }
     // Signals that came while this chat was closed and the pull was applying: the apply cleared their stale mark.
     const late = [...c.late].map(([msg, v]) => ({ msg, ...v }));
     c.late.clear();
-    await markStale(conv, late, me);
+    await markStale(conv, late);
   }
 
   /** Starts the chat's pull when it is due and none is in flight; the next one starts when the flight ends. */
@@ -450,7 +449,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   }
 
   /** A chat that closed: what it collected is stale now, nothing is pulled for it. */
-  function close(conv: number, me: string): void {
+  function close(conv: number): void {
     const c = chats.get(conv);
     if (!c) return;
     c.retry?.();
@@ -470,13 +469,12 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     c.view.clear();
     // A pull in flight applies on; its answer may clear what is marked here, so the marks are repeated when it ends.
     if (c.flight) for (const i of items) c.late.set(i.msg, { seq: i.seq, by: i.by });
-    void markStale(conv, items, me);
+    void markStale(conv, items);
   }
 
   function viewAll(v: ReactView): Promise<void> {
-    const me = deps.me();
     const next = new Set([...v.open, ...(v.active === null ? [] : [v.active])]);
-    for (const conv of open) if (!next.has(conv)) close(conv, me);
+    for (const conv of open) if (!next.has(conv)) close(conv);
     open = next;
     lastView = { active: v.active, open: [...v.open], visible: { ...v.visible } };
     // The active chat first.
@@ -522,7 +520,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   }
 
   return {
-    signal(s, me) {
+    signal(s) {
       const items = s.msgs.map((m) => ({ msg: m.msg, seq: m.seq, by: m.by, effect: m.effect, commit: m.commit_ms }));
       for (const i of items) {
         observe.emit('react.signal_recv', {
@@ -540,7 +538,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
           for (const i of items) if (!recv.has(i.msg)) recv.set(i.msg, now()); // the first SIGNAL waits longest: that is the one timed
           closedRecv.set(s.conv, recv);
         }
-        void markStale(s.conv, items, me);
+        void markStale(s.conv, items);
         queueClosed(s.conv);
         return;
       }
@@ -576,7 +574,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       checks.clear();
       const previous = open;
       open = new Set();
-      for (const conv of previous) close(conv, deps.me());
+      for (const conv of previous) close(conv);
     },
     queues,
     isOpen: (conv) => open.has(conv),

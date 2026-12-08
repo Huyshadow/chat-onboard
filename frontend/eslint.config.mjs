@@ -60,7 +60,7 @@ const architectureBoundaries = [
   adapters('src/chat', ['main', 'renderer', 'preload', 'indexer', 'db'], ['runtime', 'chat-worker'], 'A chat adapter imports the chat application and plain shared values only: no other process, and never the runtime or worker entry that composes it.'),
   ...application('src/chat/application', 2, ['chat-domain', 'chat-view', 'react-state'], 'The chat application imports only its own modules and the plain shared chat values.', ['limits', 'observe/event', 'observe/counts-hash']),
   ...application('src/main/application', 2, ['chat-session-domain', 'settings-domain', 'auth-copy'], 'The desktop application imports only its own modules and the plain session and settings values.'),
-  ...application('src/renderer/features/chat/application', 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.', ['limits', 'observe/event', 'observe/counts-hash']),
+  ...application('src/renderer/features/chat/application', 4, ['chat-view'], 'The renderer chat application imports only its own modules and the plain view values.', ['limits', 'observe/event', 'observe/counts-hash', 'round']),
   {
     // The reaction animation library knows renderers, workers and its asset files; the chat feature uses it, never the reverse.
     files: ['src/renderer/lib/reaction-anim/**/*.ts'],
