@@ -41,7 +41,7 @@ describe('the repository itself', () => {
     const violations = results.flatMap((r) => r.messages.filter((m) => m.ruleId !== null && BOUNDARY_RULES.has(m.ruleId)).map((m) => `${r.filePath}: ${m.message}`));
     expect(violations).toEqual([]);
     expect(results.length).toBeGreaterThan(20);
-  }, 30_000); // lints every adapter and application file; the 5 s default is too close on a loaded machine
+  }, 90_000); // lints every adapter, application, UI, port and library file (type-aware); 30 s was too close once the renderer UI and libraries joined
 });
 
 describe('chat application (src/chat/application)', () => {
@@ -199,6 +199,7 @@ describe('renderer UI is an allowlist (presentation, app, web)', () => {
   forbidden(ui, 'an adapter by require', `export const a = require('../../adapters/web/auth-api');`);
   forbidden(ui, 'an adapter by re-export', `export { reactStillUrls } from '../../adapters/web/react-still-urls';`);
   forbidden(ui, 'a renderer path outside the allowlist', `import '@renderer/main';`);
+  forbidden(ui, 'the observation module (the probe comes through the ports)', `import { createPageProbe } from '@renderer/observe/probe';\nexport const a = createPageProbe;`);
   forbidden(ui, 'the web page from the presentation layer', `import '@renderer/web/WebChat';`);
   forbidden(app, 'the main process', `import type { ChatHost } from '@main/chat/chat-host';\nexport type A = ChatHost;`);
   forbidden(app, 'an adapter by dynamic import', `export const load = () => import('../features/chat/adapters/desktop/desktop-chat-access');`);
@@ -221,6 +222,8 @@ describe('every renderer library (src/renderer/lib)', () => {
   forbidden(lib, 'the web page', `import { WebChat } from '@renderer/web/WebChat';\nexport const a = WebChat;`);
   forbidden(lib, 'the chat feature', `import type { PageReacts } from '@renderer/features/chat/application/reactions/page-reacts';\nexport type A = PageReacts;`);
   forbidden(lib, 'the page entry', `import '@renderer/main';`);
+  forbidden(deep, 'the observation probe', `import { createPageProbe } from '@renderer/observe/probe';\nexport const a = createPageProbe;`);
+  forbidden(deep, 'the observation probe by dynamic import', `export const load = () => import('@renderer/observe/probe');`);
   forbidden(lib, 'chat code', `import '@chat/application/engine/engine';`);
   forbidden(lib, 'the main process', `import '@main/startup';`);
   forbidden(lib, 'the app by a relative path', `import { App } from '../app/App';\nexport const a = App;`);

@@ -4,11 +4,11 @@ import { App } from '../../src/renderer/app/App';
 import { desktopAccess } from './chat-fixtures';
 
 vi.mock('../../src/renderer/features/chat/presentation/shell/ChatPanel', () => ({ ChatPanel: () => <section aria-label="Chat">Chat interface</section> }));
-vi.mock('../../src/renderer/lib/perf', () => ({ readyReporter: { firstRender: vi.fn(), interactive: () => Promise.resolve() } }));
+const readyReporter = { firstRender: vi.fn(), interactive: () => Promise.resolve() };
 afterEach(cleanup);
 
 test('opens directly into chat without the application sidebar', () => {
-  const { container } = render(<App access={desktopAccess()} />);
+  const { container } = render(<App access={desktopAccess()} readyReporter={readyReporter} />);
   expect(screen.getByRole('region', { name: 'Chat' })).toBeTruthy();
   expect(container.querySelector('aside')).toBeNull();
   expect(screen.queryByRole('navigation', { name: 'Sections' })).toBeNull();

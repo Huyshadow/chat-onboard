@@ -4,7 +4,8 @@ import { createDesktopDirectory } from './desktop-directory';
 import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/send/message-submission';
 import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/reactions/page-reacts';
 import { createPageObserver, withObserverIdentity } from '../page-observer';
-import { noteSignalAt } from '@renderer/observe/probe';
+import { createPageProbe } from '@renderer/observe/probe';
+import type { PageProbe } from '../../ports/page-probe';
 import type { ChatStatus } from '@shared/ipc/channels/chat';
 import type { DesktopRendererAccess, DesktopSendResult } from '../../ports/desktop-access';
 
@@ -22,11 +23,11 @@ function windowStorage(): Storage | null {
  * chat's unsent count. The lane learns who is signed in and whether the chat is up from the same status (signed out clears
  * pending_reacts, G2), and what the chat process says about reactions from `reactEvent`.
  */
-function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendResult>; reacts: PageReacts; feed(status: ChatStatus): void } {
-  const observer = createPageObserver();
+function desktopSender(api: DesktopApi, probe: PageProbe): { sender: PageSubmission<DesktopSendResult>; reacts: PageReacts; feed(status: ChatStatus): void } {
+  const observer = createPageObserver(undefined, { probe });
   const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: windowStorage(),
-    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint, signalSeen: noteSignalAt }),
+    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint, signalSeen: probe.noteSignalAt }),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.chat.reactBatch({ convId, ops }).catch(() => undefined); },
     view: (v) => { void api.chat.reactView(v).catch(() => undefined); },
@@ -81,10 +82,10 @@ function desktopTitleCache(chat: Pick<DesktopApi['chat'], 'keptTitles' | 'keepTi
 }
 
 /** Composition root for the Electron renderer: binds the preload API. */
-export function createDesktopChatAccess(api: DesktopApi): DesktopRendererAccess {
+export function createDesktopChatAccess(api: DesktopApi, probe: PageProbe = createPageProbe()): DesktopRendererAccess {
   // Wired on first use: the status it needs is read then (every later read and push feeds it too).
   let sendPath: ReturnType<typeof desktopSender> | null = null;
-  const wired = () => (sendPath ??= desktopSender(api));
+  const wired = () => (sendPath ??= desktopSender(api, probe));
   return {
     kind: 'desktop',
     chat: {

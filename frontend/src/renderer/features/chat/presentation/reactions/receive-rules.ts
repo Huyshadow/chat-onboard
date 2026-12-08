@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useState } from 'react';
 
 // When another member's tap may play on my pill (receiver plays, spec 5.6), on top of "seen" (usePillSeen.ts) and the page's
 // share (lib/reaction-anim/core/receive-budget.ts). All values come from the reaction config (reaction-config.ts); REACTION_SCROLL_RULES=0 and
@@ -75,20 +75,13 @@ export function createScrollGate(speedLimitPxS: number, root: Document | null = 
   return gate;
 }
 
-const pageGates = new Map<number, ScrollGate>();
-
-/** Tests provide their own gate; everyone else gets the page's one (one per speed limit, made on first use). */
+/** Tests provide their own gate; everyone else gets the page's one (ReceiveRules.gate, one per speed limit, made on first use). */
 export const ScrollGateContext = createContext<ScrollGate | null>(null);
 
 export function useScrollGate(speedLimitPxS: number): ScrollGate {
   const provided = useContext(ScrollGateContext);
-  if (provided) return provided;
-  let gate = pageGates.get(speedLimitPxS);
-  if (!gate) {
-    gate = createScrollGate(speedLimitPxS);
-    pageGates.set(speedLimitPxS, gate);
-  }
-  return gate;
+  const rules = useReceiveRules();
+  return provided ?? rules.gate(speedLimitPxS);
 }
 
 export interface StartPacer {
@@ -130,18 +123,49 @@ export function createStartPacer(staggerMs: number, now = () => Date.now()): Sta
   };
 }
 
-const pagePacers = new Map<number, StartPacer>();
-
-/** Tests provide their own pacer; everyone else gets the page's one (one per stagger, made on first use). */
+/** Tests provide their own pacer; everyone else gets the page's one (ReceiveRules.pacer, one per stagger, made on first use). */
 export const StartPacerContext = createContext<StartPacer | null>(null);
 
 export function useStartPacer(staggerMs: number): StartPacer {
   const provided = useContext(StartPacerContext);
-  if (provided) return provided;
-  let pacer = pagePacers.get(staggerMs);
-  if (!pacer) {
-    pacer = createStartPacer(staggerMs);
-    pagePacers.set(staggerMs, pacer);
-  }
-  return pacer;
+  const rules = useReceiveRules();
+  return provided ?? rules.pacer(staggerMs);
+}
+
+/** The page's scroll gates and start pacers: one gate per speed limit and one pacer per stagger, made on first use. The page entry makes one set. */
+export interface ReceiveRules {
+  gate(speedLimitPxS: number): ScrollGate;
+  pacer(staggerMs: number): StartPacer;
+}
+
+export function createReceiveRules(): ReceiveRules {
+  const gates = new Map<number, ScrollGate>();
+  const pacers = new Map<number, StartPacer>();
+  return {
+    gate(speedLimitPxS) {
+      let gate = gates.get(speedLimitPxS);
+      if (!gate) {
+        gate = createScrollGate(speedLimitPxS);
+        gates.set(speedLimitPxS, gate);
+      }
+      return gate;
+    },
+    pacer(staggerMs) {
+      let pacer = pacers.get(staggerMs);
+      if (!pacer) {
+        pacer = createStartPacer(staggerMs);
+        pacers.set(staggerMs, pacer);
+      }
+      return pacer;
+    },
+  };
+}
+
+/** Provided by the page entry. Without a provider (a test that renders one pill) each component gets a set of its own. */
+export const ReceiveRulesContext = createContext<ReceiveRules | null>(null);
+
+function useReceiveRules(): ReceiveRules {
+  const provided = useContext(ReceiveRulesContext);
+  const [own] = useState(() => (provided ? null : createReceiveRules()));
+  return provided ?? own!;
 }

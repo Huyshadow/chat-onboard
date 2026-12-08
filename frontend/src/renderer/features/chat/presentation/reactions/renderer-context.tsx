@@ -3,6 +3,7 @@ import type { ReactionConfig } from '@shared/reaction-config';
 import type { ReactionRenderer } from '@renderer/lib/reaction-anim/core/renderer';
 import { ReactionRendererFactory } from '@renderer/lib/reaction-anim/core/renderer-factory';
 import { pageRenderer } from '@renderer/lib/reaction-anim/page-wiring';
+import { usePageProbe } from '../shared/page-probe-context';
 
 /**
  * The page's renderer factory, made by the page entry (main.tsx, web/main.tsx) with the startup config. Without a provider
@@ -20,5 +21,6 @@ export const ReactionRendererContext = createContext<ReactionRenderer | null>(nu
 
 export function useReactionRenderer(): ReactionRenderer {
   const factory = useReactionFactory();
-  return useContext(ReactionRendererContext) ?? pageRenderer(factory);
+  const probe = usePageProbe();
+  return useContext(ReactionRendererContext) ?? pageRenderer(factory, probe?.observer());
 }

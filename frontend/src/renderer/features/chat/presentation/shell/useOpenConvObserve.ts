@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import { pageConvOpened } from '@renderer/observe/probe';
+import { usePageProbe } from '../shared/page-probe-context';
 
 /** Test harness only: `ui.open_conv` when the open conversation changes. A no-op unless the page is observed (?observe=1). */
 export function useOpenConvObserve(convId: number | null | undefined): void {
-  useEffect(() => (convId === null || convId === undefined ? undefined : pageConvOpened(convId)), [convId]);
+  const probe = usePageProbe();
+  useEffect(() => (convId === null || convId === undefined || !probe ? undefined : probe.convOpened(convId)), [convId, probe]);
 }

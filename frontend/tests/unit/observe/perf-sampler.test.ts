@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createPerfSampler, describeTarget, LONGTASK_EVENTS_PER_SEC, p95, type PerfObserverCtor, type PerfSamplerEnv, type TargetElement } from '../../../src/renderer/observe/perf-sampler';
-import { pageConvOpened, setPageProbe } from '../../../src/renderer/observe/probe';
+import { createPageProbe } from '../../../src/renderer/observe/probe';
 
 interface Row { event: string; [k: string]: unknown }
 
@@ -189,21 +189,22 @@ describe('describeTarget', () => {
 describe('ui.open_conv', () => {
   it('is silent while observing is off and emits conv_id and switch_ms from the last click when on', async () => {
     const rows: Row[] = [];
-    setPageProbe(undefined);
-    pageConvOpened(7)();
+    const probe = createPageProbe();
+    probe.setObserver(undefined);
+    probe.convOpened(7)();
     await new Promise((r) => setTimeout(r, 5));
     expect(rows).toHaveLength(0);
-    setPageProbe({ emit: (event, fields) => rows.push({ event, ...fields }) });
-    pageConvOpened(7);
+    probe.setObserver({ emit: (event, fields) => rows.push({ event, ...fields }) });
+    probe.convOpened(7);
     await until(() => rows.length > 0);
     expect(rows[0]).toMatchObject({ event: 'ui.open_conv', conv_id: 7 });
     expect(typeof rows[0]!.switch_ms).toBe('number');
     // A cancelled one (the effect cleaned up) says nothing.
-    const cancel = pageConvOpened(8);
+    const cancel = probe.convOpened(8);
     cancel();
     await new Promise((r) => setTimeout(r, 20));
     expect(rows.filter((r) => r.conv_id === 8)).toHaveLength(0);
-    setPageProbe(undefined);
+    probe.setObserver(undefined);
   });
 });
 
