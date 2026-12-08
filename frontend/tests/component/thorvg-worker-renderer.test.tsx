@@ -270,7 +270,7 @@ describe('ThorvgWorkerRenderer', () => {
     workers[0]!.reply({ type: 'failed', id: 9999, reason: 'late' });
     workers[0]!.reply({ type: 'ended', id, frames: 6, ms: 120 });
     await expect(handle.done).resolves.toEqual({ outcome: 'stopped', frames: 5, ms: 100 });
-    expect(renderer.stats()).toEqual({ small: 0, big: 0, refused: 0, failed: 0, workers: 1, peakWorkers: 1 });
+    expect(renderer.stats()).toEqual({ small: 0, big: 0, refused: 0, failed: 0, workers: 1, peakWorkers: 1, busy: 0 });
     // The freed slot is usable: 40 more small plays fit.
     expect(Array.from({ length: 40 }, () => renderer.play(req())).every((h) => h !== null)).toBe(true);
   });

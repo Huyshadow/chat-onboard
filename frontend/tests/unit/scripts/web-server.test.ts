@@ -80,7 +80,7 @@ describe('loopback web server', () => {
   });
 
   it('hands the page the reaction config it was started with', async () => {
-    const reaction = { renderer: 'lottie-svg', workers: 4, maxWorkers: 4, interactStop: true, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000 } as const;
+    const reaction = { ...DEFAULT_REACTION_CONFIG, renderer: 'lottie-svg', workers: 4, maxWorkers: 4, interactStop: true } as const;
     const other = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList('localhost:7001'), authUrl: 'http://127.0.0.1:1', createAuth: () => fakeAuth, reaction });
     try {
       expect(((await (await fetch(`${other.url}/api/config`)).json()) as { reaction: unknown }).reaction).toEqual(reaction);
