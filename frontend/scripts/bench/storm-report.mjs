@@ -166,24 +166,24 @@ function build(runs) {
   });
 }
 
-// Today's build: the app's defaults (reaction-config.ts). A run is "latest" when it ran with all of them on the reaction storm;
+// Today's build: the app's defaults (reaction-config.ts). A run is "latest" when it ran with all of them (reaction or message storm);
 // a run from before a key existed (no startStaggerMs in its conditions) is not.
 const CURRENT = { scrollRules: '1', adaptiveRest: '1', countBump: '1', startStaggerMs: '80', receivePlay: 'trailing', receiveLimit: '1', receiveCooldownMs: '2000', workersMax: '4' };
 const CURRENT_KIND = 'thorvg-worker';
-const isCurrent = (r) => r.status === 'ok' && r.kind === CURRENT_KIND && r.bench.noise === 'Reaction storm'
+const isCurrent = (r) => r.status === 'ok' && r.kind === CURRENT_KIND
   && Object.entries(CURRENT).every(([k, v]) => String(r.conditions?.[k] ?? '') === v);
 
 /** The latest view: per client and scenario, the current runs (medians, every run's value, the after-fling timeline). */
 function latestOf(runs) {
   const by = new Map();
   for (const r of runs.filter(isCurrent)) {
-    const id = `${r.client}|${r.scenario}`;
-    if (!by.has(id)) by.set(id, { id, client: r.client, scenario: r.scenario, runs: [] });
+    const id = `${r.bench.noise}|${r.client}|${r.scenario}`;
+    if (!by.has(id)) by.set(id, { id, noise: r.bench.noise, client: r.client, scenario: r.scenario, runs: [] });
     by.get(id).runs.push(r);
   }
   const order = { scroll: 0, idle: 1, interaction: 2 };
-  return [...by.values()].sort((a, b) => (order[a.scenario] ?? 9) - (order[b.scenario] ?? 9) || b.client.localeCompare(a.client)).map((g) => ({
-    id: g.id, client: g.client, scenario: g.scenario, count: g.runs.length,
+  return [...by.values()].sort((a, b) => b.noise.localeCompare(a.noise) || (order[a.scenario] ?? 9) - (order[b.scenario] ?? 9) || b.client.localeCompare(a.client)).map((g) => ({
+    id: g.id, noise: g.noise, client: g.client, scenario: g.scenario, count: g.runs.length,
     from: Math.min(...g.runs.map((r) => r.at)), to: Math.max(...g.runs.map((r) => r.at)),
     headed: g.runs.some((r) => r.headed), onScreen: g.runs[0].storm?.targetsOnScreen ?? null, targets: g.runs[0].storm?.targets ?? null,
     noisePerSec: g.runs[0].scenarioRun?.noisePerSec ?? null,
@@ -564,8 +564,15 @@ const SETUPS = [['web', 'scroll'], ['desktop', 'scroll'], ['web', 'idle'], ['des
 function latestView() {
   const c = D.current;
   let h = '<div class="card intro"><b>Today’s build</b>: renderer ' + esc(c.kind) + ', worker pool 2 → ' + esc(c.workersMax) + ', scroll rules on (no new play in a fast scroll, 100 ms dwell, off-screen stop), '
-    + 'rest after a play 300 ms → 2 s by load, count bump, plays start ' + esc(c.startStaggerMs) + ' ms apart. The storm: 24 of my messages get other members’ reactions at ~180 a second.</div>';
+    + 'rest after a play 300 ms → 2 s by load, count bump, plays start ' + esc(c.startStaggerMs) + ' ms apart.</div>';
+  let noise = null;
   for (const g of D.latest) {
+    if (g.noise !== noise) {
+      noise = g.noise;
+      h += '<h2>' + esc(noise) + '</h2><p class="muted">' + (noise === 'Message storm'
+        ? 'New messages arrive and are followed at the bottom, with reactions on them, while two other chats are busy.'
+        : '24 of my messages get other members’ reactions at ~180 a second.') + '</p>';
+    }
     const tiles = LATEST_TILES.map(([k, target]) => {
       const m = metric[k], v = g.values[k];
       if (!m || v.median == null) return '';
@@ -580,9 +587,9 @@ function latestView() {
       + (g.client === 'web' ? (g.headed ? ' · visible window' : ' · headless') : '') + '</span></div>'
       + (tl ? '<div class="charts">' + tl + '</div>' : '') + '<div class="tiles">' + tiles + '</div>';
   }
-  const missing = SETUPS.filter(([cl, sc]) => !D.latest.some((g) => g.client === cl && g.scenario === sc));
+  const missing = SETUPS.filter(([cl, sc]) => !D.latest.some((g) => g.noise === 'Reaction storm' && g.client === cl && g.scenario === sc));
   if (missing.length) h += '<div class="card muted" style="margin-top:14px">Not run on today’s build yet: ' + missing.map(([cl, sc]) => cl + ' · ' + sc).join(', ')
-    + '. Run <code>STORM_COMPARE=stagger STORM_CLIENTS="' + [...new Set(missing.map((x) => x[0]))].join(' ') + '" STORM_SCENARIOS="' + [...new Set(missing.map((x) => x[1]))].join(' ') + '" bash scripts/bench/storm.sh</code>.</div>';
+    + ' (reaction storm). Run <code>STORM_COMPARE=stagger STORM_CLIENTS="' + [...new Set(missing.map((x) => x[0]))].join(' ') + '" STORM_SCENARIOS="' + [...new Set(missing.map((x) => x[1]))].join(' ') + '" bash scripts/bench/storm.sh</code>.</div>';
   return h + benchmarks();
 }
 
