@@ -174,7 +174,8 @@
 /* content-visibility also clips paint to the row: a row in use (picker, reactions dialog) draws past its edges. */
 .chat-message:hover,
 .chat-message:focus-within,
-.chat-message:has([role='dialog']) {
+.chat-message:has([role='dialog']),
+.chat-message:has(.chat-frame-picker[data-open]) {
   content-visibility: visible;
 }
 .chat-message[data-mine='true'] {
