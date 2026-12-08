@@ -3,11 +3,11 @@ import type { DirectoryPort, NewConversationRequest, Person } from '@renderer/fe
 import { avatarInitial, hueOf } from '../shared/model';
 import { newConversationMessageFor } from '../shared/ui-copy';
 
-export const MIN_QUERY = 2;
+const MIN_QUERY = 2;
 /** The wait after the last keystroke before a search goes out. */
-export const SEARCH_DELAY_MS = 250;
+const SEARCH_DELAY_MS = 250;
 // The creator plus these picks is at most the server's 50-member cap (chat.MaxGroupMembers).
-export const MAX_GROUP_PICKS = 49;
+const MAX_GROUP_PICKS = 49;
 const MAX_TITLE = 64;
 
 /** The name a group gets when none is typed: its people's first names, "Anna, Chloe", with "+N" for those that do not fit

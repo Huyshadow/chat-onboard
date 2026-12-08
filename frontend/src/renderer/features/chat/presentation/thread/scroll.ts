@@ -1,4 +1,4 @@
-export const BOTTOM_THRESHOLD_PX = 48;
+const BOTTOM_THRESHOLD_PX = 48;
 
 export interface ScrollBox {
   scrollTop: number;

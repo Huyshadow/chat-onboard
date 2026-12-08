@@ -33,7 +33,7 @@ export interface RailRow {
 }
 
 /** A chat's last activity: its newest message or the newest reaction to a message of mine, whichever is later. */
-export function activityOf(c: { lastTs: number | null; lastReact?: ReactLast }): number {
+function activityOf(c: { lastTs: number | null; lastReact?: ReactLast }): number {
   return Math.max(c.lastTs ?? -1, c.lastReact?.at ?? -1);
 }
 

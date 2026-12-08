@@ -31,7 +31,7 @@ export interface MessageListProps {
  * at least one member's read_id does; `readers` are those members (a group lists them: "Seen by N"). Never going back is
  * the receipts' own rule (every cursor only goes up), so a later snapshot can only raise the label.
  */
-export function receiptTick(serverId: number, members: readonly ChatViewMember[]): { label: ReceiptLabel; readers: string[] } {
+function receiptTick(serverId: number, members: readonly ChatViewMember[]): { label: ReceiptLabel; readers: string[] } {
   const readers = members.filter((m) => m.readId >= serverId).map((m) => m.userId);
   if (readers.length > 0) return { label: 'Seen', readers };
   return { label: members.some((m) => m.deliveredId >= serverId) ? 'Delivered' : 'Sent', readers };

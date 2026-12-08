@@ -7,7 +7,7 @@ import { ReactIcon } from '../reactions/components/ReactIcon';
 
 export type { RailHit };
 
-export interface RailSearch {
+interface RailSearch {
   query: string;
   onQuery(query: string): void;
   /** Null shows the conversations; an array (even an empty one) replaces them with the hits. */

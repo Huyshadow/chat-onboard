@@ -13,7 +13,7 @@ const builtinStill = (key: string) => reactionAsset(key, 'idle.svg') ?? reaction
 
 const glyphByKey = new Map<string, string>(SEEDED_REACTS.map((r) => [r.key, r.glyph]));
 /** A react's emoji glyph; a key without one is a neutral static frame. */
-export const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
+const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
 
 /**
  * The stored react catalogue (v1: GET /reacts), ordered by id: the picker lists it, and a custom react's pill draws its

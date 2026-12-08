@@ -10,7 +10,7 @@ export const CUSTOM_REACT_ACCEPT = 'image/svg+xml,application/json,.svg,.json';
 export type CustomReactKind = 'svg' | 'lottie';
 
 /** The kind by type or extension; anything else is not offered (the lane checks the bytes again). */
-export function customReactKind(file: { name: string; type: string }): CustomReactKind | null {
+function customReactKind(file: { name: string; type: string }): CustomReactKind | null {
   const name = file.name.toLowerCase();
   if (file.type === 'image/svg+xml' || name.endsWith('.svg')) return 'svg';
   if (file.type === 'application/json' || name.endsWith('.json')) return 'lottie';

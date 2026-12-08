@@ -4,7 +4,7 @@ import type { ViewAttachment, ViewMessage } from '@renderer/features/chat/applic
 import { rowKey } from '../shared/model';
 
 /** An attachment drawn in the row, on the desktop and in the browser alike. */
-export type ThreadAttachment = { kind: 'media'; attachment: ViewAttachment };
+type ThreadAttachment = { kind: 'media'; attachment: ViewAttachment };
 
 /** One message row as the shared thread components draw it, whichever app it came from. */
 export interface ThreadMessage {

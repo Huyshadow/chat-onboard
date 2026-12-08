@@ -5,7 +5,7 @@ import { reactionAsset } from '@renderer/lib/reaction-anim/assets/reaction-asset
 import { useReactionRenderer } from '../renderer-context';
 import { ReactIcon } from './ReactIcon';
 
-export type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
+type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
 
 export interface ReactionLottieProps {
   reactKey: string;
