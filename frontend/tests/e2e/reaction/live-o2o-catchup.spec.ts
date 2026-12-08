@@ -130,6 +130,9 @@ test.describe('live OKR 4: O2O catch-up', () => {
       const untouchedPlays = per[0]! + per[1]!;
       const maxPer = Math.max(...per);
       const onTouched = [...r1.touched].reduce((n, i) => n + per[i]!, 0);
+      // A received play waits until its pill is half seen. The catch-up's new chips make the rows taller, and in the desktop
+      // window (1100 x 720) message 2's pill can end up just above the thread's top: bring it into view first.
+      await messageRows(page).filter({ hasText: bodies[1]! }).locator('button.chat-react-chip').first().scrollIntoViewIfNeeded();
       await wireA.react(conv, ids[1]!, 'wow');
       ops += 1;
       const controlAt = Date.now();
