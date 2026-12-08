@@ -1,4 +1,5 @@
-import { MAX_REACT_BYTES, MAX_REACT_STILL_BYTES } from '@shared/limits';
+import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
+import { MAX_REACT_STILL_BYTES } from '@shared/limits';
 import { MAX_UPLOAD_BYTES, mimeForName } from '@shared/media';
 import type { ToWorker } from '@shared/web-worker-protocol';
 import { SessionFailure } from '@chat/application/session/session';
