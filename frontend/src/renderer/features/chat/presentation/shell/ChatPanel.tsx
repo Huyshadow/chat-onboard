@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ChatStatus } from '@shared/ipc/channels/chat';
+import type { ChatStatus } from '@renderer/features/chat/ports/desktop-chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import { loginFailureCopy, SESSION_ENDED } from '@shared/domain/auth-copy';
 import { ChatBody } from './ChatBody';

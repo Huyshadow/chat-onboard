@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ConversationTitle } from '@shared/ipc/channels/chat';
+import type { ConversationTitle } from '@renderer/features/chat/ports/desktop-chat';
 import type { DirectoryPort } from '@renderer/features/chat/application/directory/directory-port';
 
 /** What to call each conversation, from the account service. They are not in the chat process's own list: it knows a

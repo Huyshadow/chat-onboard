@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ChatStatus } from '@shared/ipc/channels/chat';
+import type { ChatStatus, OperationResult } from '@renderer/features/chat/ports/desktop-chat';
 import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import type { ViewMessage } from '@renderer/features/chat/application/history/history-model';
-import type { IpcResult } from '@shared/ipc/errors';
 import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import type { UploadProgress } from '../shared/attachment-display';
 import { CustomReactControls } from '../reactions/components/CustomReactControls';
@@ -143,7 +142,7 @@ export function ConversationView({ access, identity, convId, visible, sendBlocke
     }
   }, [access]);
 
-  const changeReactLibrary = useCallback((call: Promise<IpcResult<unknown, string>>) => {
+  const changeReactLibrary = useCallback((call: Promise<OperationResult<unknown, string>>) => {
     setError(null);
     void call.then((result) => {
       if (!result.ok) setError(chatMessageFor(result.error.code));
@@ -153,7 +152,7 @@ export function ConversationView({ access, identity, convId, visible, sendBlocke
   const deleteReact = useCallback((reactKey: string) => changeReactLibrary(access.chat.reactDelete({ reactKey })), [access, changeReactLibrary]);
 
   const actions = useMemo<RowActions>(() => {
-    const report = async (call: Promise<IpcResult<unknown, string>>) => {
+    const report = async (call: Promise<OperationResult<unknown, string>>) => {
       setError(null);
       const res = await call;
       if (!res.ok) setError(chatMessageFor(res.error.code));

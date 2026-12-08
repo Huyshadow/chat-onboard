@@ -1,4 +1,4 @@
-import type { chatResetData, ChatStatus } from '@shared/ipc/channels/chat';
+import type { ChatStatus, ResetChatDataError } from '@renderer/features/chat/ports/desktop-chat';
 import { messagesFrom, type ErrorMessages } from '@renderer/lib/errors';
 
 const MESSAGES = {
@@ -65,7 +65,7 @@ const RESET_FAILED = 'Chat data could not be reset. Try again.';
 const RESET_MESSAGES = {
   E_CHAT_NOT_CONFIGURED: RESET_FAILED,
   E_NOT_SAVED: RESET_FAILED,
-} satisfies Record<(typeof chatResetData)['errors'][number], string>;
+} satisfies Record<ResetChatDataError, string>;
 
 export function resetMessageFor(code: string): string {
   return RESET_MESSAGES[code as keyof typeof RESET_MESSAGES] ?? RESET_FAILED;

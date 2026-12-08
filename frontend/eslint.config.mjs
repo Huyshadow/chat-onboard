@@ -74,11 +74,13 @@ const adapters = (dir, otherProcesses, roots, message, extra = []) => ({
   },
 });
 // UI (presentation, app, web) allowlist: renderer code through the UI itself, the ports, the chat application and the libraries; no adapter, no other
-// process, no observation module (the probe arrives through the ports and context).
+// process, no IPC schema or raw desktop API (the UI names those types through features/chat/ports) and no observation module (the probe arrives through the ports and context).
 const UI_MESSAGE = 'UI code never imports an adapter, another process or an IPC schema: take adapters from the entry that composes the page, and name their types from features/chat/ports.';
 const UI_DENY = [
   ...PROCESS_SPECIFIERS,
   '(?:^|/)adapters(?:/|$)',
+  '^@shared/(?:ipc|desktop-api)(?:/|$)',
+  '^(?:\\.\\./)+shared/(?:ipc|desktop-api)(?:/|$)',
   '^@renderer/(?!(?:features/chat/(?:presentation|ports|application)|lib)/)',
 ];
 const LIB_MESSAGE = 'A renderer library imports other libraries and shared values; never the app, the web page, the chat feature, the observation probe or another process.';

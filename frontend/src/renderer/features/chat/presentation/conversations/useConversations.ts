@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Conversation } from '@shared/ipc/channels/chat';
+import type { Conversation } from '@renderer/features/chat/ports/desktop-chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import { trailing } from '@renderer/lib/trailing';
 

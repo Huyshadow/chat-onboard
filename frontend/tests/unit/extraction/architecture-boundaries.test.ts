@@ -198,6 +198,16 @@ describe('renderer UI is an allowlist (presentation, app, web)', () => {
   forbidden(ui, 'an adapter by import type expression', `export type A = import('../../adapters/web/auth-api').WebAuthApi;`);
   forbidden(ui, 'an adapter by require', `export const a = require('../../adapters/web/auth-api');`);
   forbidden(ui, 'an adapter by re-export', `export { reactStillUrls } from '../../adapters/web/react-still-urls';`);
+  forbidden(ui, 'an IPC schema', `import type { ChatStatus } from '@shared/ipc/channels/chat';\nexport type A = ChatStatus;`);
+  forbidden(ui, 'an IPC schema by a relative path', `import type { ChatStatus } from '../../../../../shared/ipc/channels/chat';\nexport type A = ChatStatus;`);
+  forbidden(ui, 'IPC errors', `import type { IpcResult } from '@shared/ipc/errors';\nexport type A = IpcResult<string>;`);
+  forbidden(ui, 'the raw desktop API', `import type { DesktopApi } from '@shared/desktop-api';\nexport type A = DesktopApi;`);
+  forbidden(ui, 'an IPC schema by dynamic import', `export const load = () => import('@shared/ipc/channels/chat');`);
+  forbidden(ui, 'an IPC schema by import type expression', `export type A = import('@shared/ipc/channels/chat').ChatStatus;`);
+  forbidden(app, 'an IPC schema', `import type { ChatStatus } from '@shared/ipc/channels/chat';\nexport type A = ChatStatus;`);
+  forbidden(webUi, 'the raw desktop API', `import type { DesktopApi } from '@shared/desktop-api';\nexport type A = DesktopApi;`);
+  allowed(ui, 'a chat type through the port', `import type { ChatStatus } from '@renderer/features/chat/ports/desktop-chat';\nexport type A = ChatStatus;`);
+  allowed('src/renderer/features/chat/ports/desktop-chat.ts', 'an IPC schema inside a port', `import type { ChatStatus } from '@shared/ipc/channels/chat';\nexport type A = ChatStatus;`);
   forbidden(ui, 'a renderer path outside the allowlist', `import '@renderer/main';`);
   forbidden(ui, 'the observation module (the probe comes through the ports)', `import { createPageProbe } from '@renderer/observe/probe';\nexport const a = createPageProbe;`);
   forbidden(ui, 'the web page from the presentation layer', `import '@renderer/web/WebChat';`);

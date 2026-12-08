@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ChatSearchHit } from '@shared/ipc/channels/chat';
+import type { ChatSearchHit } from '@renderer/features/chat/ports/desktop-chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 
 /** Message search runs in the chat database; a newer query drops the answer to an older one. */

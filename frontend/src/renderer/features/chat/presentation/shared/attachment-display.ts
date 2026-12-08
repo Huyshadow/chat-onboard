@@ -1,4 +1,4 @@
-import type { ChatAttachment, ChatMessage } from '@shared/ipc/channels/chat';
+import type { ChatAttachment, ChatMessage } from '@renderer/features/chat/ports/desktop-chat';
 import { UUID_PATTERN } from '@shared/limits';
 
 export interface UploadProgress {

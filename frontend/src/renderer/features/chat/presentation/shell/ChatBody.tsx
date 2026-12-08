@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { ChatStatus, ConversationTitle } from '@shared/ipc/channels/chat';
+import type { ChatStatus, ConversationTitle } from '@renderer/features/chat/ports/desktop-chat';
 import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import { ConversationView } from '../thread/ConversationView';
 import { mergeRows, totalUnread } from '../conversations/rail-rows';
