@@ -42,7 +42,7 @@ describe('ReactionRendererFactory', () => {
     const opts = { dpr: () => 3 };
     expect(factory.create('css', opts)).toBeInstanceOf(CssRenderer);
     // The startup config's REACTION_WORKERS and the pool's ceiling (REACTION_WORKERS_MAX within the cores) ride along.
-    expect(make).toHaveBeenCalledWith({ ...opts, workers: 2, maxWorkers: factory.maxWorkers() });
+    expect(make).toHaveBeenCalledWith({ ...opts, workers: 2, maxWorkers: factory.maxWorkers(), workerClock: 'raf' });
   });
 
   it('a register on one factory does not reach another', () => {
@@ -57,7 +57,7 @@ describe('ReactionRendererFactory', () => {
     factory.register('css', make);
     const dpr = () => 2;
     factory.create('css', { dpr });
-    expect(make).toHaveBeenCalledWith({ harness: true, dpr, workers: 2, maxWorkers: factory.maxWorkers() });
+    expect(make).toHaveBeenCalledWith({ harness: true, dpr, workers: 2, maxWorkers: factory.maxWorkers(), workerClock: 'raf' });
   });
 
   it('maker throws → StaticRenderer', () => {

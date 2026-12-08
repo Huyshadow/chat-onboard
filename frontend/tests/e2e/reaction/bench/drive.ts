@@ -223,6 +223,17 @@ async function interactCycle(page: Page): Promise<void> {
   }
 }
 
+/** click: one click every CLICK_EVERY_MS, far apart enough that each one's after-effects are measured apart (clickImpact). */
+const CLICK_EVERY_MS = 700;
+
+/** click: a real (trusted) click on empty page: the thread's left margin, beside the viewer's own right-aligned bubbles, where
+ *  no handler of ours listens. Only the browser's own work runs (hit test, :hover/:active/:focus, selection, repaint). */
+async function emptyClick(page: Page): Promise<void> {
+  const box = await page.getByRole('log', { name: 'Messages' }).boundingBox();
+  if (!box) throw new Error('no message log');
+  await page.mouse.click(box.x + 24, box.y + box.height / 2);
+}
+
 /** Screenshots of the renderer at work, taken AFTER the measured window (a capture costs CPU/GPU, so never inside it): the chat at
  *  rest, the picker with its hover loops, a long press mid-animation, and a tap's play. Best effort: a shot that fails is skipped. */
 export async function captureShots(page: Page, msg: Locator, dir: string): Promise<string[]> {
@@ -260,7 +271,7 @@ export async function captureShots(page: Page, msg: Locator, dir: string): Promi
   return saved;
 }
 
-export type Scenario = 'idle' | 'load' | 'interaction' | 'scroll' | 'abort-off' | 'abort-on';
+export type Scenario = 'idle' | 'load' | 'interaction' | 'scroll' | 'click' | 'abort-off' | 'abort-on';
 
 /** One phase of a scroll cycle, on the page's clock (performance.now): how fast it scrolled and how smoothly the page drew. */
 export interface ScrollPhase { name: ScrollPhaseName; from: number; to: number; px: number; frames: number; maxGapMs: number }
@@ -319,6 +330,18 @@ export async function drive(page: Page, msgOf: () => Locator, scenario: Scenario
   let failed = 0;
   if (scenario === 'idle') {
     await pause(seconds * 1000);
+    return { cycles, failed };
+  }
+  if (scenario === 'click') {
+    while (Date.now() < until - 500) {
+      try {
+        await emptyClick(page);
+      } catch {
+        failed += 1;
+      }
+      cycles += 1;
+      await pause(CLICK_EVERY_MS);
+    }
     return { cycles, failed };
   }
   if (scenario === 'scroll') {

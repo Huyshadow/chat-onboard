@@ -25,12 +25,28 @@ const KIND_OF: Record<string, ThreadKind> = {
   VizCompositorThread: 'gpu',
   CrGpuMain: 'gpu',
 };
-// The scheduler's top-level task: everything else a thread does is nested inside one.
-const TOP_LEVEL = new Set(['RunTask', 'ThreadControllerImpl::RunTask']);
-
 const overlap = (e: TraceEvent, w: Window) => Math.max(0, Math.min((e.ts ?? 0) + (e.dur ?? 0), w.to) - Math.max(e.ts ?? 0, w.from));
 
-/** Busy time of the renderer main thread, all dedicated workers and the GPU/compositor threads, in ms per second of `w`. */
+/** Debug view of a trace: per named thread, the total ms of each complete-slice name, largest first (top 25). */
+export function sliceTimesByThread(events: TraceEvent[]): Record<string, [string, number][]> {
+  const names = new Map<string, string>();
+  for (const e of events) if (e.ph === 'M' && e.name === 'thread_name') names.set(`${e.pid}:${e.tid}`, `${String(e.args?.name ?? '')} ${e.pid}:${e.tid}`);
+  const byThread = new Map<string, Map<string, number>>();
+  for (const e of events) {
+    const thread = names.get(`${e.pid}:${e.tid}`);
+    if (e.ph !== 'X' || !thread || !/Worker|CrRendererMain|Viz|Gpu/.test(thread)) continue;
+    const m = byThread.get(thread) ?? new Map<string, number>();
+    m.set(e.name, (m.get(e.name) ?? 0) + (e.dur ?? 0) / 1000);
+    byThread.set(thread, m);
+  }
+  return Object.fromEntries([...byThread].map(([t, m]) => [t, [...m].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([n, ms]) => [n, Math.round(ms)] as [string, number])]));
+}
+
+/**
+ * Busy time of the renderer main thread, all dedicated workers and the GPU/compositor threads, in ms per second of `w`: the
+ * union of every complete slice on the thread (minus `benchmark` markers). Not only the scheduler's RunTask: a worker's requestAnimationFrame callbacks run
+ * under a top-level FireAnimationFrame (and the canvas flush after it), outside any RunTask (desktop trace, 8 Dec).
+ */
 export function busyByThread(events: TraceEvent[], w: Window): { mainMsPerS: number | null; workerMsPerS: number | null; gpuMsPerS: number | null } {
   const kinds = new Map<string, ThreadKind>();
   for (const e of events) {
@@ -39,11 +55,28 @@ export function busyByThread(events: TraceEvent[], w: Window): { mainMsPerS: num
     if (kind) kinds.set(`${e.pid}:${e.tid}`, kind);
   }
   const seen = new Set<ThreadKind>(kinds.values());
-  const busyUs: Record<ThreadKind, number> = { main: 0, worker: 0, gpu: 0 };
+  const slices = new Map<string, TraceEvent[]>();
   for (const e of events) {
-    if (e.ph !== 'X' || !TOP_LEVEL.has(e.name)) continue;
-    const kind = kinds.get(`${e.pid}:${e.tid}`);
-    if (kind) busyUs[kind] += overlap(e, w);
+    // `benchmark` slices (PipelineReporter) span a frame's whole life, not work on the thread.
+    if (e.ph !== 'X' || e.ts === undefined || !kinds.has(`${e.pid}:${e.tid}`) || e.cat?.split(',').includes('benchmark')) continue;
+    const key = `${e.pid}:${e.tid}`;
+    const list = slices.get(key) ?? [];
+    list.push(e);
+    slices.set(key, list);
+  }
+  const busyUs: Record<ThreadKind, number> = { main: 0, worker: 0, gpu: 0 };
+  for (const [key, list] of slices) {
+    list.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+    // Nested and back-to-back slices merge into one busy stretch, so a parent and its children count once.
+    let from = -Infinity;
+    let to = -Infinity;
+    const flush = () => { if (to > from) busyUs[kinds.get(key)!] += overlap({ ph: 'X', name: '', pid: 0, tid: 0, ts: from, dur: to - from }, w); };
+    for (const e of list) {
+      const start = e.ts ?? 0;
+      const end = start + (e.dur ?? 0);
+      if (start > to) { flush(); from = start; to = end; } else to = Math.max(to, end);
+    }
+    flush();
   }
   const seconds = (w.to - w.from) / 1e6;
   const rate = (k: ThreadKind) => (seen.has(k) && seconds > 0 ? Math.round((busyUs[k] / 1000 / seconds) * 10) / 10 : null);
@@ -82,6 +115,99 @@ export function freezeDuringInput(frameTimes: number[], inputs: { at: number; du
     framesLost += Math.max(0, Math.round(gap / FRAME_MS) - 1);
   }
   return { maxGapMs: Math.round(maxGapMs * 10) / 10, framesLost };
+}
+
+/** After a mousedown: the stretch where its main-thread work (hit test, :active/:focus style, repaint) can delay a frame. */
+const CLICK_NEAR_US = 250_000;
+/** A gap between two FireAnimationFrame of one worker longer than this is "no play running", not a slow frame. */
+const PLAYING_GAP_US = 150_000;
+const pct = (xs: number[], p: number) => (xs.length ? xs[Math.min(xs.length - 1, Math.floor(xs.length * p))]! : null);
+
+/**
+ * click: what a click on empty page (no handler of ours) costs and whether it reaches the worker's frames. Clicks are the main
+ * thread's mousedown EventDispatch slices; "near" = the CLICK_NEAR_US after one, "far" = away from every click by more than that
+ * (and 100 ms before). Compares, near vs far: the gaps between one worker's FireAnimationFrame (its rAF ticks, so a held-back
+ * tick shows as a wider gap), dropped frames (PipelineReporter), the main thread's busy ms and its Paint slices.
+ */
+export function clickImpact(events: TraceEvent[], w: Window): Record<string, number | null> | null {
+  const names = new Map<string, string>();
+  for (const e of events) if (e.ph === 'M' && e.name === 'thread_name') names.set(`${e.pid}:${e.tid}`, String(e.args?.name ?? ''));
+  const thread = (e: TraceEvent) => names.get(`${e.pid}:${e.tid}`);
+  const inW = (e: TraceEvent) => e.ts !== undefined && e.ts >= w.from && e.ts < w.to;
+  const clicks = events.filter((e) => e.name === 'EventDispatch' && inW(e) && thread(e) === 'CrRendererMain'
+    && (e.args?.data as { type?: string } | undefined)?.type === 'mousedown').map((e) => e.ts!).sort((a, b) => a - b)
+    // One click dispatches mousedown more than once (nested EventDispatch): the first in each 50 ms is the click.
+    .filter((t, i, all) => i === 0 || t - all[i - 1]! >= 50_000);
+  if (clicks.length === 0) return null;
+  const near = (t: number) => clicks.some((c) => t >= c && t < c + CLICK_NEAR_US);
+  const far = (t: number) => clicks.every((c) => t < c - 100_000 || t >= c + CLICK_NEAR_US);
+
+  const ticks = new Map<string, number[]>();
+  for (const e of events) {
+    if (e.ph !== 'X' || e.name !== 'FireAnimationFrame' || !inW(e) || thread(e) !== 'DedicatedWorker thread') continue;
+    const key = `${e.pid}:${e.tid}`;
+    ticks.set(key, [...(ticks.get(key) ?? []), e.ts!]);
+  }
+  const gapsNear: number[] = [];
+  const gapsFar: number[] = [];
+  for (const all of ticks.values()) {
+    all.sort((a, b) => a - b);
+    // Every play has its own rAF callback, so one worker frame is several FireAnimationFrame slices: within 4 ms = one tick.
+    const ts: number[] = [];
+    for (const t of all) if (ts.length === 0 || t - ts.at(-1)! >= 4_000) ts.push(t);
+    for (let i = 1; i < ts.length; i++) {
+      const gap = ts[i]! - ts[i - 1]!;
+      if (gap > PLAYING_GAP_US) continue;
+      // A gap counts as near when a click falls inside it or just before its end (the tick it held back).
+      if (clicks.some((c) => c < ts[i]! && c + CLICK_NEAR_US > ts[i - 1]!)) gapsNear.push(gap / 1000);
+      else if (far(ts[i - 1]!) && far(ts[i]!)) gapsFar.push(gap / 1000);
+    }
+  }
+  gapsNear.sort((a, b) => a - b);
+  gapsFar.sort((a, b) => a - b);
+
+  const frames = { near: [0, 0], far: [0, 0] };
+  for (const e of events) {
+    if (e.name !== 'PipelineReporter' || !inW(e)) continue;
+    const state = (e.args?.chrome_frame_reporter as { state?: string } | undefined)?.state;
+    const dropped = state === 'STATE_DROPPED' ? 1 : state?.startsWith('STATE_PRESENTED') ? 0 : null;
+    if (dropped === null) continue;
+    const side = near(e.ts!) ? frames.near : far(e.ts!) ? frames.far : null;
+    if (side) { side[0]! += 1; side[1]! += dropped; }
+  }
+  const droppedPct = ([n, d]: number[]) => (n! > 0 ? r1((d! / n!) * 100) : null);
+
+  // Main-thread busy ms in the CLICK_NEAR_US after each click vs the same length far from clicks (from the far rate).
+  const mainNear = clicks.map((c) => busyByThread(events, { from: c, to: c + CLICK_NEAR_US }).mainMsPerS ?? 0).map((perS) => (perS * CLICK_NEAR_US) / 1e6);
+  const farWindows: Window[] = [];
+  let from = w.from;
+  for (const c of clicks) {
+    if (c - 100_000 > from) farWindows.push({ from, to: c - 100_000 });
+    from = Math.max(from, c + CLICK_NEAR_US);
+  }
+  if (w.to > from) farWindows.push({ from, to: w.to });
+  let farBusy = 0;
+  let farUs = 0;
+  for (const fw of farWindows) {
+    farBusy += ((busyByThread(events, fw).mainMsPerS ?? 0) * (fw.to - fw.from)) / 1e6;
+    farUs += fw.to - fw.from;
+  }
+  const paintTimes = events.filter((e) => e.ph === 'X' && e.name === 'Paint' && thread(e) === 'CrRendererMain' && inW(e)).map((e) => e.ts!);
+  const paintsNear = paintTimes.filter(near).length;
+  const paintsFar = paintTimes.filter(far).length;
+
+  return {
+    clicks: clicks.length,
+    workerGapP50Near: pct(gapsNear, 0.5), workerGapP50Far: pct(gapsFar, 0.5),
+    workerGapP95Near: pct(gapsNear, 0.95), workerGapP95Far: pct(gapsFar, 0.95),
+    workerGapMaxNear: gapsNear.length ? r1(gapsNear.at(-1)!) : null, workerGapMaxFar: gapsFar.length ? r1(gapsFar.at(-1)!) : null,
+    workerGapsNear: gapsNear.length, workerGapsFar: gapsFar.length,
+    droppedPctNear: droppedPct(frames.near), droppedPctFar: droppedPct(frames.far),
+    mainMsPerClick: r1(mainNear.reduce((a, b) => a + b, 0) / clicks.length),
+    mainMsSameSpanFar: farUs > 0 ? r1((farBusy / farUs) * CLICK_NEAR_US) : null,
+    paintsPerClick: r1(paintsNear / clicks.length),
+    paintsSameSpanFar: farUs > 0 ? r1((paintsFar / farUs) * CLICK_NEAR_US) : null,
+  };
 }
 
 export interface PerfSample {

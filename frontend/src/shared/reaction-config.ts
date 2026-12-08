@@ -27,6 +27,10 @@
 //   REACTION_REST_BUSY_THRESHOLD=<0..1>       default 0.7; workers this busy (or more) rest the most
 //   REACTION_REST_BUDGET_THRESHOLD=<0..1>     default 0.75; the page's received share this used (24 of 32 small) rests the most
 //   REACTION_COUNT_BUMP=0|1                   default 1; a pill's count grows with a short CSS bump (no renderer, no worker, no share)
+//
+//   REACTION_WORKER_CLOCK=raf|timeout         default raf: a worker play draws on the worker's requestAnimationFrame (display frames,
+//                                             still at most 60 fps); timeout = a 60 fps timer per play (8 Dec bench: raf ~25% less
+//                                             worker CPU, play FPS min a few frames lower)
 
 export const RENDERER_KINDS = [
   'thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'lottie-worker', 'raw-worker', 'raw-main', 'tlottie', 'js-sprite', 'css', 'static',
@@ -66,7 +70,12 @@ export interface ReactionConfig {
   restBusyThreshold: number;
   restBudgetThreshold: number;
   countBump: boolean;
+  /** What paces a worker play's frames: a 60 fps timer, or the worker's requestAnimationFrame. */
+  workerClock: WorkerClock;
 }
+
+export const WORKER_CLOCKS = ['timeout', 'raf'] as const;
+export type WorkerClock = (typeof WORKER_CLOCKS)[number];
 
 export const RECEIVE_PLAYS = ['trailing', 'restart'] as const;
 export type ReceivePlay = (typeof RECEIVE_PLAYS)[number];
@@ -75,6 +84,7 @@ export const DEFAULT_REACTION_CONFIG: ReactionConfig = {
   renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000,
   scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
   adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true,
+  workerClock: 'raf',
 };
 
 export const isRendererKind = (value: unknown): value is RendererKind => RENDERER_KINDS.includes(value as RendererKind);
@@ -107,6 +117,7 @@ const KEYS: { [K in keyof ReactionConfig]: Key } = {
   restBusyThreshold: share('REACTION_REST_BUSY_THRESHOLD'),
   restBudgetThreshold: share('REACTION_REST_BUDGET_THRESHOLD'),
   countBump: flag('REACTION_COUNT_BUMP'),
+  workerClock: { env: 'REACTION_WORKER_CLOCK', read: (t) => t, valid: (v) => WORKER_CLOCKS.includes(v as WorkerClock), says: WORKER_CLOCKS.join(' or ') },
 };
 const FIELDS = Object.keys(KEYS) as (keyof ReactionConfig)[];
 

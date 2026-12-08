@@ -2,14 +2,22 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { busyByThread, freezeDuringInput, inputSummary, perfSamplesIn, perfSamplesInFile, presentedFrames, summarizeRun, type RawRun, type TraceEvent } from '../../helpers/reaction/bench-measures';
+import { busyByThread, clickImpact, freezeDuringInput, inputSummary, perfSamplesIn, perfSamplesInFile, presentedFrames, summarizeRun, type RawRun, type TraceEvent } from '../../helpers/reaction/bench-measures';
 
 const trace = JSON.parse(readFileSync(path.join(__dirname, 'fixtures/trace-small.json'), 'utf8')) as { traceEvents: TraceEvent[] };
 const WINDOW = { from: 0, to: 2_000_000 };
 
 describe('busyByThread', () => {
-  it('sums top-level RunTask per thread kind over the window, in ms per second', () => {
+  it('sums each thread kind\'s busy time over the window, in ms per second', () => {
     expect(busyByThread(trace.traceEvents, WINDOW)).toEqual({ mainMsPerS: 150, workerMsPerS: 300, gpuMsPerS: 20 });
+  });
+
+  it('counts work outside RunTask (worker rAF: FireAnimationFrame) and nested slices once', () => {
+    const meta = { ph: 'M', name: 'thread_name', pid: 1, tid: 9, args: { name: 'DedicatedWorker thread' } };
+    const x = (name: string, ts: number, dur: number) => ({ ph: 'X', name, pid: 1, tid: 9, ts, dur });
+    const events = [meta, x('FireAnimationFrame', 0, 100_000), x('FunctionCall', 10_000, 50_000), x('GpuChannelHost::VerifyFlush', 100_000, 20_000),
+      x('ThreadControllerImpl::RunTask', 500_000, 30_000)];
+    expect(busyByThread(events, { from: 0, to: 1_000_000 }).workerMsPerS).toBe(150);
   });
 
   it('a trace without a GPU thread gives null (missing), not 0', () => {
@@ -176,3 +184,35 @@ function baseRun(): RawRun {
     trace: { events: trace.traceEvents, from: 0, to: 2_000_000 },
   };
 }
+
+describe('clickImpact', () => {
+  const meta = (tid: number, name: string) => ({ ph: 'M', name: 'thread_name', pid: 1, tid, args: { name } });
+  const x = (tid: number, name: string, ts: number, dur: number, args?: Record<string, unknown>) => ({ ph: 'X', name, pid: 1, tid, ts, dur, ...(args && { args }) });
+  // A worker ticking every 16 ms, the tick after 944 ms held back to 1026 ms by a click at 1 s; the main thread busy 20 ms on the click.
+  const ticks = [...Array.from({ length: 60 }, (_, i) => i * 16_000), 1_026_000, ...Array.from({ length: 40 }, (_, i) => 1_026_000 + (i + 1) * 16_000)];
+  const events: TraceEvent[] = [
+    meta(1, 'CrRendererMain'), meta(9, 'DedicatedWorker thread'),
+    x(1, 'EventDispatch', 1_000_000, 1_000, { data: { type: 'mousedown' } }), x(1, 'RunTask', 1_000_000, 20_000), x(1, 'Paint', 1_010_000, 3_000),
+    ...ticks.map((t) => x(9, 'FireAnimationFrame', t, 2_000)),
+  ];
+  it('compares worker tick gaps and main-thread work near a click with far from it', () => {
+    const r = clickImpact(events, { from: 0, to: 2_000_000 })!;
+    expect(r.clicks).toBe(1);
+    expect(r.workerGapMaxNear).toBe(82);
+    expect(r.workerGapMaxFar).toBe(16);
+    expect(r.mainMsPerClick).toBe(20);
+    expect(r.mainMsSameSpanFar).toBe(0);
+    expect(r.paintsPerClick).toBe(1);
+    expect(r.paintsSameSpanFar).toBe(0);
+  });
+  it('one worker frame of several plays (rAF callbacks within 4 ms) is one tick; a doubled mousedown is one click', () => {
+    const extra = [...ticks.map((t) => x(9, 'FireAnimationFrame', t + 1_000, 500)), x(1, 'EventDispatch', 1_000_500, 300, { data: { type: 'mousedown' } })];
+    const r = clickImpact([...events, ...extra], { from: 0, to: 2_000_000 })!;
+    expect(r.clicks).toBe(1);
+    expect(r.workerGapP50Far).toBe(16);
+    expect(r.workerGapMaxNear).toBe(82);
+  });
+  it('null when the trace has no click', () => {
+    expect(clickImpact(events.filter((e) => e.name !== 'EventDispatch'), { from: 0, to: 2_000_000 })).toBeNull();
+  });
+});

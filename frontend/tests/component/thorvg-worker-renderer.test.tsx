@@ -78,6 +78,15 @@ describe('ThorvgWorkerRenderer', () => {
     await expect(handle.done).resolves.toEqual({ outcome: 'ended', frames: 60, ms: 1000, drawMs: 120.5, maxFrameMs: 33.4 });
   });
 
+  it('every play carries the worker clock (REACTION_WORKER_CLOCK; raf unless set)', () => {
+    const raf = setup();
+    raf.renderer.play(req());
+    expect(raf.workers[0]!.plays()[0]).toMatchObject({ clock: 'raf' });
+    const timeout = setup({ workerClock: 'timeout' });
+    timeout.renderer.play(req());
+    expect(timeout.workers[0]!.plays()[0]).toMatchObject({ clock: 'timeout' });
+  });
+
   it('round-robins across 2 workers, started lazily', () => {
     let started = 0;
     const workers: FakeWorker[] = [];

@@ -35,6 +35,29 @@ class FakeLottie implements LottieAnimation {
   }
 }
 
+/** The worker's requestAnimationFrame, driven by hand: `tick()` runs every waiting callback once, as one BeginFrame does. */
+class FakeRaf {
+  private next = 1;
+  readonly waiting = new Map<number, () => void>();
+  request = (cb: () => void): number => {
+    const id = this.next++;
+    this.waiting.set(id, cb);
+    return id;
+  };
+  cancel = (id: number): void => {
+    this.waiting.delete(id);
+  };
+  /** Runs `n` display frames of `ms` each; Date.now (the player's clock in these tests) advances with them. */
+  async ticks(n: number, ms: number) {
+    for (let i = 0; i < n; i++) {
+      await vi.advanceTimersByTimeAsync(ms);
+      const cbs = [...this.waiting.values()];
+      this.waiting.clear();
+      for (const cb of cbs) cb();
+    }
+  }
+}
+
 const ok = (text: string) => ({ ok: true, status: 200, text: async () => text });
 
 /** A play's canvas: its 2D context records what was copied onto it. */
@@ -45,7 +68,7 @@ function playCanvas() {
   return { canvas, copies };
 }
 
-function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?: number } = {}) {
+function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?: number; raf?: FakeRaf } = {}) {
   const replies: WorkerReply[] = [];
   const fetch = vi.fn(async (_src: string) => ok('{"v":"5.7"}'));
   const player = createLottiePlayer({
@@ -55,6 +78,7 @@ function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?
     now: () => Date.now(),
     offscreen: (width, height) => ({ width, height }) as unknown as OffscreenCanvas,
     ...(opts.maxLoaded !== undefined && { maxLoaded: opts.maxLoaded }),
+    ...(opts.raf && { raf: opts.raf.request, cancelRaf: opts.raf.cancel }),
   });
   const canvases: ReturnType<typeof playCanvas>[] = [];
   const play = (id: number, over: Partial<Extract<WorkerRequest, { type: 'play' }>> = {}) => {
@@ -320,5 +344,56 @@ describe('reaction lottie worker', () => {
     player.handle({ type: 'frames', id: 8, src: '/a/hover.json', width: 64, height: 64, from: 0, count: 2 });
     await vi.advanceTimersByTimeAsync(1);
     expect(FakeLottie.made).toHaveLength(1);
+  });
+
+  describe('clock raf', () => {
+    it('draws on display frames, one file frame per 60 Hz frame, and sets no timer', async () => {
+      const raf = new FakeRaf();
+      const { replies, play } = setup({ raf });
+      play(1, { clock: 'raf' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+      await raf.ticks(70, 1000 / 60);
+      const anim = FakeLottie.made[0]!;
+      expect(anim.frames.length).toBeGreaterThanOrEqual(58);
+      expect(anim.frames.length).toBeLessThanOrEqual(62);
+      expect(anim.frames.at(-1)).toBe(59);
+      expect(replies).toEqual([expect.objectContaining({ type: 'ended', id: 1 })]);
+      expect(raf.waiting.size).toBe(0);
+    });
+
+    it('a 120 Hz display still draws at most 60 frames a second', async () => {
+      const raf = new FakeRaf();
+      const { play } = setup({ raf });
+      play(1, { clock: 'raf', loop: true });
+      await vi.advanceTimersByTimeAsync(0);
+      await raf.ticks(120, 1000 / 120);
+      const drawn = FakeLottie.made[0]!.frames.length;
+      expect(drawn).toBeGreaterThanOrEqual(58);
+      expect(drawn).toBeLessThanOrEqual(62);
+    });
+
+    it('pause cancels the frame request; resume continues', async () => {
+      const raf = new FakeRaf();
+      const { player, play } = setup({ raf });
+      play(1, { clock: 'raf', loop: true });
+      await vi.advanceTimersByTimeAsync(0);
+      await raf.ticks(10, 1000 / 60);
+      player.handle({ type: 'pause', id: 1 });
+      expect(raf.waiting.size).toBe(0);
+      const before = FakeLottie.made[0]!.frames.length;
+      await raf.ticks(10, 1000 / 60);
+      expect(FakeLottie.made[0]!.frames.length).toBe(before);
+      player.handle({ type: 'resume', id: 1 });
+      await raf.ticks(5, 1000 / 60);
+      expect(FakeLottie.made[0]!.frames.length).toBeGreaterThan(before);
+    });
+
+    it('a player without raf keeps the timer clock', async () => {
+      const { replies, play } = setup();
+      play(1, { clock: 'raf' });
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(replies).toEqual([expect.objectContaining({ type: 'ended', id: 1 })]);
+    });
   });
 });

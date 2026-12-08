@@ -55,7 +55,7 @@ export class ReactionRendererFactory {
     const make = this.makers.get(kind);
     const all = { ...this.defaults, ...opts };
     try {
-      if (make) return make({ workers: this.config.workers, maxWorkers: this.maxWorkers(), ...all });
+      if (make) return make({ workers: this.config.workers, maxWorkers: this.maxWorkers(), workerClock: this.config.workerClock, ...all });
       this.logOnce(all, `${kind}: not registered`);
     } catch {
       this.logOnce(all, `${kind}: maker threw`);
