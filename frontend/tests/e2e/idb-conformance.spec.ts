@@ -51,7 +51,7 @@ test('the chat persistence cases pass on real Chromium IndexedDB', async () => {
       expect(results.filter((r) => !r.ok)).toEqual([]);
       expect(results.length).toBe(total);
       // Keep this coverage check in sync with the shared and browser-only persistence cases.
-      expect(results.length).toBe(50);
+      expect(results.length).toBe(51);
     } finally {
       await browser.close();
     }
