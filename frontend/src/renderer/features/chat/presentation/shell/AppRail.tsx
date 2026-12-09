@@ -3,6 +3,7 @@ import type { statusTone } from '../utils/model';
 import { unreadText } from '../utils/rail-rows';
 import { usePopover } from '../hooks/usePopover';
 import { PlatformTag, type Platform } from './PlatformTag';
+import { StressButtons } from './StressButtons';
 import { ThemeMenu, type ThemeChoice } from './ThemeMenu';
 
 type Tone = ReturnType<typeof statusTone>;
@@ -34,8 +35,8 @@ export interface AppRailProps {
 /** The account card takes focus itself: it holds no control. */
 const card = (popover: HTMLElement) => popover;
 
-/** The app's rail: the account (a button with a card of who and where), Messages with the unread count, the theme menu
- * and Sign out. A 64px strip on the left; below 760px the CSS turns it into the list pane's top app bar. */
+/** The app's rail: the account (a button with a card of who and where), Messages with the unread count, the stress-test
+ * buttons (bench builds only), the theme menu and Sign out. A 64px strip on the left; below 760px the CSS turns it into the list pane's top app bar. */
 export function AppRail({
   platform, device, name, initial, tone, statusState, statusText, statusTestId, pending, unread, signedIn, busy,
   theme, onThemeChange, themeError = null, onSignOut,
@@ -123,6 +124,7 @@ export function AppRail({
         </span>
       )}
       <span className="app-rail-gap" />
+      <StressButtons />
       {theme !== undefined && onThemeChange && <ThemeMenu value={theme} onChange={onThemeChange} error={themeError} />}
       {signedIn && (
         <button type="button" className="chat-rail-btn app-rail-signout" aria-label="Sign out" title="Sign out" disabled={busy} onClick={onSignOut}>
