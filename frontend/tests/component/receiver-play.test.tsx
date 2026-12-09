@@ -226,23 +226,90 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     expect(renderer.plays).toHaveLength(2);
   });
 
-  it('over the page budget a pill drops its play (marked played, the count still shows it)', async () => {
+  /** Three pills (revs 11, 12, 13) on a page whose share is 2 small; `update(i, r)` gives pill i a newer tap. */
+  function mountFlood(budget = createReceiveBudget({ small: 2, big: 1 })) {
     const renderer = new FakeRenderer();
-    const budget = createReceiveBudget({ small: 2, big: 1 });
     const seen = vi.fn();
-    renderWithReactions(
+    const taps = [11, 12, 13].map((rev) => reacts({ reactKey: 'heart', rev, at: Date.now() }));
+    const page = () => (
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={renderer}>
-          {[1, 2, 3].map((i) => <ReactChip key={i} reacts={reacts({ reactKey: 'heart', rev: 10 + i })} viewer="bob" sender="bob" onUnplayedSeen={seen} />)}
+          {taps.map((r, i) => <ReactChip key={i} reacts={r} viewer="bob" sender="bob" onUnplayedSeen={seen} />)}
         </ReactionRendererContext.Provider>
-      </ReceiveBudgetContext.Provider>,
+      </ReceiveBudgetContext.Provider>
     );
+    const view = renderWithReactions(page());
+    const update = (i: number, r: ChatViewReacts) => { taps[i] = r; view.rerender(page()); };
+    return { ...view, renderer, budget, seen, update };
+  }
+
+  it('over the page budget a pill keeps its latest tap (not marked played) and plays it when a slot frees', async () => {
+    const { renderer, budget, seen } = mountFlood();
+    showPill(1);
+    expect(renderer.plays).toHaveLength(2);
+    expect(seen.mock.calls.map((c) => c[0])).toEqual([11, 12]);
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    expect(renderer.plays).toHaveLength(3);
+    expect(seen.mock.calls.map((c) => c[0])).toEqual([11, 12, 13]);
+    expect(budget.stats()).toMatchObject({ played: 3, dropped: 0, late: 1, active: { small: 2 } });
+  });
+
+  it('newer taps on a pill in line replace its latest: only the last one plays, once', async () => {
+    const { renderer, seen, update } = mountFlood();
+    showPill(1);
+    update(2, reacts({ reactKey: 'heart', rev: 14, at: Date.now() }));
+    update(2, reacts({ reactKey: 'heart', rev: 15, at: Date.now() }));
+    expect(renderer.plays).toHaveLength(2);
+    await act(async () => renderer.plays[1]!.finish('ended'));
+    expect(renderer.plays).toHaveLength(3);
+    expect(seen.mock.calls.map((c) => c[0])).toEqual([11, 12, 15]);
+  });
+
+  it('a latest tap that went stale in line is marked played without a play, and the slot goes back', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const { renderer, budget, seen } = mountFlood();
+      showPill(1);
+      act(() => { vi.advanceTimersByTime(RECEIVE_PLAY_TTL_MS + 1); });
+      await act(async () => renderer.plays[0]!.finish('ended'));
+      expect(renderer.plays).toHaveLength(2);
+      expect(seen.mock.calls.map((c) => c[0])).toEqual([11, 12, 13]);
+      expect(budget.stats().active.small).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a pill in line that unmounts leaves the line', async () => {
+    const budget = createReceiveBudget({ small: 1, big: 1 });
+    const renderer = new FakeRenderer();
+    const pill = (rev: number) => <ReactChip reacts={reacts({ reactKey: 'heart', rev, at: Date.now() })} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />;
+    const page = (both: boolean) => (
+      <ReceiveBudgetContext.Provider value={budget}>
+        <ReactionRendererContext.Provider value={renderer}>
+          <div key="a">{pill(1)}</div>
+          {both && <div key="b">{pill(2)}</div>}
+        </ReactionRendererContext.Provider>
+      </ReceiveBudgetContext.Provider>
+    );
+    const view = renderWithReactions(page(true));
+    showPill(1);
+    view.rerender(page(false));
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    expect(renderer.plays).toHaveLength(1);
+    expect(budget.stats()).toMatchObject({ late: 0, active: { small: 0 } });
+  });
+
+  it('REACTION_RECEIVE_LATEST=0: over the page budget a pill drops its play (marked played, the count still shows it)', async () => {
+    setReactionConfig({ ...NO_COOLDOWN, receiveLatest: false });
+    const { renderer, budget, seen } = mountFlood();
     showPill(1);
     expect(renderer.plays).toHaveLength(2);
     expect(seen).toHaveBeenCalledTimes(3);
-    expect(budget.stats()).toMatchObject({ played: 2, dropped: 1 });
-    // A finished play frees its slot for the next tap.
+    expect(budget.stats()).toMatchObject({ played: 2, dropped: 1, late: 0 });
+    // A finished play frees its slot; the dropped tap never plays.
     await act(async () => renderer.plays[0]!.finish('ended'));
+    expect(renderer.plays).toHaveLength(2);
     expect(budget.stats().active.small).toBe(1);
   });
 

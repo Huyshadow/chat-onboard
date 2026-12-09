@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { RECEIVE_PLAY_TTL_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
@@ -8,6 +8,7 @@ import { ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { ReactionsDialog } from './ReactionsDialog';
 import { labelOf, totalsOf } from './react-totals';
+import type { LatestTap, PlaySize } from '@renderer/lib/reaction-anim/core/receive-budget';
 import { useReceiveBudget } from '../receive-budget';
 import { playableAt, restMs, useScrollGate, useStartPacer } from '../receive-rules';
 import { useReactionConfig, useReactionRenderer } from '../renderer-context';
@@ -31,7 +32,9 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  *
  * Under a flood (lib/reaction-anim/core/receive-budget.ts): a pill plays one received tap at a time. A newer tap that lands mid-play is not cut in:
  * when the play ends, the newest one still unplayed plays once and the ones between never do, so the last tap seen is always
- * the latest. A play also needs a slot of the page's share; with none free it is dropped (marked played, the count shows it).
+ * the latest. A play also needs a slot of the page's share; with none free it is dropped (marked played, the count shows it),
+ * except the pill's latest: a refused pill keeps its newest tap (not marked played; a newer tap on it replaces it, so the ones
+ * between never play) and gets in line; when a slot frees for it, that latest tap plays. REACTION_RECEIVE_LATEST=0 drops them all.
  * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen.
  * After a received play ends the pill rests before the next: under a flood every pull brings a newer tap, and without the rest
  * every pill would animate without a break. The rest follows the load when the play ends: 300 ms when the workers are calm, up
@@ -57,12 +60,29 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     slot.current?.();
     slot.current = null;
   }, []);
+  // This pill's place in the budget's line while the share is full (one per pill, so a re-run keeps it) and the slot freed for it;
+  // `handed` changing runs the start again, which plays the pill's latest tap.
+  const heldSize = useRef<PlaySize>('small');
+  const handedSlot = useRef<{ size: PlaySize; release: () => void } | null>(null);
+  const [handed, setHanded] = useState(0);
+  const latest = useMemo<LatestTap>(() => ({
+    play(release) {
+      handedSlot.current = { size: heldSize.current, release };
+      setHanded((n) => n + 1);
+    },
+  }), []);
+  /** The pill wants no play now: it leaves the line and a slot handed to it goes back. */
+  const giveBack = useCallback(() => {
+    budget.forget(latest);
+    handedSlot.current?.release();
+    handedSlot.current = null;
+  }, [budget, latest]);
   const rev = unplayed?.rev ?? 0;
   const reactKey = unplayed?.reactKey ?? null;
   const big = unplayed?.effect === 'big';
   const at = unplayed?.at;
   const config = useReactionConfig();
-  const { receivePlay, receiveCooldownMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
+  const { receivePlay, receiveLatest, receiveCooldownMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
   const gate = useScrollGate(config.scrollSpeedLimitPxS);
   const pacer = useStartPacer(config.startStaggerMs);
   // The end of the last received play's rest; a timer clears it so the newest tap waiting then plays.
@@ -75,16 +95,36 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const waits = receivePlay === 'trailing' && (play !== null || restUntil !== 0);
   const { seen, seenSince } = view;
   useEffect(() => {
-    if (!seen || reactKey === null || rev <= markedRev.current || waits) return;
+    if (!seen || reactKey === null || rev <= markedRev.current || waits) {
+      giveBack();
+      return;
+    }
+    /** Starts the play or drops it; false when the pill waits in line with its latest tap (not marked played). */
     const start = () => {
-      markedRev.current = rev;
-      report.current?.(rev);
-      const size = big ? 'big' : 'small';
-      free();
+      const size: PlaySize = big ? 'big' : 'small';
       // Stale: it arrived long before anyone could see it; the count already shows it.
       const stale = at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS;
-      slot.current = stale ? null : budget.take(size);
-      setPlay(slot.current ? { reactKey, size, nonce: -rev } : null);
+      const given = handedSlot.current;
+      handedSlot.current = null;
+      // The slot of the play this one replaces (restart) goes first, so the pill can take it again.
+      free();
+      let got: (() => void) | null = null;
+      if (given && given.size === size && !stale) got = given.release;
+      else given?.release();
+      if (!got && !stale) {
+        heldSize.current = size;
+        got = budget.take(size, receiveLatest ? latest : undefined);
+      }
+      if (!got && !stale && receiveLatest) {
+        setPlay(null);
+        return false;
+      }
+      budget.forget(latest);
+      markedRev.current = rev;
+      report.current?.(rev);
+      slot.current = got;
+      setPlay(got ? { reactKey, size, nonce: -rev } : null);
+      return got !== null;
     };
     if (!scrollRules) {
       start();
@@ -108,8 +148,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
           check();
           return false;
         }
-        start();
-        return slot.current !== null;
+        return start();
       });
     };
     check();
@@ -117,8 +156,11 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
       clearTimeout(timer);
       giveUp?.();
     };
-  }, [seen, seenSince, reactKey, rev, big, at, waits, budget, free, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
-  useEffect(() => free, [free]);
+  }, [seen, seenSince, reactKey, rev, big, at, waits, handed, budget, receiveLatest, latest, free, giveBack, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
+  useEffect(() => () => {
+    free();
+    giveBack();
+  }, [free, giveBack]);
   const done = useCallback(() => {
     free();
     setPlay(null);

@@ -21,6 +21,9 @@
 #   STORM_COMPARE=clock                       before = worker plays paced by a 60 fps timer (REACTION_WORKER_CLOCK=timeout), after =
 #                                             the worker's requestAnimationFrame (raf); both with the defaults otherwise; results in
 #                                             .run/bench/storm-clock
+#   STORM_COMPARE=latest                      before = every received tap over the page's share is dropped (REACTION_RECEIVE_LATEST=0),
+#                                             after = the latest one is held and plays when a slot frees; both with the defaults
+#                                             otherwise; results in .run/bench/storm-latest
 #   STORM_NOISE=storm|heavy                   storm (default) = the reaction flood on the viewer's own messages; heavy = the message
 #                                             storm (new messages followed at the bottom, reactions on them, two other busy chats);
 #                                             a heavy run's results go in .run/bench/<dir>-heavy
@@ -71,13 +74,16 @@ export OKR_CLIENT=$client
 if [ "$client" = web ] && [ "${STORM_WEB_HEADED:-1}" = 1 ]; then export HEADED=1; else unset HEADED; fi
   for side in ${STORM_SIDES:-before after}; do
     # The receive rules of this branch are on unless a side turns them off (the default modes measure other things with them on).
-    export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1 REACTION_START_STAGGER_MS=80 REACTION_WORKER_CLOCK=raf
+    export REACTION_SCROLL_RULES=1 REACTION_ADAPTIVE_REST=1 REACTION_COUNT_BUMP=1 REACTION_START_STAGGER_MS=80 REACTION_WORKER_CLOCK=raf REACTION_RECEIVE_LATEST=1
     if [ "$compare" = rules ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
       if [ "$side" = before ]; then export REACTION_SCROLL_RULES=0 REACTION_ADAPTIVE_REST=0 REACTION_COUNT_BUMP=0; fi
     elif [ "$compare" = stagger ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
       if [ "$side" = before ]; then export REACTION_START_STAGGER_MS=0; fi
+    elif [ "$compare" = latest ]; then
+      export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
+      if [ "$side" = before ]; then export REACTION_RECEIVE_LATEST=0; fi
     elif [ "$compare" = clock ]; then
       export REACTION_RECEIVE_PLAY=trailing REACTION_RECEIVE_LIMIT=1 REACTION_RECEIVE_COOLDOWN_MS=2000 REACTION_WORKERS=2 REACTION_WORKERS_MAX=4
       if [ "$side" = before ]; then export REACTION_WORKER_CLOCK=timeout; fi
@@ -120,11 +126,11 @@ RUN_DIR=$run_dir CLIENTS=$clients SCENARIOS=$scenarios REPEATS=$repeats SIDES=${
     const rec = (k) => median(ok.map((x) => x.receive?.[k]));
     const peak = (k) => median(ok.map((x) => x.receive?.peak?.[k]));
     console.log(client.padEnd(8), scenario.padEnd(12), side.padEnd(7), `${ok.length}/${runs.length} ok`, JSON.stringify({
-      median: m, played: rec("played"), dropped: rec("dropped"), peakSmall: peak("small"), peakBig: peak("big"),
+      median: m, played: rec("played"), dropped: rec("dropped"), late: rec("late"), peakSmall: peak("small"), peakBig: peak("big"),
       onScreen: ok.map((x) => x.storm?.targetsOnScreen), targets: ok[0].storm?.targets,
       peakWorkers: ok.map((x) => x.renderer?.peakWorkers),
     }));
-  }'
+  }' || status=$? # a run with no result fails the summary; the HTML report below is still written
 open_flag=; [ "${STORM_OPEN:-0}" = 1 ] && open_flag=--open
 node scripts/bench/storm-report.mjs $open_flag || status=$?
 exit "$status"

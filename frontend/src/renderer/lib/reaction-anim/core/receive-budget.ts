@@ -4,44 +4,82 @@ import { RECEIVE_PLAYS_BIG, RECEIVE_PLAYS_SMALL } from '@shared/limits';
 // play-book.ts) is shared by the picker's hover loops, my own taps and received ones: a flood of received taps on many messages
 // could take all 40 and leave my own taps refused, and every received long press would stop the big play before it. Received
 // plays take a slot here first; with none free the play is dropped, never queued (a queued animation is stale by the time it
-// plays): the pill is marked played and its count already shows the tap. REACTION_RECEIVE_LIMIT=0 lifts the share (the old behavior).
+// plays): the pill is marked played and its count already shows the tap. Except each pill's latest (REACTION_RECEIVE_LATEST=1, the
+// default): a refused pill holds its newest tap (a newer tap on it replaces the one held) and gets in line once; each slot freed goes
+// to the first pill in line, already held, and plays that pill's latest tap. REACTION_RECEIVE_LATEST=0 drops them all.
+// REACTION_RECEIVE_LIMIT=0 lifts the share (the old behavior).
 
 export type PlaySize = 'small' | 'big';
+
+/** A refused pill holding its latest tap: `play` gets a freed slot (already held) when its turn in line comes. */
+export interface LatestTap {
+  play(release: () => void): void;
+}
 
 export interface ReceiveStats {
   played: number;
   dropped: number;
+  /** A pill's latest tap played when a slot freed for it. */
+  late: number;
   active: Record<PlaySize, number>;
   peak: Record<PlaySize, number>;
 }
 
 export interface ReceiveBudget {
-  /** A slot for one received play, or null when the page's share is full. The release frees it once, however often it is called. */
-  take(size: PlaySize): (() => void) | null;
+  /**
+   * A slot for one received play, or null when the page's share is full. The release frees it once, however often it is called.
+   * Refused with `latest`, the pill gets in line for the next slot of this size; asking again keeps its place (another size moves it).
+   */
+  take(size: PlaySize, latest?: LatestTap): (() => void) | null;
+  /** The pill leaves the line (it left the screen, played, or unmounted). */
+  forget(latest: LatestTap): void;
   stats(): ReceiveStats;
   /** How full the small share is now, 0..1 (0 without a share): the rest after a received play grows with it (presentation/reactions/receive-rules.ts). */
   load(): number;
 }
 
 export function createReceiveBudget(limits: Record<PlaySize, number> = { small: RECEIVE_PLAYS_SMALL, big: RECEIVE_PLAYS_BIG }): ReceiveBudget {
-  const s: ReceiveStats = { played: 0, dropped: 0, active: { small: 0, big: 0 }, peak: { small: 0, big: 0 } };
+  const s: ReceiveStats = { played: 0, dropped: 0, late: 0, active: { small: 0, big: 0 }, peak: { small: 0, big: 0 } };
+  const line: Record<PlaySize, LatestTap[]> = { small: [], big: [] };
+  // A slot in use; its release hands it to the first pill in line (still in use), or gives it back to the share.
+  const slot = (size: PlaySize) => {
+    s.played += 1;
+    let mine = true;
+    return () => {
+      if (!mine) return;
+      mine = false;
+      const next = line[size].shift();
+      if (!next) {
+        s.active[size] -= 1;
+        return;
+      }
+      s.late += 1;
+      next.play(slot(size));
+    };
+  };
+  const forget = (latest: LatestTap) => {
+    line.small = line.small.filter((t) => t !== latest);
+    line.big = line.big.filter((t) => t !== latest);
+  };
   return {
-    take(size) {
-      if (s.active[size] >= limits[size]) {
+    take(size, latest) {
+      if (s.active[size] < limits[size]) {
+        s.active[size] += 1;
+        s.peak[size] = Math.max(s.peak[size], s.active[size]);
+        return slot(size);
+      }
+      if (!latest) {
         s.dropped += 1;
         return null;
       }
-      s.played += 1;
-      s.active[size] += 1;
-      s.peak[size] = Math.max(s.peak[size], s.active[size]);
-      let held = true;
-      return () => {
-        if (!held) return;
-        held = false;
-        s.active[size] -= 1;
-      };
+      if (!line[size].includes(latest)) {
+        forget(latest);
+        line[size].push(latest);
+      }
+      return null;
     },
-    stats: () => ({ played: s.played, dropped: s.dropped, active: { ...s.active }, peak: { ...s.peak } }),
+    forget,
+    stats: () => ({ played: s.played, dropped: s.dropped, late: s.late, active: { ...s.active }, peak: { ...s.peak } }),
     load: () => (Number.isFinite(limits.small) && limits.small > 0 ? Math.min(1, s.active.small / limits.small) : 0),
   };
 }
