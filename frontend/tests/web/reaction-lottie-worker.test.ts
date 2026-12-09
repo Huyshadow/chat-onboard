@@ -60,12 +60,13 @@ class FakeRaf {
 
 const ok = (text: string) => ({ ok: true, status: 200, text: async () => text });
 
-/** A play's canvas: its 2D context records what was copied onto it. */
+/** A play's canvas: its 2D context records what was copied onto it, and every call in order. */
 function playCanvas() {
   const copies: unknown[] = [];
-  const ctx = { clearRect: () => undefined, drawImage: (img: unknown) => copies.push(img) };
+  const ops: ('clear' | 'draw')[] = [];
+  const ctx = { clearRect: () => { ops.push('clear'); }, drawImage: (img: unknown) => { ops.push('draw'); copies.push(img); } };
   const canvas = { width: 0, height: 0, getContext: () => ctx } as unknown as OffscreenCanvas;
-  return { canvas, copies };
+  return { canvas, copies, ops };
 }
 
 function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?: number; raf?: FakeRaf } = {}) {
@@ -122,6 +123,20 @@ describe('reaction lottie worker', () => {
     expect(ended.ms).toBeLessThanOrEqual(1050);
     // The clip stays loaded for the next play of it (the cache drops it, not the play).
     expect(anim.destroyed).toBe(false);
+  });
+
+  it('the worker clears its canvas when a play ends, so the clip disappears without waiting for a busy page', async () => {
+    const { replies, player, play, canvases } = setup();
+    play(1);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(replies[0]).toMatchObject({ type: 'ended', id: 1 });
+    expect(canvases[0]!.ops.at(-2)).toBe('draw');
+    expect(canvases[0]!.ops.at(-1)).toBe('clear');
+
+    play(2, { loop: true });
+    await vi.advanceTimersByTimeAsync(300);
+    player.handle({ type: 'stop', id: 2 });
+    expect(canvases[1]!.ops.at(-1)).toBe('clear');
   });
 
   it('same src fetched once', async () => {
@@ -349,7 +364,7 @@ describe('reaction lottie worker', () => {
   describe('clock raf', () => {
     it('draws on display frames, one file frame per 60 Hz frame, and sets no timer', async () => {
       const raf = new FakeRaf();
-      const { replies, play } = setup({ raf });
+      const { replies, play, canvases } = setup({ raf });
       play(1, { clock: 'raf' });
       await vi.advanceTimersByTimeAsync(0);
       expect(vi.getTimerCount()).toBe(0);
@@ -359,7 +374,9 @@ describe('reaction lottie worker', () => {
       expect(anim.frames.length).toBeLessThanOrEqual(62);
       expect(anim.frames.at(-1)).toBe(59);
       expect(replies).toEqual([expect.objectContaining({ type: 'ended', id: 1 })]);
+      // Complete: no frame request left, and the canvas cleared by the worker itself.
       expect(raf.waiting.size).toBe(0);
+      expect(canvases[0]!.ops.at(-1)).toBe('clear');
     });
 
     it('a 120 Hz display still draws at most 60 frames a second', async () => {

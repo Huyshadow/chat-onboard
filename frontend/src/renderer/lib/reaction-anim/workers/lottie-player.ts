@@ -165,9 +165,12 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     return l;
   };
 
+  // The worker blanks its own canvas: the clip disappears on the worker's next frame, even while the page is busy and its
+  // `ended` handler has not run yet.
   const drop = (p: Play) => {
     plays.delete(p.id);
     p.cancel?.();
+    p.ctx?.clearRect(0, 0, p.width, p.height);
     if (p.loaded) p.loaded.users -= 1;
     p.loaded = null;
     trim();
