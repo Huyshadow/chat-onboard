@@ -22,12 +22,12 @@ describe('stress test buttons', () => {
     await vi.waitFor(() => expect((screen.getByTestId('stress-cpu-off') as HTMLButtonElement).disabled).toBe(false));
   });
 
-  it('Freeze blocks the main thread once for 3 s, after the click has painted', () => {
+  it('Freeze blocks the main thread once for 10 s, after the click has painted', () => {
     vi.useFakeTimers();
     open();
     fireEvent.click(screen.getByTestId('stress-freeze'));
     expect(stress.freezeMainThread).not.toHaveBeenCalled();
     vi.advanceTimersByTime(50);
-    expect(stress.freezeMainThread).toHaveBeenCalledExactlyOnceWith(3_000);
+    expect(stress.freezeMainThread).toHaveBeenCalledExactlyOnceWith(10_000);
   });
 });
