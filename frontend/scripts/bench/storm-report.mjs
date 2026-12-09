@@ -18,6 +18,7 @@ const COMPARES = {
   rules: { title: 'Receive rules', before: '#277 rules', after: 'New rules' },
   stagger: { title: 'Start stagger', before: 'All at once', after: '80 ms apart' },
   clock: { title: 'Worker clock', before: '60 fps timer', after: 'Worker rAF' },
+  latest: { title: 'Full share', before: 'Drop all', after: 'Play the latest' },
   receive: { title: 'Receive strategy', before: 'Restart, no share', after: 'Trailing + share' },
   cooldown: { title: 'Cooldown', before: 'No rest', after: '2 s rest' },
   workers: { title: 'Worker pool', before: 'Pool 2', after: 'Pool 2 → 4' },
@@ -75,6 +76,7 @@ const METRICS = [
   ['scroll.cycles', 'Scroll cycles run', '', null, 'Scroll'],
   ['receive.played', 'Received plays started', '', null, 'Receive'],
   ['receive.dropped', 'Received plays dropped', '', null, 'Receive'],
+  ['receive.late', 'Latest taps played when a slot freed', '', null, 'Receive'],
   ['receive.peak.small', 'Most small plays at once', '', null, 'Receive'],
   ['receive.peak.big', 'Most big plays at once', '', null, 'Receive'],
   ['renderer.refused', 'Plays refused by the renderer', '', 'down', 'Receive'],
@@ -169,7 +171,7 @@ function build(runs) {
 
 // Today's build: the app's defaults (reaction-config.ts). A run is "latest" when it ran with all of them (reaction or message storm);
 // a run from before a key existed (no startStaggerMs in its conditions) is not.
-const CURRENT = { scrollRules: '1', adaptiveRest: '1', countBump: '1', startStaggerMs: '80', receivePlay: 'trailing', receiveLimit: '1', receiveCooldownMs: '2000', workersMax: '4' };
+const CURRENT = { scrollRules: '1', adaptiveRest: '1', countBump: '1', startStaggerMs: '80', receivePlay: 'trailing', receiveLimit: '1', receiveLatest: '1', receiveCooldownMs: '2000', workersMax: '4' };
 const CURRENT_KIND = 'thorvg-worker';
 const isCurrent = (r) => r.status === 'ok' && r.kind === CURRENT_KIND
   && Object.entries(CURRENT).every(([k, v]) => String(r.conditions?.[k] ?? '') === v);

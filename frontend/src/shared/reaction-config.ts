@@ -8,6 +8,8 @@
 //                                 idle (never past half the CPU cores); equal to it (or below) = a fixed pool
 //   REACTION_INTERACT_STOP=0|1    default 0
 //   REACTION_RECEIVE_LIMIT=0|1    default 1; 0 = received reacts play without the page's share (the bench's "before")
+//   REACTION_RECEIVE_LATEST=0|1   default 1; while the share is full the latest refused tap is held and plays when a slot frees;
+//                                 0 = every refused tap is dropped
 //   REACTION_RECEIVE_COOLDOWN_MS=<0..60000>  default 2000; after a pill's received play ends it waits this long before the next
 //   REACTION_RECEIVE_PLAY=trailing|restart   default trailing; restart = a newer received tap stops its pill's play at once (the old behavior)
 //
@@ -52,6 +54,8 @@ export interface ReactionConfig {
   interactStop: boolean;
   /** Received reacts take a slot of the page's share (RECEIVE_PLAYS_*); off = no share (the renderer's 40 is the only cap). */
   receiveLimit: boolean;
+  /** The share full: the latest refused tap is held and plays when a slot frees (receive-budget.ts); off = every refused tap is dropped (marked played). */
+  receiveLatest: boolean;
   /** A newer received tap on a pill that is playing: `trailing` waits for the end, then plays the newest once; `restart` stops it and plays now. */
   receivePlay: ReceivePlay;
   /** The most a pill rests after its received play ends (trailing only; the newest tap then plays once). 0 = no rest. */
@@ -81,7 +85,7 @@ export const RECEIVE_PLAYS = ['trailing', 'restart'] as const;
 export type ReceivePlay = (typeof RECEIVE_PLAYS)[number];
 
 export const DEFAULT_REACTION_CONFIG: ReactionConfig = {
-  renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receivePlay: 'trailing', receiveCooldownMs: 2000,
+  renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receiveLatest: true, receivePlay: 'trailing', receiveCooldownMs: 2000,
   scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
   adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true,
   workerClock: 'raf',
@@ -104,6 +108,7 @@ const KEYS: { [K in keyof ReactionConfig]: Key } = {
   maxWorkers: int('REACTION_WORKERS_MAX', 0, MAX_REACTION_WORKERS),
   interactStop: flag('REACTION_INTERACT_STOP'),
   receiveLimit: flag('REACTION_RECEIVE_LIMIT'),
+  receiveLatest: flag('REACTION_RECEIVE_LATEST'),
   receivePlay: { env: 'REACTION_RECEIVE_PLAY', read: (t) => t, valid: (v) => RECEIVE_PLAYS.includes(v as ReceivePlay), says: RECEIVE_PLAYS.join(' or ') },
   receiveCooldownMs: int('REACTION_RECEIVE_COOLDOWN_MS', 0, 60_000),
   scrollRules: flag('REACTION_SCROLL_RULES'),
