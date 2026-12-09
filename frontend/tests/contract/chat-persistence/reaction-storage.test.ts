@@ -10,7 +10,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { RunnerTestSuite } from 'vitest';
 import { recordCheck } from '../../helpers/reaction/report';
-import type { ReactionCache } from '../../../src/chat/application/reaction-cache';
+import type { ReactionCache } from '../../../src/chat/application/reactions/reaction-cache';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
 import { openChatPersistence } from '../../../src/chat/adapters/storage/dal-store';
 import { openIndexedDbStore, type IndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';

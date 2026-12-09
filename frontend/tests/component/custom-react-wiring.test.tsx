@@ -2,10 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import type { ChatViewSnapshot } from '../../src/shared/domain/chat-view';
-import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
-import { renderSvgStill } from '../../src/renderer/features/chat/adapters/reaction-anim/svg-still';
+import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
+import { renderSvgStill } from '../../src/renderer/lib/reaction-anim/engines/svg-still';
 
-vi.mock('../../src/renderer/features/chat/adapters/reaction-anim/svg-still', () => ({ renderSvgStill: vi.fn() }));
+vi.mock('../../src/renderer/lib/reaction-anim/engines/svg-still', () => ({ renderSvgStill: vi.fn() }));
 afterEach(cleanup);
 
 const snapshot: ChatViewSnapshot = {

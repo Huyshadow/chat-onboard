@@ -115,7 +115,6 @@ function createFake() {
 
 export const fakeDesktop = createFake();
 
-// The renderer's lib/desktop.ts reads window.desktop once at import time, so a test must import this
-// module before the component under test. The object stays the same for the whole file; call
+// The page entry reads window.desktop once and tests build their access from fakeDesktop.api directly; this keeps window.desktop set for the few that read it. The object stays the same for the whole file; call
 // fakeDesktop.reset() in beforeEach.
 Object.defineProperty(window, 'desktop', { value: fakeDesktop.api, configurable: true });

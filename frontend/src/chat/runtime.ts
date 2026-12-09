@@ -8,9 +8,9 @@ import { hashFile } from './adapters/media/read-chunks';
 import { uploadFile, type UploadOptions } from './adapters/media/uploader';
 import { createPortServer } from './adapters/port/port-server';
 import { ToChat, type ChatOp, type FromChat } from './adapters/port/port-protocol';
-import { createChatSession, SessionFailure } from './application/session';
+import { createChatSession, SessionFailure } from './application/session/session';
 import { createSessionResources } from './session-wiring';
-import { observeFromEnv } from './application/react-observe';
+import { observeFromEnv } from './application/reactions/react-observe';
 import { IpcError } from '../shared/ipc/errors';
 import type { SessionStore, SessionWiringDeps } from './session-wiring';
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from './adapters/media/attachment-source-registry';
@@ -20,7 +20,7 @@ import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/p
 import { createDesktopReactFiles } from './adapters/media/desktop-react-files';
 import { openChatPersistence } from './adapters/storage/dal-store';
 
-export { STORE_RETRY_MS } from './application/session';
+export { STORE_RETRY_MS } from './application/session/session';
 
 export { MAX_UPLOAD_RETRIES } from './adapters/media/upload-manager';
 export type { RendererPort } from './adapters/port/port-server';

@@ -1,11 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { PlayHandle, PlayResult, ReactionClipFile } from '../../../adapters/reaction-anim/renderer';
-import { reactionAsset } from '../reaction-assets';
+import type { PlayHandle, PlayResult, ReactionClipFile } from '@renderer/lib/reaction-anim/core/renderer';
+import { reactionAsset } from '@renderer/lib/reaction-anim/assets/reaction-assets';
 import { useReactionRenderer } from '../renderer-context';
 import { ReactIcon } from './ReactIcon';
 
-export type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
+type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
 
 export interface ReactionLottieProps {
   reactKey: string;

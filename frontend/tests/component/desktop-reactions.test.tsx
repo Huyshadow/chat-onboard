@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, msg, openConversation, page, rows, signedIn } from './chat-fixtures';
 import { createDesktopChatAccess } from '../../src/renderer/features/chat/adapters/desktop/desktop-chat-access';
-import { pendingReactsKey } from '../../src/renderer/features/chat/application/pending-reacts';
+import { pendingReactsKey } from '../../src/renderer/features/chat/application/reactions/pending-reacts';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';

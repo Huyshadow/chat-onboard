@@ -41,7 +41,7 @@ Base: `2336076`; branch: `refactor/frontend-architecture-04-attachments`.
 This section records Task 5 only; the earlier checks above are historical evidence
 for the original messaging-core extraction, not whole-frontend completion.
 
-`application/session.ts` now owns the shared start/stop/request queue, admission,
+`application/session/session.ts` now owns the shared start/stop/request queue, admission,
 store-open retry exhaustion, replacement generations and flush-before-stop policy.
 Runtime composes concrete resources and translates IPC replies; native paths and
 media URLs remain in adapters. Selected-file tokens are released after the queued

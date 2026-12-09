@@ -4,8 +4,8 @@ import { fakeDesktop, ok } from '../helpers/fake-desktop';
 import { api, bodies, composer, conv, convList, fakeDrafts, flush, msg, ONLINE, openConversation, page, signedIn, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 import { AttachmentView } from '../../src/renderer/features/chat/presentation/attachments/AttachmentView';
-import { useDraft } from '../../src/renderer/features/chat/presentation/hooks/useDraft';
-import { useScrollAnchor } from '../../src/renderer/features/chat/presentation/hooks/useScrollAnchor';
+import { useDraft } from '../../src/renderer/features/chat/presentation/composer/useDraft';
+import { useScrollAnchor } from '../../src/renderer/features/chat/presentation/thread/useScrollAnchor';
 
 beforeEach(() => {
   fakeDesktop.reset();

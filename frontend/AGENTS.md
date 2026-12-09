@@ -32,7 +32,8 @@ Read `README.md` for commands and `docs/message-flow.md` for the message flow.
 - Follow existing TypeScript, React, CSS and ESLint conventions. Avoid unrelated reformatting.
 - Keep renderer chat components in their screen area under `src/renderer/features/chat/presentation/`
   (`shell/`, `conversations/`, `thread/`, `composer/`, `attachments/`, `reactions/components/`), each with its stylesheet,
-  hooks in `presentation/hooks/`, pure helpers in `presentation/utils/`. See `src/renderer/README.md` for the reading order.
+  hooks and pure helpers next to the area that uses them; helpers several areas use go in `presentation/shared/`. The reaction
+  animation library is `src/renderer/lib/reaction-anim/` and never imports the chat feature. See `src/renderer/README.md` for the reading order.
 - Use descriptive filenames; distinguish UI copy, message models and display helpers.
 - Import modules directly. Use source aliases (`@chat/`, `@db/`, `@main/`, `@platform/`,
   `@preload/`, `@renderer/`, `@shared/`) instead of imports traversing two or more parent

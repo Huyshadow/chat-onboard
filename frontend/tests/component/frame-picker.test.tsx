@@ -1,15 +1,15 @@
 import { act as actReact, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewMessage, ChatViewReacts, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
-import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { BrowserThread } from '../../src/renderer/web/BrowserThread';
 import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
-import { createPageReacts } from '../../src/renderer/features/chat/application/page-reacts';
+import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
-vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets', () => ({
+vi.mock('../../src/renderer/lib/reaction-anim/assets/reaction-assets', () => ({
   reactionAsset: (key: string, file: string) => assets.urls.get(`${key}/${file}`) ?? null,
 }));
 
@@ -310,8 +310,8 @@ describe('hover preview (plays on this device only, nothing is sent)', () => {
 
 describe('react icons (static idle.webp, glyph fallback)', () => {
   it('missing files return null: the chip and menu still show the glyphs, every icon names its react', async () => {
-    const real = await vi.importActual<typeof import('../../src/renderer/features/chat/presentation/reactions/reaction-assets')>(
-      '../../src/renderer/features/chat/presentation/reactions/reaction-assets');
+    const real = await vi.importActual<typeof import('../../src/renderer/lib/reaction-anim/assets/reaction-assets')>(
+      '../../src/renderer/lib/reaction-anim/assets/reaction-assets');
     expect(real.reactionAsset('no-such-react', 'idle.webp')).toBeNull();
     renderThread([message({ reacts: reacts([{ userId: 'tom', reactKey: 'heart', count: 2 }, { userId: 'tom', reactKey: 'haha', count: 1 }]) })]);
     const chip = screen.getByRole('button', { name: /^Reactions:/ });

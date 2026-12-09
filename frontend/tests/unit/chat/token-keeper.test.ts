@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AuthError, type TokenSet } from '../../../src/chat/adapters/auth/auth-client';
-import { createTokenKeeper } from '../../../src/chat/application/token-keeper';
+import { createTokenKeeper } from '../../../src/chat/application/session/token-keeper';
 
 const set = (n: number, accessExpiresIn = 900): TokenSet => ({
   accessToken: `at-${n}`, accessExpiresIn, refreshToken: `rt-${n}`, sessionExpiresIn: 604_800, user: { id: 'alice', displayName: 'Alice' },

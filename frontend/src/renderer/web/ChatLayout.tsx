@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { BrowserChatView } from '../features/chat/application/browser-chat';
-import type { PageReacts } from '../features/chat/application/page-reacts';
-import type { DirectoryPort } from '../features/chat/application/directory-port';
+import type { BrowserChatView } from '../features/chat/application/access/browser-chat';
+import type { PageReacts } from '../features/chat/application/reactions/page-reacts';
+import type { DirectoryPort } from '../features/chat/application/directory/directory-port';
 import { ConversationRail } from '../features/chat/presentation/conversations/ConversationRail';
 import { NewConversationDialog } from '../features/chat/presentation/conversations/NewConversationDialog';
-import { useDirectoryConversations } from '../features/chat/presentation/hooks/useDirectoryConversations';
-import { totalUnread } from '../features/chat/presentation/utils/rail-rows';
-import { useOpenConvObserve } from '../features/chat/presentation/hooks/useOpenConvObserve';
-import { searchLoaded } from '../features/chat/presentation/utils/loaded-search';
+import { useDirectoryConversations } from '../features/chat/presentation/conversations/useDirectoryConversations';
+import { totalUnread } from '../features/chat/presentation/conversations/rail-rows';
+import { useOpenConvObserve } from '../features/chat/presentation/shell/useOpenConvObserve';
+import { searchLoaded } from '../features/chat/presentation/conversations/loaded-search';
 import { BrowserThread, type ThreadControls } from './BrowserThread';
 
 interface ChatLayoutProps {
@@ -25,9 +25,10 @@ interface ChatLayoutProps {
   loadOlder?(beforeShow: () => void): Promise<void>;
   /** v1/4: the page's reaction lane. */
   reacts?: PageReacts;
+  stillUrl?: ((mediaId: string) => string | null) | undefined;
 }
 
-export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder, reacts }: ChatLayoutProps) {
+export function ChatLayout({ user, chat, select, setDirectoryIds, directory, controls, markRead, front, loadOlder, reacts, stillUrl }: ChatLayoutProps) {
   const { snapshot, loaded, selected, busy, progress } = chat;
   useOpenConvObserve(selected);
   const { titles, rows, directChats, presence, noteCreated } = useDirectoryConversations({
@@ -84,7 +85,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
         </div>
       ) : (
         <BrowserThread key={selected} snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
-          older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }} reacts={reacts}
+          older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }} reacts={reacts} stillUrl={stillUrl}
           conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}
       {creating && (

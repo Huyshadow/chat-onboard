@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createReceipts, DELIVERED_BATCH_MS, DELIVERED_MAX_CHATS, READ_DEBOUNCE_MS, type ReceiptsDeps } from '../../../src/chat/application/receipts';
+import { createReceipts, DELIVERED_BATCH_MS, DELIVERED_MAX_CHATS, READ_DEBOUNCE_MS, type ReceiptsDeps } from '../../../src/chat/application/engine/receipts';
 import type { ReceiptRow } from '../../../src/shared/domain/chat-domain';
 
 type Frame = Parameters<ReceiptsDeps['send']>[0];

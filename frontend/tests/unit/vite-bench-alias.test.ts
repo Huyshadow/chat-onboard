@@ -5,7 +5,7 @@ describe('rendererAliases', () => {
   const stubFor = (bench: boolean) => rendererAliases(bench).find((a) => a.find instanceof RegExp && a.find.test('./bench-renderers'));
 
   it('a shipped build resolves the bench renderers to the empty stub, so their files are never emitted', () => {
-    expect(stubFor(false)?.replacement).toMatch(/presentation\/reactions\/bench-renderers\.off\.ts$/);
+    expect(stubFor(false)?.replacement).toMatch(/lib\/reaction-anim\/bench\/bench-renderers\.off\.ts$/);
   });
 
   it('a REACTION_BENCH=1 build keeps the real module, and both keep the source aliases', () => {

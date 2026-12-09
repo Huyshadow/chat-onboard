@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createPendingReacts, PENDING_REACT_TTL_MS, type PendingOp, type PendingReacts, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
+import { createPendingReacts, PENDING_REACT_TTL_MS, type PendingOp, type PendingReacts, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/reactions/pending-reacts';
 import { REACT_PULL_TIMEOUT_MS } from '../../../src/shared/limits';
-import { createReactLane, type LaneState, type ReactLane, type ReactLaneDeps } from '../../../src/renderer/features/chat/application/react-lane';
+import { createReactLane, type LaneState, type ReactLane, type ReactLaneDeps } from '../../../src/renderer/features/chat/application/reactions/react-lane';
 import type { ReactAck, ReactOpWire } from '../../../src/shared/domain/chat-domain';
 
 // The sender lane (A0-A10): taps become pending ops, one merged batch per chat goes out every 500 ms, one batch is in flight

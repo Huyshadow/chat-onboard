@@ -5,15 +5,15 @@ import type { ChatViewReact } from '../../src/shared/domain/chat-view';
 import { FramePicker } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { CustomReacts, FrameCatalogue, ReactIcon, ReactStillUrl } from '../../src/renderer/features/chat/presentation/reactions/components/ReactIcon';
 import { CustomReactDialog, CUSTOM_REACT_ACCEPT } from '../../src/renderer/features/chat/presentation/reactions/components/CustomReactDialog';
-import { MAX_REACT_BYTES } from '../../src/shared/limits';
-import { renderLottieStill } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
-import { renderSvgStill } from '../../src/renderer/features/chat/adapters/reaction-anim/svg-still';
+import { MAX_REACT_BYTES } from '../../src/shared/domain/chat-domain';
+import { renderLottieStill } from '../../src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
+import { renderSvgStill } from '../../src/renderer/lib/reaction-anim/engines/svg-still';
 
-vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets', () => ({ reactionAsset: () => null }));
-vi.mock('../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer', () => ({
+vi.mock('../../src/renderer/lib/reaction-anim/assets/reaction-assets', () => ({ reactionAsset: () => null }));
+vi.mock('../../src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer', () => ({
   renderLottieStill: vi.fn(),
 }));
-vi.mock('../../src/renderer/features/chat/adapters/reaction-anim/svg-still', () => ({ renderSvgStill: vi.fn() }));
+vi.mock('../../src/renderer/lib/reaction-anim/engines/svg-still', () => ({ renderSvgStill: vi.fn() }));
 afterEach(cleanup);
 
 const MEDIA = '00000000-0000-4000-8000-00000000000a';

@@ -1,13 +1,13 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
-import { StaticRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
+import { StaticRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer-factory';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { ReactionLottie, type ReactionLottieProps } from '../../src/renderer/features/chat/presentation/reactions/components/ReactionLottie';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
-vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets', () => ({
+vi.mock('../../src/renderer/lib/reaction-anim/assets/reaction-assets', () => ({
   reactionAsset: (key: string, file: string) => assets.urls.get(`${key}/${file}`) ?? null,
 }));
 

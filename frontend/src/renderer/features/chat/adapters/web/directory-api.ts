@@ -1,6 +1,6 @@
 import { DIRECTORY_TIMEOUT_MS } from '@shared/limits';
-import type { AccessResult } from '@renderer/features/chat/application/chat-access';
-import type { ConversationTitle, DirectoryPort, Person } from '@renderer/features/chat/application/directory-port';
+import type { AccessResult } from '@renderer/features/chat/application/access/chat-access';
+import type { ConversationTitle, DirectoryPort, Person } from '@renderer/features/chat/application/directory/directory-port';
 
 /** What the bridge's `{ error }` names, as the desktop IPC codes the dialog already has copy for. */
 const CODES: Record<string, string> = { session_ended: 'E_CHAT_NOT_CONFIGURED', unknown_member: 'E_NOT_FOUND', bad_request: 'E_VALIDATION' };

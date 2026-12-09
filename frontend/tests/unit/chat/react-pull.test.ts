@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createReactPuller, type ReactLogPort } from '../../../src/chat/application/react-pull';
+import { createReactPuller, type ReactLogPort } from '../../../src/chat/application/reactions/react-pull';
 import { foldLogRows, reactViewRows, type MsgReactRows } from '../../../src/shared/domain/react-state';
 import type { AppliedReact, LogPage, LogRow, ReactSignal } from '../../../src/shared/domain/chat-domain';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';

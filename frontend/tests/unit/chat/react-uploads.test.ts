@@ -4,13 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CatalogueReact } from '../../../src/chat/application/react-catalogue';
+import type { CatalogueReact } from '../../../src/chat/application/reactions/react-catalogue';
 import { createCustomReactClient } from '../../../src/chat/adapters/server/reacts-api';
-import { checkReact, createReactUploads, isPngHead, MAX_REACT_BYTES as LANE_MAX, sniffReact, type CustomReactResult, type PickedReact, type ReactUploadsDeps } from '../../../src/chat/application/react-uploads';
+import { checkReact, createReactUploads, isPngHead, MAX_REACT_BYTES as LANE_MAX, sniffReact, type CustomReactResult, type PickedReact, type ReactUploadsDeps } from '../../../src/chat/application/reactions/react-uploads';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 import type { ReactUploadRecord } from '../../../src/shared/domain/chat-domain';
-import { MAX_REACT_BYTES } from '../../../src/shared/limits';
+import { MAX_REACT_BYTES } from '../../../src/shared/domain/chat-domain';
 
 const log = createLogger([]);
 const cleanups: (() => void)[] = [];

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FrameCache, frameKey } from '../../../src/renderer/features/chat/adapters/reaction-anim/frame-cache';
+import { FrameCache, frameKey } from '../../../src/renderer/lib/reaction-anim/frames/frame-cache';
 
 const MB = 1024 * 1024;
 const bmp = (w: number, h: number) => ({ width: w, height: h, close: vi.fn<() => void>() });

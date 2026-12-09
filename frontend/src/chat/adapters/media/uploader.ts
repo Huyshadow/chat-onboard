@@ -1,4 +1,4 @@
-import { backoffDelay } from '@chat/application/backoff';
+import { backoffDelay } from '@chat/application/engine/backoff';
 import { missingChunks, planChunks, type ChunkRange } from './chunks';
 import { MediaError } from './media-api';
 

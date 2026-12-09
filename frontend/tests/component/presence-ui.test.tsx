@@ -5,11 +5,11 @@ import { api, conv, desktopAccess, flush, signedIn } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 import { ConversationRail } from '../../src/renderer/features/chat/presentation/conversations/ConversationRail';
 import { PresenceLabel } from '../../src/renderer/features/chat/presentation/thread/PresenceLabel';
-import type { RailRow } from '../../src/renderer/features/chat/presentation/utils/rail-rows';
+import type { RailRow } from '../../src/renderer/features/chat/presentation/conversations/rail-rows';
 import { WebChat } from '../../src/renderer/web/WebChat';
 import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';
-import type { WebAuthApi } from '../../src/renderer/features/chat/adapters/web/auth-api';
-import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory-port';
+import type { WebAuthApi } from '../../src/renderer/features/chat/ports/web-auth';
+import type { DirectoryPort } from '../../src/renderer/features/chat/application/directory/directory-port';
 import type { WebChatSnapshot } from '../../src/shared/web-chat';
 
 

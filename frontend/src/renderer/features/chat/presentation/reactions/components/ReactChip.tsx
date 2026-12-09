@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { createPortal } from 'react-dom';
 import { RECEIVE_PLAY_TTL_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
-import { capCount } from '../../utils/model';
-import { usePillSeen } from '../use-pill-seen';
+import { capCount } from '@renderer/features/chat/presentation/shared/model';
+import { usePillSeen } from '../usePillSeen';
 import { ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { ReactionsDialog } from './ReactionsDialog';
@@ -29,7 +29,7 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * at most once per mount even before the view drops it. Its nonce is the negative revision, so it never meets one of
  * my own taps' nonces.
  *
- * Under a flood (receive-budget.ts): a pill plays one received tap at a time. A newer tap that lands mid-play is not cut in:
+ * Under a flood (lib/reaction-anim/core/receive-budget.ts): a pill plays one received tap at a time. A newer tap that lands mid-play is not cut in:
  * when the play ends, the newest one still unplayed plays once and the ones between never do, so the last tap seen is always
  * the latest. A play also needs a slot of the page's share; with none free it is dropped (marked played, the count shows it).
  * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen.

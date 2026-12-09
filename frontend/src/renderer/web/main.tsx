@@ -2,14 +2,17 @@ import '../styles.css';
 import { createRoot } from 'react-dom/client';
 import { WebChat } from './WebChat';
 import { WorkerGate } from './WorkerGate';
+import { createPageProbe } from '../observe/probe';
+import { createPageServices, PageServicesProvider } from '../features/chat/presentation/shared/page-services';
 import { createBrowserChatAccess } from '../features/chat/adapters/web/chat-access';
 import { createWebAuthApi } from '../features/chat/adapters/web/auth-api';
 import { createWebDirectory } from '../features/chat/adapters/web/directory-api';
 import { createWorkerChatApi } from '../features/chat/adapters/web/worker-api';
 import { createRespawningWorker } from '../features/chat/adapters/web/respawning-worker';
-import { withOfflineTitles } from '../features/chat/application/offline-directory';
-import { ReactionRendererFactory } from '../features/chat/adapters/reaction-anim/renderer-factory';
-import { loadBenchRenderers } from '../features/chat/presentation/reactions/register-renderers';
+import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';
+import { withOfflineTitles } from '../features/chat/application/directory/offline-directory';
+import { ReactionRendererFactory } from '../lib/reaction-anim/core/renderer-factory';
+import { loadBenchRenderers } from '../lib/reaction-anim/bench/register-renderers';
 import { ReactionFactoryContext } from '../features/chat/presentation/reactions/renderer-context';
 import { DEFAULT_REACTION_CONFIG, reactionConfigOf } from '@shared/reaction-config';
 
@@ -31,7 +34,7 @@ async function start(): Promise<void> {
 
   // The reaction animation load seam (spec 5.7): only a page the load e2e opened carries the flag.
   if (window.__REACTION_LOAD_E2E__) {
-    void import('../features/chat/presentation/reactions/load-bench').then(({ startReactionLoadBench }) => startReactionLoadBench(reactions));
+    void import('../lib/reaction-anim/bench/load-bench').then(({ startReactionLoadBench }) => startReactionLoadBench(reactions));
   }
 
   const root = createRoot(document.getElementById('root')!);
@@ -40,7 +43,10 @@ async function start(): Promise<void> {
     respawned: () => api.reattach(),
   });
   const api = createWorkerChatApi(worker);
-  root.render(<ReactionFactoryContext.Provider value={reactions}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate></ReactionFactoryContext.Provider>);
+  // One probe, one set of receive rules and one picker flag for this page, made here and passed down.
+  const probe = createPageProbe();
+  const services = createPageServices(probe);
+  root.render(<ReactionFactoryContext.Provider value={reactions}><PageServicesProvider services={services}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api, probe)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} stillUrl={reactStillUrls.url} /></WorkerGate></PageServicesProvider></ReactionFactoryContext.Provider>);
 }
 
 void start();

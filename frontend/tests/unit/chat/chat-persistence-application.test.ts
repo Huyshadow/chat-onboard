@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPersistenceCoordinator, type ChatPersistence, type PersistenceSnapshot } from '../../../src/chat/application/persistence';
+import { createPersistenceCoordinator, type ChatPersistence, type PersistenceSnapshot } from '../../../src/chat/application/engine/persistence';
 
 const initial = (): PersistenceSnapshot => ({ convs: new Map([[1, { cursor: 2, lastSeq: 2, readSeq: 0 }]]), outbox: new Map(), ids: { last: 0, recent: new Map() } });
 

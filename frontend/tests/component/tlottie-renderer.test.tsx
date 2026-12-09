@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TLottieRenderer, type TLottieLib } from '../../src/renderer/features/chat/adapters/reaction-anim/tlottie-renderer';
-import type { PlayRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { TLottieRenderer, type TLottieLib } from '../../src/renderer/lib/reaction-anim/engines/tlottie-renderer';
+import type { PlayRequest } from '../../src/renderer/lib/reaction-anim/core/renderer';
 
 type Listener = (p: unknown) => void;
 class FakePlayer {

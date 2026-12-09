@@ -1,4 +1,4 @@
-import { createWriteQueue } from '@chat/application/write-queue';
+import { createWriteQueue } from '@chat/application/engine/write-queue';
 import { realScheduler } from '@platform/scheduler';
 import type { Logger } from '@platform/logger';
 import {
@@ -11,9 +11,9 @@ import type { AnyChannel, ResultOf } from '@shared/ipc/contract';
 import type { PortClient } from '@shared/ipc/port-client';
 import type { UnsentRow, WriteOp } from '@shared/domain/chat-domain';
 import { MAX_DAL_CONVS } from '@shared/limits';
-import { fromUnsentRow, outboxOps, type AppendBatch, type AppendResult, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type SaveResult, type UnsentStorage } from '@chat/application/persistence';
-import type { ReactionCache } from '@chat/application/reaction-cache';
-import type { SyncStorage } from '@chat/application/sync-storage';
+import { fromUnsentRow, outboxOps, type AppendBatch, type AppendResult, type ChatPersistence, type OutboxEntry, type PersistenceSnapshot, type SaveResult, type UnsentStorage } from '@chat/application/engine/persistence';
+import type { ReactionCache } from '@chat/application/reactions/reaction-cache';
+import type { SyncStorage } from '@chat/application/sync/sync-storage';
 import { createAttachmentSourceRegistry, type AttachmentSourceRegistry } from '../media/attachment-source-registry';
 
 export class DalError extends Error {

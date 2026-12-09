@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { searchLoaded } from '../../../src/renderer/features/chat/presentation/utils/loaded-search';
+import { searchLoaded } from '../../../src/renderer/features/chat/presentation/conversations/loaded-search';
 import type { ChatViewMessage } from '../../../src/shared/domain/chat-view';
 import { MAX_CHAT_SEARCH_HITS } from '../../../src/shared/limits';
 

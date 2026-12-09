@@ -1,4 +1,4 @@
-import { backoffDelay } from '@chat/application/backoff';
+import { backoffDelay } from '@chat/application/engine/backoff';
 import type { Engine } from './engine';
 import { encodeFrame, FrameDecoder, FrameType } from './frame';
 import { parseInbound, PROTOCOL_VERSION } from './protocol';

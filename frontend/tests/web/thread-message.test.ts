@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatViewMessage } from '../../src/shared/domain/chat-view';
-import type { ViewMessage } from '../../src/renderer/features/chat/application/history-model';
-import { continuesGroup, GROUP_GAP_MS, rowKey } from '../../src/renderer/features/chat/presentation/utils/model';
-import { fromChatViewMessage, fromViewMessage, keepSame, keepUnchanged, type ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
+import type { ViewMessage } from '../../src/renderer/features/chat/application/history/history-model';
+import { continuesGroup, GROUP_GAP_MS, rowKey } from '../../src/renderer/features/chat/presentation/shared/model';
+import { fromChatViewMessage, fromViewMessage, keepSame, keepUnchanged, type ThreadMessage } from '../../src/renderer/features/chat/presentation/thread/thread-message';
 
 const view = (over: Partial<ViewMessage>): ViewMessage => ({
   convId: 1, seq: null, clientMsgId: null, sender: 'alice', body: 'hi', ts: 0, mine: false, state: 'sent', attachment: null, ...over,

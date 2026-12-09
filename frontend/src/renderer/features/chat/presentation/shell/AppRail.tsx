@@ -1,7 +1,7 @@
 import { useId } from 'react';
-import type { statusTone } from '../utils/model';
-import { unreadText } from '../utils/rail-rows';
-import { usePopover } from '../hooks/usePopover';
+import type { statusTone } from '../shared/model';
+import { unreadText } from '../conversations/rail-rows';
+import { usePopover } from './usePopover';
 import { PlatformTag, type Platform } from './PlatformTag';
 import { StressButtons } from './StressButtons';
 import { ThemeMenu, type ThemeChoice } from './ThemeMenu';

@@ -6,9 +6,10 @@
   },
   "include": [
     "src/chat/adapters/storage/indexeddb-*.ts",
+    "src/chat/adapters/storage/indexeddb/*.ts",
     "src/chat/adapters/storage/chat-session-store.ts",
     "src/chat/adapters/server/ws-socket.ts",
-    "src/chat/browser-runtime.ts", "src/chat/web/reaction-harness.ts",
+    "src/chat/browser-runtime.ts", "src/chat/browser-runtime/*.ts", "src/chat/web/reaction-harness.ts",
     "tests/unit/chat/ws-socket.test.ts",
     "tests/unit/chat/browser-runtime.test.ts",
     "tests/contract/chat-persistence",

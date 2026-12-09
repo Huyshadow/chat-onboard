@@ -1,26 +1,14 @@
 import type { DesktopApi } from '@shared/desktop-api';
-import type { DesktopChatAccess } from '@renderer/features/chat/application/chat-access';
-import type { DirectoryPort } from '@renderer/features/chat/application/directory-port';
-import { withOfflineTitles, type TitleCache } from '@renderer/features/chat/application/offline-directory';
+import { withOfflineTitles, type TitleCache } from '@renderer/features/chat/application/directory/offline-directory';
 import { createDesktopDirectory } from './desktop-directory';
-import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/message-submission';
-import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/page-reacts';
+import { createPageSubmission, type PageSubmission } from '@renderer/features/chat/application/send/message-submission';
+import { createSenderArming } from '@renderer/features/chat/application/send/sender-arming';
+import { createPageReacts, type PageReacts } from '@renderer/features/chat/application/reactions/page-reacts';
 import { createPageObserver, withObserverIdentity } from '../page-observer';
-import { noteSignalAt } from '@renderer/observe/probe';
-import type { ChatStatus } from '@shared/ipc/channels/chat';
-
-export type DesktopSendResult = Awaited<ReturnType<DesktopApi['chat']['send']>>;
-
-/** Desktop access for the renderer: the application ports plus the operations the panel calls directly. */
-export interface DesktopRendererAccess extends DesktopChatAccess {
-  chat: DesktopApi['chat'];
-  settings: DesktopApi['settings'];
-  directory: DirectoryPort;
-  /** v1/2: the Page's client_msg_id clock and held queue (R13: one per window), armed by ENGINE_READY. */
-  sender: PageSubmission<DesktopSendResult>;
-  /** v1/4: the Page's reaction lane, pending_reacts and overlay (§6.5, R8: one per window). */
-  reacts: PageReacts;
-}
+import { createPageProbe } from '@renderer/observe/probe';
+import type { PageProbe } from '../../ports/page-probe';
+import type { ChatStatus } from '../../ports/desktop-chat';
+import type { DesktopRendererAccess, DesktopSendResult } from '../../ports/desktop-access';
 
 /** The window's localStorage, or null when the browser blocks it (pending_reacts then lives in memory). */
 function windowStorage(): Storage | null {
@@ -32,15 +20,14 @@ function windowStorage(): Storage | null {
 }
 
 /**
- * The window's Page sender and reaction lane. The sender is armed by each ENGINE_READY in the status main keeps and fed each
- * chat's unsent count. The lane learns who is signed in and whether the chat is up from the same status (signed out clears
- * pending_reacts, G2), and what the chat process says about reactions from `reactEvent`.
+ * The window's Page sender and reaction lane. What arms them from each status (ENGINE_READY, signed in or out, the unsent counts) is
+ * application/send/sender-arming.ts; this wires it to the preload bridge, feeding it every pushed and every read status.
  */
-function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendResult>; reacts: PageReacts; feed(status: ChatStatus): void } {
-  const observer = createPageObserver();
+function desktopSender(api: DesktopApi, probe: PageProbe): { sender: PageSubmission<DesktopSendResult>; reacts: PageReacts; feed(status: ChatStatus): void } {
+  const observer = createPageObserver(undefined, { probe });
   const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: windowStorage(),
-    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint, signalSeen: noteSignalAt }),
+    ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint, signalSeen: probe.noteSignalAt }),
     // Fire and forget: the answer (REACT_ACK_BATCH) comes back as a reactEvent; a batch that did not leave is resent by the lane.
     transmit: (convId, ops) => { void api.chat.reactBatch({ convId, ops }).catch(() => undefined); },
     view: (v) => { void api.chat.reactView(v).catch(() => undefined); },
@@ -58,26 +45,7 @@ function desktopSender(api: DesktopApi): { sender: PageSubmission<DesktopSendRes
   });
   observer.queues.react = () => reacts.queue();
   observer.queues.send = () => sender.counts();
-  let readyId: number | null = null;
-  let counted = new Set<number>();
-  const feed = (status: ChatStatus) => {
-    reacts.identity(status.state === 'signedOut' || status.user === null || status.device === null ? null : { user: status.user, device: status.device });
-    reacts.connection(status.state);
-    if (status.engine && status.engine.readyId !== readyId) {
-      readyId = status.engine.readyId;
-      sender.engineReady(status.engine);
-    } else if (!status.engine && readyId !== null) {
-      readyId = null;
-      sender.engineGone();
-    }
-    const next = new Set<number>();
-    for (const s of status.sends ?? []) {
-      sender.sendState(s.convId, s.pending);
-      next.add(s.convId);
-    }
-    for (const convId of counted) if (!next.has(convId)) sender.sendState(convId, 0);
-    counted = next;
-  };
+  const feed = createSenderArming(sender, reacts);
   api.chat.onStatus(feed);
   void Promise.resolve().then(() => api.chat.status()).then((res) => { if (res?.ok) feed(res.data); }, () => undefined);
   return { sender, reacts, feed };
@@ -95,22 +63,43 @@ function desktopTitleCache(chat: Pick<DesktopApi['chat'], 'keptTitles' | 'keepTi
 }
 
 /** Composition root for the Electron renderer: binds the preload API. */
-export function createDesktopChatAccess(api: DesktopApi): DesktopRendererAccess {
+export function createDesktopChatAccess(api: DesktopApi, probe: PageProbe = createPageProbe()): DesktopRendererAccess {
   // Wired on first use: the status it needs is read then (every later read and push feeds it too).
   let sendPath: ReturnType<typeof desktopSender> | null = null;
-  const wired = () => (sendPath ??= desktopSender(api));
+  const wired = () => (sendPath ??= desktopSender(api, probe));
   return {
     kind: 'desktop',
     chat: {
-      ...api.chat,
       // Every status the window reads also arms (or disarms) the Page sender, not only the pushed ones.
       status: async () => {
         const res = await api.chat.status();
         if (res?.ok) wired().feed(res.data);
         return res;
       },
+      onStatus: (listener) => api.chat.onStatus(listener),
+      login: (req) => api.chat.login(req),
+      logout: () => api.chat.logout(),
+      tryAgain: () => api.chat.tryAgain(),
+      resetData: () => api.chat.resetData(),
+      conversations: () => api.chat.conversations(),
+      onChanged: (listener) => api.chat.onChanged(listener),
+      search: (req) => api.chat.search(req),
+      attach: (req) => api.chat.attach(req),
+      onUploadProgress: (listener) => api.chat.onUploadProgress(listener),
+      retry: (clientMsgId) => api.chat.retry(clientMsgId),
+      discard: (clientMsgId) => api.chat.discard(clientMsgId),
+      saveAttachment: (mediaId) => api.chat.saveAttachment(mediaId),
+      reactUploads: () => api.chat.reactUploads(),
+      reactUpload: (req) => api.chat.reactUpload(req),
+      reactDismiss: (req) => api.chat.reactDismiss(req),
+      reactDelete: (req) => api.chat.reactDelete(req),
+      onReactLibraryChanged: (listener) => api.chat.onReactLibraryChanged(listener),
     },
-    settings: api.settings,
+    settings: {
+      get: () => api.settings.get(),
+      update: (patch) => api.settings.update(patch),
+      onChanged: (listener) => api.settings.onChanged(listener),
+    },
     directory: withOfflineTitles(createDesktopDirectory(api.chat), desktopTitleCache(api.chat)),
     history: {
       messages: (query) => api.chat.messages(query),

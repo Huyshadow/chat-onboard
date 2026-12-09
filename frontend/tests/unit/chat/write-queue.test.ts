@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createWriteQueue } from '../../../src/chat/application/write-queue';
+import { createWriteQueue } from '../../../src/chat/application/engine/write-queue';
 
 const schedule = (fn: () => void, ms: number) => {
   const timer = setTimeout(fn, ms);

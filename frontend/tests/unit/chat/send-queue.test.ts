@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSendQueue, type SendQueueRow } from '../../../src/chat/application/send-queue';
+import { createSendQueue, type SendQueueRow } from '../../../src/chat/application/engine/send-queue';
 
 const row = (id: number, overrides: Partial<SendQueueRow> = {}): SendQueueRow => ({
   clientMsgId: String(id), convId: 1, body: 'hello', ts: 1, status: 'pending', attempts: 0, ...overrides,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createPageReacts, type MessageRef } from '../../../src/renderer/features/chat/application/page-reacts';
-import type { PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
+import { createPageReacts, type MessageRef } from '../../../src/renderer/features/chat/application/reactions/page-reacts';
+import type { PendingReactsStorage } from '../../../src/renderer/features/chat/application/reactions/pending-reacts';
 import type { ChatViewReacts } from '../../../src/shared/domain/chat-view';
 import type { ReactObserver } from '../../../src/shared/observe/event';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';

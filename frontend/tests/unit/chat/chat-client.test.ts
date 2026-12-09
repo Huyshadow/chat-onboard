@@ -6,7 +6,7 @@ import { createEngine } from '../../../src/chat/adapters/server/engine';
 import { encodeFrame, FrameDecoder, FrameType, type Frame } from '../../../src/chat/adapters/server/frame';
 import type { StoredMessage } from '../../../src/shared/ipc/dal';
 import { fakeServer as socketServer } from '../../helpers/fake-cs';
-import type { DifferencePort, EnginePhase } from '../../../src/chat/application/chat-engine';
+import type { DifferencePort, EnginePhase } from '../../../src/chat/application/engine/chat-engine';
 import { createTestNet } from '../../helpers/test-net';
 
 const transport = createTestNet();

@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react';
-import type { DesktopRendererAccess, DesktopSendResult } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
-import type { PageMessage } from '@renderer/features/chat/application/message-submission';
-import { composerHint } from '../utils/attachment-display';
-import type { LocalSends } from '@renderer/features/chat/application/conversation';
-import { chatMessageFor } from '../utils/ui-copy';
-import { toastFor, type Toast } from '../utils/send-status';
-import { useDraft } from '../hooks/useDraft';
+import type { DesktopRendererAccess, DesktopSendResult } from '@renderer/features/chat/ports/desktop-access';
+import type { PageMessage } from '@renderer/features/chat/application/send/message-submission';
+import { composerHint } from '../shared/attachment-display';
+import type { LocalSends } from '@renderer/features/chat/application/history/conversation';
+import { chatMessageFor } from '../shared/ui-copy';
+import { toastFor, type Toast } from '../thread/send-status';
+import { useDraft } from './useDraft';
 import { ComposerView } from './ComposerView';
 
 export interface ComposerProps {

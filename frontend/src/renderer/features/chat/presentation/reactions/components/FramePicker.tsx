@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
@@ -12,9 +12,6 @@ import { labelOf } from './react-totals';
 export const FRAME_REACTS = SEEDED_REACTS;
 
 interface FrameReact { id: string; key: string; label: string; custom?: boolean }
-
-// The catalogue context lives with ReactIcon, which draws from it; re-exported for the hosts that provide it.
-export { FrameCatalogue } from './ReactIcon';
 
 /** "My reacts": my custom reacts that are not deleted, from the catalogue (the owner index on the device side). */
 function useMyReacts(me: string | null): readonly FrameReact[] {
@@ -70,10 +67,18 @@ const TIP_ROOM = 34;
  */
 /** Fired on `document` with the opener's id when a picker opens; every other open picker closes. */
 const PICKER_OPENED = 'chat-frame-picker-opened';
-/** True while a full panel is open: hovering another message then leaves it be (the way to it can cross the next bubble), and a press outside closes it. */
-let widePanelOpen = false;
+/**
+ * True while a full panel is open on the page: hovering another message then leaves it be (the way to it can cross the next bubble), and a press
+ * outside closes it. One flag per page, made by the page entry (page-services.tsx) and shared by every picker through context.
+ */
+export type WidePanelOpen = { current: boolean };
+export const WidePanelOpenContext = createContext<WidePanelOpen | null>(null);
 
 export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, openSignal = 0 }: ReactPickerProps) {
+  const provided = useContext(WidePanelOpenContext);
+  // Without a provider (a test that renders one picker) the flag is this picker's own.
+  const own = useRef<WidePanelOpen>({ current: false });
+  const widePanelOpen = provided ?? own.current;
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
   // The choice being held: it grows until the long press fires.
@@ -119,7 +124,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   useEffect(() => {
     if (openSignal === asked.current) return;
     asked.current = openSignal;
-    if (disabled || open || widePanelOpen) return;
+    if (disabled || open || widePanelOpen.current) return;
     cancelClosing();
     setIntro(new Set(list.map((r) => r.id)));
     setOpen(true);
@@ -171,9 +176,9 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   );
   useEffect(() => {
     if (!open || !wide) return;
-    widePanelOpen = true;
-    return () => { widePanelOpen = false; };
-  }, [open, wide]);
+    widePanelOpen.current = true;
+    return () => { widePanelOpen.current = false; };
+  }, [open, wide, widePanelOpen]);
   // The full panel opens upward, where the bar was, so the pointer that pressed the chevron is already on it (below, reaching it would
   // cross the next message, whose hover opens its own bar and closes this one). With less room above than the panel is tall, and more
   // below, it opens downward instead; the thread's scroll box clips it at the composer, so room below counts only up to there.

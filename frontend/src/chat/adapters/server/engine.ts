@@ -1,7 +1,7 @@
-import { createChatEngine } from '@chat/application/engine';
-import type { ChatEngine, ChatEngineDeps, ChatEngineState, ChatEvent } from '@chat/application/chat-engine';
-import type { Update } from '@chat/application/inbound-queue';
-import { sendBatchItem } from '@chat/application/send-queue';
+import { createChatEngine } from '@chat/application/engine/engine';
+import type { ChatEngine, ChatEngineDeps, ChatEngineState, ChatEvent } from '@chat/application/engine/chat-engine';
+import type { Update } from '@chat/application/engine/inbound-queue';
+import { sendBatchItem } from '@chat/application/engine/send-queue';
 import type { StoredMessage } from '@shared/domain/chat-domain';
 import { FrameType } from './frame';
 import { type InboundFrame, type WireMessage, type WireUpdate } from './protocol';

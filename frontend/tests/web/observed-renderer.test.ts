@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ObservedRenderer, withObservation } from '../../src/renderer/features/chat/adapters/reaction-anim/observed-renderer';
-import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { ObservedRenderer, withObservation } from '../../src/renderer/lib/reaction-anim/decorators/observed-renderer';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
 
 // The harness's view of drawing: anim.start / anim.end around each reaction animation, and worker.render per worker render. A decorator,
 // so the renderer itself (and the page when observing is off) stays as it was.

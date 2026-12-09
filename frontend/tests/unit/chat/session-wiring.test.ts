@@ -7,16 +7,16 @@ import { uploadFile } from '../../../src/chat/adapters/media/uploader';
 import type { ClientOptions } from '../../../src/chat/adapters/server/client-core';
 import { FrameType } from '../../../src/chat/adapters/server/frame';
 import { createBlobSourceRegistry, type BlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
-import type { ChatPersistence, OutboxEntry, PersistenceSnapshot } from '../../../src/chat/application/persistence';
+import type { ChatPersistence, OutboxEntry, PersistenceSnapshot } from '../../../src/chat/application/engine/persistence';
 import { createSessionResources, type AttachmentWiring, type SessionUploadDeps } from '../../../src/chat/session-wiring';
 import { createLogger } from '../../../src/platform/logger';
-import type { ReactLogPort } from '../../../src/chat/application/react-pull';
+import type { ReactLogPort } from '../../../src/chat/application/reactions/react-pull';
 import type { LogPage, LogRow } from '../../../src/shared/domain/chat-domain';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 import { ackOne, sendItemsOf } from '../../helpers/send-batch';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 import { fakeDifference, memorySync } from '../../helpers/memory-sync';
-import type { HistoryPageIn } from '../../../src/chat/application/history-sync';
+import type { HistoryPageIn } from '../../../src/chat/application/sync/history-sync';
 
 const IDENTITY = { user: 'bob', device: 'web', servers: [{ host: '127.0.0.1', port: 7001 }] };
 

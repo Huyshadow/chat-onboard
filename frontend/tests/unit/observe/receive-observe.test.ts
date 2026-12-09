@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createReceiveProbe, LIVE_RECEIVE_MAX_MS } from '../../../src/chat/application/receive-observe';
+import { createReceiveProbe, LIVE_RECEIVE_MAX_MS } from '../../../src/chat/application/observe/receive-observe';
 
 function rig() {
   const rows: { event: string; [k: string]: unknown }[] = [];

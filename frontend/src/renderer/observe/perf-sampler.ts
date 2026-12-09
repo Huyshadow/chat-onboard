@@ -8,7 +8,7 @@
 // It also turns each click into a `ui.click {target}` row. The target is a short name taken from the markup (data-testid, the
 // first class, the role or the tag), never the element's text, so no message body and no file name can reach a row.
 import type { ReactObserver } from '@shared/observe/event';
-import { notePageClick } from './probe';
+import { round1 } from '@shared/round';
 
 export interface QueueSnapshot {
   react_q?: { pending: number; inflight: number };
@@ -53,6 +53,8 @@ export interface PerfSamplerDeps {
   /** The queues' depths at this second; each owner of a queue is asked, a missing one is left out of the sample. */
   queues?(): QueueSnapshot;
   env?: Partial<PerfSamplerEnv>;
+  /** Told the time of each click the sampler saw (the probe times a conversation switch from it). */
+  noteClick?(at: number): void;
 }
 
 export interface PerfSampler {
@@ -73,7 +75,6 @@ export function p95(values: readonly number[]): number | undefined {
   return sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)];
 }
 
-const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /**
  * A short, text-free name for what was pressed, and whether it belongs to the reaction UI (bar, chip, picker, a react icon). The name
@@ -187,7 +188,7 @@ export function createPerfSampler(deps: PerfSamplerDeps): PerfSampler {
         if (react) tapMs.push(ms);
         deps.observe.emit('ui.click', { target, ...(react && { tap_to_paint_ms: ms }) });
       });
-      notePageClick(t0);
+      deps.noteClick?.(t0);
     } catch {
       // Observing must never break what it watches.
     }

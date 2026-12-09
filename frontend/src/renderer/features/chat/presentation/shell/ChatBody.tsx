@@ -1,72 +1,16 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { ChatSearchHit, ChatStatus, Conversation, ConversationTitle } from '@shared/ipc/channels/chat';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
-import { trailing } from '@renderer/lib/trailing';
+import type { ChatStatus, ConversationTitle } from '@renderer/features/chat/ports/desktop-chat';
+import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import { ConversationView } from '../thread/ConversationView';
-import { mergeRows, totalUnread } from '../utils/rail-rows';
-import { useConversationTitles } from '../hooks/useConversationTitles';
-import { useDesktopOnline } from '../hooks/useDesktopOnline';
-import { useOpenConvObserve } from '../hooks/useOpenConvObserve';
-import { usePresence } from '../hooks/usePresence';
+import { mergeRows, totalUnread } from '../conversations/rail-rows';
+import { useConversations } from '../conversations/useConversations';
+import { useMessageSearch } from '../conversations/useMessageSearch';
+import { useConversationTitles } from '../conversations/useConversationTitles';
+import { useDesktopOnline } from './useDesktopOnline';
+import { useOpenConvObserve } from './useOpenConvObserve';
+import { usePresence } from '../conversations/usePresence';
 import { NewConversationDialog } from '../conversations/NewConversationDialog';
 import { ConversationRail } from '../conversations/ConversationRail';
-
-function useConversations(access: DesktopRendererAccess, identity: string): Conversation[] | null {
-  const [conversations, setConversations] = useState<Conversation[] | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const load = () =>
-      void access.chat.conversations().then((res) => {
-        if (alive && res.ok) setConversations(res.data.items);
-      });
-    // A catch-up sends one change per conversation and per message; the list only needs the last state.
-    const refresh = trailing(load, 50);
-    // Subscribe, then load: a change in between still triggers a reload.
-    const off = access.chat.onChanged(() => refresh());
-    // Coming (back) online also reloads: a reconnect announces only conversations that moved, so a first load
-    // that failed (a worker still opening its store, or restarting) would otherwise never be retried.
-    let wasOnline = false;
-    const offStatus = access.chat.onStatus((status) => {
-      const online = status.state === 'online';
-      if (online && !wasOnline) refresh();
-      wasOnline = online;
-    });
-    load();
-    return () => {
-      alive = false;
-      refresh.cancel();
-      off();
-      offStatus();
-    };
-  }, [access, identity]);
-  return conversations;
-}
-
-/** Message search runs in the chat database; a newer query drops the answer to an older one. */
-function useMessageSearch(access: DesktopRendererAccess, query: string): ChatSearchHit[] | null {
-  const [hits, setHits] = useState<ChatSearchHit[] | null>(null);
-
-  useEffect(() => {
-    if (query.trim() === '') {
-      setHits(null);
-      return;
-    }
-    let alive = true;
-    const timer = setTimeout(() => {
-      void access.chat.search({ query }).then(
-        (res) => {
-          if (alive && res.ok) setHits(res.data.hits);
-        },
-        () => undefined,
-      );
-    }, 150);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [query, access]);
-  return hits;
-}
 
 export interface ChatBodyProps {
   access: DesktopRendererAccess;

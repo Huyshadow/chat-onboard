@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createPendingReacts, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
-import { createReactLane, REACT_FLUSH_MS } from '../../../src/renderer/features/chat/application/react-lane';
-import { createPageSubmission, MAX_PENDING_PER_CHAT } from '../../../src/renderer/features/chat/application/message-submission';
+import { createPendingReacts, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/reactions/pending-reacts';
+import { createReactLane, REACT_FLUSH_MS } from '../../../src/renderer/features/chat/application/reactions/react-lane';
+import { createPageSubmission, MAX_PENDING_PER_CHAT } from '../../../src/renderer/features/chat/application/send/message-submission';
 import { createPageObserver } from '../../../src/renderer/features/chat/adapters/page-observer';
-import { createReactObserver } from '../../../src/chat/application/react-observe';
+import { createReactObserver } from '../../../src/chat/application/reactions/react-observe';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 
 const memoryStorage = (): PendingReactsStorage => {

@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from 'react';
-import { avatarInitial, hueOf, listTime } from '../utils/model';
-import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from '../utils/rail-rows';
-import { useChatListObserve } from '../hooks/useChatListObserve';
+import { avatarInitial, hueOf, listTime } from '../shared/model';
+import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from './rail-rows';
+import { useChatListObserve } from './useChatListObserve';
 import { LoadingState } from '../shell/LoadingState';
 import { ReactIcon } from '../reactions/components/ReactIcon';
 
 export type { RailHit };
 
-export interface RailSearch {
+interface RailSearch {
   query: string;
   onQuery(query: string): void;
   /** Null shows the conversations; an array (even an empty one) replaces them with the hits. */

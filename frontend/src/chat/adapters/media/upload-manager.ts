@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_RETRIES } from '@chat/application/attachments';
+import { MAX_ATTACHMENT_RETRIES } from '@chat/application/attachments/attachments';
 import type { MediaClient, MediaClientOptions } from './media-api';
 import { readChunk } from './read-chunks';
 import { coordinateUploads, type UploadCoordinationDeps, type UploadManager } from './upload-coordination';

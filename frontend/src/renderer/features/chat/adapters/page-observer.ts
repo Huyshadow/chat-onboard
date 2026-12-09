@@ -1,8 +1,8 @@
 import { createObserver, observeFromSearch, type ReactObserver } from '@shared/observe/event';
 import { createHttpSink, type HttpSinkOptions } from '@shared/observe/sink';
-import { MAX_PENDING_PER_CHAT } from '@renderer/features/chat/application/message-submission';
+import { MAX_PENDING_PER_CHAT } from '@renderer/features/chat/application/send/message-submission';
 import { createPerfSampler } from '@renderer/observe/perf-sampler';
-import { setPageProbe } from '@renderer/observe/probe';
+import type { PageProbe } from '../ports/page-probe';
 import { watchPageErrors, type ErrorTarget } from '@renderer/observe/error-watch';
 
 /**
@@ -37,6 +37,8 @@ export interface PageObserverSeams {
   sink?: Partial<HttpSinkOptions>;
   /** Where uncaught errors are heard (default: the window). */
   errors?: ErrorTarget;
+  /** The page's probe: told the observer (when observing is on) and each click the sampler sees. */
+  probe?: PageProbe;
 }
 
 export function createPageObserver(search: string | undefined = pageSearch(), seams: PageObserverSeams = {}): PageObserver {
@@ -57,13 +59,14 @@ export function createPageObserver(search: string | undefined = pageSearch(), se
     },
   });
   if (observe) {
-    setPageProbe(observe);
+    seams.probe?.setObserver(observe);
     const errorTarget = seams.errors ?? (typeof (globalThis as { addEventListener?: unknown }).addEventListener === 'function' ? (globalThis as unknown as ErrorTarget) : undefined);
     if (errorTarget) watchPageErrors(observe, errorTarget);
     // Only in a browser page (rAF exists): the unit tests that build an observer run in node and start no sampler.
     if (typeof (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame === 'function') {
       createPerfSampler({
         observe,
+        ...(seams.probe && { noteClick: (at: number) => seams.probe!.notePageClick(at) }),
         queues: () => ({
           ...(queues.react && { react_q: queues.react() }),
           ...(queues.send && { send_q: { ...queues.send(), cap: MAX_PENDING_PER_CHAT } }),

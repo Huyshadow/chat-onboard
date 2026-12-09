@@ -1,9 +1,9 @@
 import { useMemo, type ReactNode, type RefObject, type UIEventHandler } from 'react';
-import type { UploadProgress } from '../utils/attachment-display';
+import type { UploadProgress } from '../shared/attachment-display';
 import type { ChatViewMember, ChatViewReceipts } from '@shared/domain/chat-view';
-import type { ThreadMessage } from '../utils/thread-message';
-import { threadItems } from '../utils/thread-items';
-import type { ReceiptLabel } from '../utils/send-status';
+import type { ThreadMessage } from './thread-message';
+import { threadItems } from './thread-items';
+import type { ReceiptLabel } from './send-status';
 import { MessageRow, type RowActions } from './MessageRow';
 
 export interface MessageListProps {
@@ -31,7 +31,7 @@ export interface MessageListProps {
  * at least one member's read_id does; `readers` are those members (a group lists them: "Seen by N"). Never going back is
  * the receipts' own rule (every cursor only goes up), so a later snapshot can only raise the label.
  */
-export function receiptTick(serverId: number, members: readonly ChatViewMember[]): { label: ReceiptLabel; readers: string[] } {
+function receiptTick(serverId: number, members: readonly ChatViewMember[]): { label: ReceiptLabel; readers: string[] } {
   const readers = members.filter((m) => m.readId >= serverId).map((m) => m.userId);
   if (readers.length > 0) return { label: 'Seen', readers };
   return { label: members.some((m) => m.deliveredId >= serverId) ? 'Delivered' : 'Sent', readers };

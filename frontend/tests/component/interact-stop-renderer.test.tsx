@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { withInteractStop } from '../../src/renderer/features/chat/adapters/reaction-anim/interact-stop-renderer';
-import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { withInteractStop } from '../../src/renderer/lib/reaction-anim/decorators/interact-stop-renderer';
+import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
 
 class FakeIO {
   static last: FakeIO;

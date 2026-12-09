@@ -1,8 +1,8 @@
 import { createContext, useContext, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
-import { reactionAsset } from '../reaction-assets';
-import { mediaUrl } from '../../utils/attachment-display';
+import { reactionAsset } from '@renderer/lib/reaction-anim/assets/reaction-assets';
+import { mediaUrl } from '@renderer/features/chat/presentation/shared/attachment-display';
 
 /**
  * The still a builtin is drawn from: the SVG set's `idle.svg` when this build has one, else the Lottie set's `idle.webp`,
@@ -13,7 +13,7 @@ const builtinStill = (key: string) => reactionAsset(key, 'idle.svg') ?? reaction
 
 const glyphByKey = new Map<string, string>(SEEDED_REACTS.map((r) => [r.key, r.glyph]));
 /** A react's emoji glyph; a key without one is a neutral static frame. */
-export const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
+const glyphOf = (key: string) => glyphByKey.get(key) ?? '◻️';
 
 /**
  * The stored react catalogue (v1: GET /reacts), ordered by id: the picker lists it, and a custom react's pill draws its

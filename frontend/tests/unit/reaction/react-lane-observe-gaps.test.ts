@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createPendingReacts, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/pending-reacts';
-import { createReactLane, REACT_FLUSH_MS, type ReactLaneDeps } from '../../../src/renderer/features/chat/application/react-lane';
+import { createPendingReacts, type PendingReactsStorage } from '../../../src/renderer/features/chat/application/reactions/pending-reacts';
+import { createReactLane, REACT_FLUSH_MS, type ReactLaneDeps } from '../../../src/renderer/features/chat/application/reactions/react-lane';
 import type { ReactObserver } from '../../../src/shared/observe/event';
 import { createFakeScheduler } from '../../helpers/fake-scheduler';
 

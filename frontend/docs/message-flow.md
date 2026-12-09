@@ -56,12 +56,12 @@ as well (D4). The earlier `?bridge=node` HTTP-polling path has been removed.
 
 ## 2. Desktop UI to durable outbox
 
-Read `src/renderer/features/chat/presentation/components/Composer.tsx` and
-`src/renderer/features/chat/presentation/hooks/useDraft.ts`, then
+Read `src/renderer/features/chat/presentation/composer/Composer.tsx` and
+`src/renderer/features/chat/presentation/composer/useDraft.ts`, then
 `src/preload/preload.ts` → `src/chat/adapters/port/port-server.ts` → `port-ops.ts` →
-`runtime.ts` → `application/session.ts` (session commands and lifecycle) →
-`application/message-submission.ts` (durable request identity) → `engine.ts`
-(protocol adapter) → `application/engine.ts` (messaging rules).
+`runtime.ts` → `application/session/session.ts` (session commands and lifecycle) →
+`application/send/message-submission.ts` (durable request identity) → `engine.ts`
+(protocol adapter) → `application/engine/engine.ts` (messaging rules).
 
 The desktop renderer calls `window.desktop.chat.send`. Preload validates port
 responses; the worker validates requests. Main brokers the ports and supervises
@@ -105,9 +105,9 @@ boundary can no longer be trusted. `protocol.ts` validates each decoded payload.
 ## 4. ACK, DELIVER and READ mean different things
 
 Read `src/chat/adapters/server/engine.ts` for validated frame translation, then the corresponding
-semantic event cases in `src/chat/application/engine.ts`. Domain values and
+semantic event cases in `src/chat/application/engine/engine.ts`. Domain values and
 application ports live in `src/shared/domain/chat-domain.ts` and
-`src/chat/application/chat-engine.ts`; see [the architecture guide](architecture.md).
+`src/chat/application/engine/chat-engine.ts`; see [the architecture guide](architecture.md).
 
 | Signal | Meaning in this code |
 | --- | --- |

@@ -17,21 +17,21 @@ Arrows show source dependencies. At runtime the application calls injected callb
 
 | Capability | Policy and ports | Adapters and composition |
 | --- | --- | --- |
-| Ordering, history, acceptance, retry, reads | `src/chat/application/engine.ts`, `chat-engine.ts`; `src/shared/domain/chat-domain.ts` | `chat/adapters/server/engine.ts` (wire translation), `protocol.ts`, `client.ts`, `frame.ts` |
-| Persistence outcomes, cursor recovery | `src/chat/application/persistence.ts` | `chat/adapters/storage/dal-store.ts`, `src/db/`, `chat/runtime.ts` |
-| Request identity and submission | `src/chat/application/message-submission.ts`, `client-id.ts` | `chat/runtime.ts` |
-| Attachment queue, retries, cancellation | `src/chat/application/attachments.ts`, `attachment-ports.ts` | `chat/adapters/media/upload-manager.ts`, `chat/adapters/media/`, native file adapters |
-| Worker session operations and replacement | `src/chat/application/session.ts`, `session-ports.ts` | `chat/runtime.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts` |
+| Ordering, history, acceptance, retry, reads | `src/chat/application/engine/engine.ts`, `chat-engine.ts`; `src/shared/domain/chat-domain.ts` | `chat/adapters/server/engine.ts` (wire translation), `protocol.ts`, `client.ts`, `frame.ts` |
+| Persistence outcomes, cursor recovery | `src/chat/application/engine/persistence.ts` | `chat/adapters/storage/dal-store.ts`, `src/db/`, `chat/runtime.ts` |
+| Request identity and submission | `src/renderer/features/chat/application/send/message-submission.ts`, `client-id.ts` | `chat/runtime.ts` |
+| Attachment queue, retries, cancellation | `src/chat/application/attachments/attachments.ts`, `attachment-ports.ts` | `chat/adapters/media/upload-manager.ts`, `chat/adapters/media/`, native file adapters |
+| Worker session operations and replacement | `src/chat/application/session/session.ts`, `session-ports.ts` | `chat/runtime.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts` |
 | Desktop sign-in/out, resume, blocked states, reset | `src/main/application/chat-session.ts`, `chat-session-ports.ts`; `src/shared/domain/chat-session-domain.ts` | `main/adapters/ipc/handlers/chat.ts`, `main/adapters/chat/chat-host.ts`, `main/adapters/db/db-host.ts`, `main/adapters/db/key-store.ts`, `main/compose/chat.ts` |
 | Attachment admission, dialog exclusion, export decisions | `src/main/application/attachment-actions.ts`, `attachment-action-ports.ts` | native dialogs, source/destination token maps, `main/adapters/media/media-cache.ts`, `main/adapters/chat/chat-media.ts` |
 | Settings patch, revision, read-only, failed-save rules | `src/main/application/settings.ts`, `settings-ports.ts`; `src/shared/domain/settings-domain.ts` | `main/adapters/settings/settings-service.ts`, `migrations.ts`, `main/compose/settings.ts` |
-| Browser capacity, idempotency, temporary session | `src/chat/application/web-session.ts`, `web-session-ports.ts`; `src/shared/domain/chat-view.ts` | `chat/browser-runtime.ts` (reads `WEB_SESSION_LIMITS`), `scripts/web/server.ts` (static assets, loopback) |
-| Browser polling, action ordering, request keys, selection | `src/renderer/features/chat/application/browser-chat.ts` | `renderer/web/WebChat.tsx`, `renderer/features/chat/adapters/web/api.ts`, `chat-access.ts`; composed in `renderer/web/main.tsx` |
-| Renderer history, cache and draft policy | `renderer/features/chat/application/conversation.ts`, `drafts.ts`, `history-model.ts`, `chat-access.ts` | hooks `useConversationMessages`, `useDraft`, `useChatCache` (`presentation/hooks/`); `renderer/features/chat/adapters/desktop/desktop-chat-access.ts`; composed in `renderer/main.tsx` |
+| Browser capacity, idempotency, temporary session | `src/chat/application/session/web-session.ts`, `web-session-ports.ts`; `src/shared/domain/chat-view.ts` | `chat/browser-runtime.ts` (reads `WEB_SESSION_LIMITS`), `scripts/web/server.ts` (static assets, loopback) |
+| Browser polling, action ordering, request keys, selection | `src/renderer/features/chat/application/access/browser-chat.ts` | `renderer/web/WebChat.tsx`, `renderer/features/chat/adapters/web/api.ts`, `chat-access.ts`; composed in `renderer/web/main.tsx` |
+| Renderer history, cache and draft policy | `renderer/features/chat/application/history/conversation.ts`, `drafts.ts`, `history-model.ts`, `chat-access.ts` | hooks `thread/useConversationMessages`, `composer/useDraft` (`presentation/`); `renderer/features/chat/adapters/desktop/desktop-chat-access.ts`; composed in `renderer/main.tsx` |
 
 Source paths are under `src/` unless they start with `scripts/`. Each application folder is process-local: it imports its own modules and the plain shared values it names, so the chat worker, the main process and the renderer never share application code.
 
-Read `chat-domain.ts` → `application/chat-engine.ts` → `application/engine.ts` to understand the rules without Electron, TCP, SQLite or Zod. Then read `chat/adapters/server/engine.ts` for the wire translation. `createEngine` is the actual protocol adapter, not a compatibility barrel. Consumers that need domain or application types import them directly.
+Read `chat-domain.ts` → `application/engine/chat-engine.ts` → `application/engine/engine.ts` to understand the rules without Electron, TCP, SQLite or Zod. Then read `chat/adapters/server/engine.ts` for the wire translation. `createEngine` is the actual protocol adapter, not a compatibility barrel. Consumers that need domain or application types import them directly.
 
 The application receives semantic events such as `accepted`, `message`, `history`, and `inbox`. It emits commands such as `send`, `sync`, and `read` through its output port. Frame numbers, snake_case payloads, nullable wire lists and wire attachment names are translated by the protocol adapter. The adapter supplies the protocol history page size, so application pagination has no protocol import.
 
@@ -41,7 +41,7 @@ ESLint enforces the boundaries for every application folder (`src/chat/applicati
 
 Existing process rules still apply elsewhere.
 
-New work puts business rules behind application-owned ports and keeps I/O and validation at those boundaries, without adding wrapper layers for naming alone. In the renderer, React components, hooks and pure display helpers (`presentation/utils/model.ts`, `scroll.ts`, `ui-copy.ts`) live in `presentation/` and are not application code.
+New work puts business rules behind application-owned ports and keeps I/O and validation at those boundaries, without adding wrapper layers for naming alone. In the renderer, React components, hooks and pure display helpers (`presentation/shared/model.ts`, `thread/scroll.ts`, `shared/ui-copy.ts`) live in `presentation/` and are not application code.
 
 Desktop windows receive a direct SQLite worker port from the trusted port broker.
 There is no hidden import renderer or alternate database proxy. The broker checks
@@ -93,16 +93,18 @@ src/main/                      Electron main process
 
 src/renderer/                  window and browser UI
   features/chat/
-    application/               history, draft and browser-polling policies and ports
-    adapters/                  cache/ (IndexedDB), search/ (worker), desktop/ and web/ (ChatAccess)
-    presentation/              components/ (with one .css per area), hooks/, utils/
+    application/               access/ history/ directory/ send/ reactions/: policies and ports
+    adapters/                  desktop/ and web/ (ChatAccess)
+    ports/                     type-only contracts UI and adapters share (desktop access, web auth, Worker chat API)
+    presentation/              shell/ conversations/ thread/ composer/ attachments/ reactions/ shared/ (components, their .css, hooks and helpers)
   main.tsx, web/main.tsx       composition roots
   app/, lib/                   app shell and renderer utilities
+  lib/reaction-anim/           reaction animation library (core/ engines/ workers/ decorators/ frames/ assets/ bench/), no chat code
 
 src/shared/domain/             plain values every layer may import
 ```
 
-ESLint enforces the direction of the arrows. `application/` imports only its own siblings and the plain shared values it names, so it cannot import `adapters/` (the application rules above). An adapter may import its process's application, plain shared values and other adapters, never the runtime or entry that composes it, never another process's code where a rule names it (`src/chat` and `src/db` adapters reject `main`, `renderer`, `preload` and each other; `src/main` adapters reject the renderer, preload, `compose/`, `main.ts` and `startup.ts`), and in the renderer never `presentation/`. The renderer adapter rule repeats the Node and Electron ban because a later `no-restricted-imports` entry replaces an earlier one for the same file. Fixtures in `tests/unit/extraction/architecture-boundaries.test.ts` lint real adapter paths, and the repository check lints every adapter folder.
+ESLint enforces the direction of the arrows. `application/` imports only its own modules (a feature folder may import another feature folder of the same application, never out of it) and the plain shared values it names, so it cannot import `adapters/` (the application rules above). An adapter may import its process's application, plain shared values and other adapters, never the runtime or entry that composes it, never another process's code where a rule names it (`src/chat` and `src/db` adapters reject `main`, `renderer`, `preload` and each other; `src/main` adapters reject the renderer, preload, `compose/`, `main.ts` and `startup.ts`), and in the renderer never `presentation/`. Renderer UI code (`presentation/`, `app/`, `web/` except `web/main.tsx`) never imports an adapter: the entries inject them and UI names their types from `features/chat/ports/`, which imports neither side. `lib/reaction-anim/` never imports the chat feature. The renderer adapter rule repeats the Node and Electron ban because a later `no-restricted-imports` entry replaces an earlier one for the same file. Fixtures in `tests/unit/extraction/architecture-boundaries.test.ts` lint real adapter paths, and the repository check lints every adapter folder.
 
 Known cross-process imports that these rules do not forbid, left as they were before the folders moved: `src/main` adapters import chat's `adapters/port/port-protocol` (`chat/chat-host.ts`, `ipc/handlers/chat.ts`), chat's media code (`adapters/media/media-api`, `base-url` and `chunks`, from `chat/chat-media.ts`, `ipc/handlers/chat.ts`, `media/media-cache.ts` and `media/media-protocol.ts`) and the db worker's `adapters/control/control-protocol` (`db/db-host.ts`). The first group is each worker's message contract and shared media code living inside an adapter folder. Moving them to `src/shared/` or a per-process contract folder would remove the cross-process path, and is a separate change because it changes who owns the code.
 
@@ -124,10 +126,10 @@ These capabilities are adapters. They have no business-policy module of their ow
 
 | Capability | Implementation | Composition root | Application ports implemented or invoked |
 | --- | --- | --- | --- |
-| DB runtime and storage | `src/db/adapters/` (`sqlite/` SQL, transactions, search, drafts; `crypto/` encryption; `control/` main-to-worker messages), `main/adapters/db/db-host.ts`, `spawn-db.ts` | `main/compose/chat.ts` | Implements the persistence callbacks and database-open outcomes used by `chat/application/persistence.ts` and `main/application/chat-session-ports.ts` |
+| DB runtime and storage | `src/db/adapters/` (`sqlite/` SQL, transactions, search, drafts; `crypto/` encryption; `control/` main-to-worker messages), `main/adapters/db/db-host.ts`, `spawn-db.ts` | `main/compose/chat.ts` | Implements the persistence callbacks and database-open outcomes used by `chat/application/engine/persistence.ts` and `main/application/chat-session-ports.ts` |
 | Key storage | `main/adapters/db/key-store.ts` | `main/compose/chat.ts` | Implements the key port of `chat-session-ports.ts` |
-| Preload and MessagePort clients | `src/preload/preload.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts`, `main/adapters/ports/port-broker.ts` | `main/compose/chat.ts`, `chat/runtime.ts` | Dispatch commands into the session that `chat/runtime.ts` builds from `chat/application/session.ts`; the broker checks identity and device before attaching |
-| Media cache and protocol | `main/adapters/media/`, `main/adapters/chat/chat-media.ts`, `chat/adapters/media/` | `main/compose/chat.ts`, `chat/runtime.ts` | Implement the source, destination and export ports of `attachment-action-ports.ts` and the attachment ports of `chat/application/attachment-ports.ts` |
+| Preload and MessagePort clients | `src/preload/preload.ts`, `chat/adapters/port/port-server.ts`, `port-protocol.ts`, `port-ops.ts`, `main/adapters/ports/port-broker.ts` | `main/compose/chat.ts`, `chat/runtime.ts` | Dispatch commands into the session that `chat/runtime.ts` builds from `chat/application/session/session.ts`; the broker checks identity and device before attaching |
+| Media cache and protocol | `main/adapters/media/`, `main/adapters/chat/chat-media.ts`, `chat/adapters/media/` | `main/compose/chat.ts`, `chat/runtime.ts` | Implement the source, destination and export ports of `attachment-action-ports.ts` and the attachment ports of `chat/application/attachments/attachment-ports.ts` |
 | Migration I/O | `main/adapters/settings/migrations.ts` and the DB schema upgrades in `src/db/` | `main/compose/settings.ts`, `main/compose/chat.ts` | Settings migration feeds `main/application/settings-ports.ts`; the old history and draft import was removed and an interrupted one reports a database failure |
 | Security and windows | `main/adapters/security/`, `main/adapters/windows/`, `main/adapters/lifecycle/` | `main/compose/security.ts`, `windows.ts`, `main/startup.ts` | None: navigation, permissions, CSP, quit flush and window recovery are platform policy outside the chat use cases |
 | Worker supervision | `main/adapters/workers/spawn-utility.ts`, `main/adapters/chat/spawn-chat.ts`, `chat-host.ts` | `main/compose/chat.ts` | Implements the host lifecycle ports of `chat-session-ports.ts` |

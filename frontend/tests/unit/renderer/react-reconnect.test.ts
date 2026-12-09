@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createReactPuller } from '../../../src/chat/application/react-pull';
-import { createPendingReacts } from '../../../src/renderer/features/chat/application/pending-reacts';
-import { createReactLane } from '../../../src/renderer/features/chat/application/react-lane';
+import { createReactPuller } from '../../../src/chat/application/reactions/react-pull';
+import { createPendingReacts } from '../../../src/renderer/features/chat/application/reactions/pending-reacts';
+import { createReactLane } from '../../../src/renderer/features/chat/application/reactions/react-lane';
 import { foldLogRows, type MsgReactRows } from '../../../src/shared/domain/react-state';
 import { REACT_PULL_TIMEOUT_MS } from '../../../src/shared/limits';
 import type { AppliedReact, LogPage, LogRow, ReactAck, ReactOpWire } from '../../../src/shared/domain/chat-domain';

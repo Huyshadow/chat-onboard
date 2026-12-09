@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { knownFromLoaded, mergeRows, type KnownConversation } from '../../../src/renderer/features/chat/presentation/utils/rail-rows';
+import { knownFromLoaded, mergeRows, type KnownConversation } from '../../../src/renderer/features/chat/presentation/conversations/rail-rows';
 import type { ConversationTitle } from '../../../src/shared/ipc/channels/chat';
 import type { ChatViewMessage } from '../../../src/shared/domain/chat-view';
 

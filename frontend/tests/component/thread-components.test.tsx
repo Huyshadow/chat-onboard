@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ComposerView } from '../../src/renderer/features/chat/presentation/composer/ComposerView';
 import { MessageList } from '../../src/renderer/features/chat/presentation/thread/MessageList';
 import { ThreadHeader } from '../../src/renderer/features/chat/presentation/thread/ThreadHeader';
-import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/utils/thread-message';
+import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/thread/thread-message';
 
 afterEach(cleanup);
 

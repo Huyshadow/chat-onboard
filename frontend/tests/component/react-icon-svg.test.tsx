@@ -5,7 +5,7 @@ import { ReactIcon } from '../../src/renderer/features/chat/presentation/reactio
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
-vi.mock('../../src/renderer/features/chat/presentation/reactions/reaction-assets', () => ({
+vi.mock('../../src/renderer/lib/reaction-anim/assets/reaction-assets', () => ({
   reactionAsset: (key: string, file: string) => assets.urls.get(`${key}/${file}`) ?? null,
 }));
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createChatListWatch, type ChatListUpdate, type ListRow } from '../../../src/renderer/observe/chat-list-watch';
+import { createChatListWatch, type ChatListUpdate, type ListRow } from '../../../src/renderer/features/chat/presentation/conversations/chat-list-watch';
 
 const react = (at: number, by = 'alice', emoji = 'heart') => ({ at, by, emoji });
 

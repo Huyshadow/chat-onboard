@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { ThorvgWorkerRenderer, WORKER_GROW_AT, WORKER_IDLE_MS } from '../../src/renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
-import type { PlayRequest, RendererOptions } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
-import type { WorkerRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/protocol';
+import { ThorvgWorkerRenderer, WORKER_GROW_AT, WORKER_IDLE_MS } from '../../src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
+import type { PlayRequest, RendererOptions } from '../../src/renderer/lib/reaction-anim/core/renderer';
+import type { WorkerRequest } from '../../src/renderer/lib/reaction-anim/core/protocol';
 
 class FakeWorker {
   posted: { msg: WorkerRequest; transfer: Transferable[] }[] = [];

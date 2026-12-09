@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createReceiveBudget, unlimitedReceiveBudget } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
+import { createReceiveBudget, unlimitedReceiveBudget } from '../../src/renderer/lib/reaction-anim/core/receive-budget';
 
 describe('receive budget: the page plays at most a few received reacts at once', () => {
   it('gives out 3 small and 1 big slot, then drops', () => {

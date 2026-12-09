@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createChatEngine, IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine';
-import { clonePersistenceSnapshot, type PersistenceSnapshot } from '../../../src/chat/application/persistence';
-import type { ChatCommand, ChatEngineDeps } from '../../../src/chat/application/chat-engine';
+import { createChatEngine } from '../../../src/chat/application/engine/engine';
+import { IDLE_DIFFERENCE_MS } from '../../../src/chat/application/engine/engine-helpers';
+import { clonePersistenceSnapshot, type PersistenceSnapshot } from '../../../src/chat/application/engine/persistence';
+import type { ChatCommand, ChatEngineDeps } from '../../../src/chat/application/engine/chat-engine';
 import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
 
 function setup(overrides: Partial<ChatEngineDeps> = {}) {

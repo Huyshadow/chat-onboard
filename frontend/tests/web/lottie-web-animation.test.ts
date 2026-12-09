@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { installWorkerDom, lottieWebAnimation, type LottieWebCanvasLib } from '../../src/renderer/features/chat/adapters/reaction-anim/lottie-web-animation';
-import type { LottieConfig } from '../../src/renderer/features/chat/adapters/reaction-anim/lottie-player';
+import { installWorkerDom, lottieWebAnimation, type LottieWebCanvasLib } from '../../src/renderer/lib/reaction-anim/engines/lottie-web-animation';
+import type { LottieConfig } from '../../src/renderer/lib/reaction-anim/workers/lottie-player';
 
 function fakeLib(loadedAtOnce: boolean) {
   const listeners = new Map<string, () => void>();

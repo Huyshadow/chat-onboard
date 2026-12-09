@@ -1,4 +1,4 @@
-import { TOAST_COPY, toastDetail, type Toast } from '../utils/send-status';
+import { TOAST_COPY, toastDetail, type Toast } from './send-status';
 
 /** The toast of the open chat, if there is one (the hook keeps at most one per chat). */
 export function Toasts({ toasts, convId }: { toasts: readonly Toast[]; convId: number }) {

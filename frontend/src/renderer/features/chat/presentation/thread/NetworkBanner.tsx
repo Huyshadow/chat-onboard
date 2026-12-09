@@ -1,4 +1,4 @@
-import { BANNER_COPY, type ChatBanner } from '../utils/send-status';
+import { BANNER_COPY, type ChatBanner } from './send-status';
 
 /**
  * What the send path says about a chat, above its composer: Waiting for network, Storage full or a sync that failed.

@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { MAX_REACT_BYTES } from '@shared/limits';
-import { renderLottieStill } from '@renderer/features/chat/adapters/reaction-anim/thorvg-worker-renderer';
-import { renderSvgStill } from '@renderer/features/chat/adapters/reaction-anim/svg-still';
+import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
+import { formatSize } from '../../shared/attachment-display';
+import { renderLottieStill } from '@renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
+import { renderSvgStill } from '@renderer/lib/reaction-anim/engines/svg-still';
 
 /** What a custom react is made from: SVG or Lottie JSON (the user decided 1 Dec), at most 10 MB. */
 export const CUSTOM_REACT_ACCEPT = 'image/svg+xml,application/json,.svg,.json';
@@ -9,14 +10,13 @@ export const CUSTOM_REACT_ACCEPT = 'image/svg+xml,application/json,.svg,.json';
 export type CustomReactKind = 'svg' | 'lottie';
 
 /** The kind by type or extension; anything else is not offered (the lane checks the bytes again). */
-export function customReactKind(file: { name: string; type: string }): CustomReactKind | null {
+function customReactKind(file: { name: string; type: string }): CustomReactKind | null {
   const name = file.name.toLowerCase();
   if (file.type === 'image/svg+xml' || name.endsWith('.svg')) return 'svg';
   if (file.type === 'application/json' || name.endsWith('.json')) return 'lottie';
   return null;
 }
 
-const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 export interface CustomReactSubmit {
   file: File;
@@ -109,7 +109,7 @@ export function CustomReactDialog({ replacesKey, onSubmit, onClose }: { replaces
             </span>
             <span className="chat-custom-react-picked">
               {file
-                ? <><b>{file.name}</b><small>{sizeOf(file.size)} · {kind === 'lottie' ? 'Lottie' : kind?.toUpperCase()} · click to change</small></>
+                ? <><b>{file.name}</b><small>{formatSize(file.size)} · {kind === 'lottie' ? 'Lottie' : kind?.toUpperCase()} · click to change</small></>
                 : <><b>Choose a file or drop it here</b><small>SVG or Lottie JSON</small></>}
             </span>
           </span>

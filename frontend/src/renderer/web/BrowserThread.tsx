@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import type { ChatViewSnapshot } from '@shared/domain/chat-view';
-import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/browser-chat';
-import type { PageReacts } from '../features/chat/application/page-reacts';
+import type { BrowserAction, BrowserUploadProgress } from '../features/chat/application/access/browser-chat';
+import type { PageReacts } from '../features/chat/application/reactions/page-reacts';
 import { CustomReactControls } from '../features/chat/presentation/reactions/components/CustomReactControls';
 import type { CustomReactSubmit } from '../features/chat/presentation/reactions/components/CustomReactDialog';
 import { ReactStillUrl } from '../features/chat/presentation/reactions/components/ReactIcon';
@@ -11,13 +11,12 @@ import { LoadOlder } from '../features/chat/presentation/thread/LoadOlder';
 import { MessageList } from '../features/chat/presentation/thread/MessageList';
 import type { RowActions } from '../features/chat/presentation/thread/MessageRow';
 import { ThreadHeader } from '../features/chat/presentation/thread/ThreadHeader';
-import { useReactEpoch } from '../features/chat/presentation/hooks/useReactView';
-import { useScrollAnchor } from '../features/chat/presentation/hooks/useScrollAnchor';
-import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';
-import { webMediaUrl } from '../features/chat/presentation/utils/attachment-display';
-import { fromChatViewMessage, keepUnchanged, type ThreadMessage } from '../features/chat/presentation/utils/thread-message';
-import { chatMessageFor } from '../features/chat/presentation/utils/ui-copy';
-import { chatBanner, connectionOf, type Toast } from '../features/chat/presentation/utils/send-status';
+import { useReactEpoch } from '../features/chat/presentation/thread/useReactView';
+import { useScrollAnchor } from '../features/chat/presentation/thread/useScrollAnchor';
+import { webMediaUrl } from '../features/chat/presentation/shared/attachment-display';
+import { fromChatViewMessage, keepUnchanged, type ThreadMessage } from '../features/chat/presentation/thread/thread-message';
+import { chatMessageFor } from '../features/chat/presentation/shared/ui-copy';
+import { chatBanner, connectionOf, type Toast } from '../features/chat/presentation/thread/send-status';
 import { NetworkBanner } from '../features/chat/presentation/thread/NetworkBanner';
 import { Toasts } from '../features/chat/presentation/thread/Toasts';
 
@@ -47,6 +46,8 @@ interface BrowserThreadProps {
   older?: { has: boolean; load(beforeShow: () => void): Promise<void> } | undefined;
   /** v1/4: the page's reaction lane; without it rows draw the database set and offer no picker. */
   reacts?: PageReacts | undefined;
+  /** The custom react stills the Worker downloaded, as blob URLs (`adapters/web/react-still-urls.ts`, given by `web/main.tsx`). */
+  stillUrl?: ((mediaId: string) => string | null) | undefined;
 }
 
 /** The server decides what is served inline; `?download=1` asks for the bytes as a file under the name the sender gave. */
@@ -59,7 +60,9 @@ function download(mediaId: string, name: string) {
   link.click();
 }
 
-export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older, reacts }: BrowserThreadProps) {
+const noStill = (): string | null => null;
+
+export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older, reacts, stillUrl = noStill }: BrowserThreadProps) {
   const { title, kind, memberCount, presence } = conversation;
   const { draft, setDraft, act, sendFile } = controls;
   const input = useRef<HTMLInputElement>(null);
@@ -138,7 +141,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   return (
     <section className="chat-conv" aria-label="Conversation">
       <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
-      <ReactStillUrl.Provider value={reactStillUrls.url}>
+      <ReactStillUrl.Provider value={stillUrl}>
         <CustomReactControls key={snapshot.user} me={snapshot.user} catalogue={snapshot.reacts} uploads={snapshot.reactUploads}
           submit={submitReact} dismiss={dismissReact} remove={deleteReact}>
           <MessageList

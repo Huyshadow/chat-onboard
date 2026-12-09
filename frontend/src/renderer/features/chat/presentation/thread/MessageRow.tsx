@@ -2,13 +2,13 @@ import { memo, useEffect, useState } from 'react';
 import { AttachmentView } from '../attachments/AttachmentView';
 import { FramePicker } from '../reactions/components/FramePicker';
 import { ReactChip, type ReactFlash } from '../reactions/components/ReactChip';
-import type { UploadProgress } from '../utils/attachment-display';
-import type { MessageRef } from '@renderer/features/chat/application/page-reacts';
-import type { ThreadMessage } from '../utils/thread-message';
-import { avatarInitial, clockTime, hueOf } from '../utils/model';
-import { bubbleStatus } from '../utils/send-status';
-import { pageEffectPlay, pageProbe } from '@renderer/observe/probe';
-import type { ReceiptLabel } from '../utils/send-status';
+import type { UploadProgress } from '../shared/attachment-display';
+import type { MessageRef } from '@renderer/features/chat/application/reactions/page-reacts';
+import type { ThreadMessage } from './thread-message';
+import { avatarInitial, clockTime, hueOf } from '../shared/model';
+import { bubbleStatus } from './send-status';
+import { usePageProbe } from '../shared/page-probe-context';
+import type { ReceiptLabel } from './send-status';
 import { pointerMotion } from './pointer-motion';
 
 export interface RowActions {
@@ -79,6 +79,7 @@ function MessageTick({ state, seenBy, readers }: { state: TickState | undefined;
 }
 
 export const MessageRow = memo(function MessageRow({ message: m, first, last, onlineEpoch, progress, actions, busy = false, showSender = true, receipt, seenBy, readers }: MessageRowProps) {
+  const probe = usePageProbe();
   // Screen readers still get the name when it is not drawn: yours, a direct chat's, and the later bubbles of a run.
   const named = !m.mine && showSender && first;
   const status = bubbleStatus({ status: m.state }, receipt ?? null);
@@ -114,7 +115,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
           </span>
           {m.reacts && (
             <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
-              onEffectPlay={m.frameTarget && pageProbe() ? (e) => pageEffectPlay({ convId: m.frameTarget!.convId, msgId: m.frameTarget!.seq, ...e }) : undefined}
+              onEffectPlay={m.frameTarget && probe?.observer() ? (e) => probe.effectPlay({ convId: m.frameTarget!.convId, msgId: m.frameTarget!.seq, ...e }) : undefined}
               onClear={m.frameTarget && actions.react && actions.clearReacts ? (reactKey) => actions.clearReacts!(m.frameTarget!, reactKey) : undefined}
               onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined} />
           )}

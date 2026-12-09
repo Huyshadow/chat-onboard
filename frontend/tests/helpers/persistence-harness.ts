@@ -1,6 +1,6 @@
 import { openChatPersistence } from '../../src/chat/adapters/storage/dal-store';
-import { createPersistenceCoordinator, type PersistenceSnapshot } from '../../src/chat/application/persistence';
-import type { SyncStorage } from '../../src/chat/application/sync-storage';
+import { createPersistenceCoordinator, type PersistenceSnapshot } from '../../src/chat/application/engine/persistence';
+import type { SyncStorage } from '../../src/chat/application/sync/sync-storage';
 import type { PortClient } from '../../src/shared/ipc/port-client';
 import type { Logger } from '../../src/platform/logger';
 import { createAttachmentSourceRegistry } from '../../src/chat/adapters/media/attachment-source-registry';

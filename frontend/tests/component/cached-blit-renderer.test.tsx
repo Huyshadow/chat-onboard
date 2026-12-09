@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CachedBlitRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/cached-blit-renderer';
-import type { FrameTicker } from '../../src/renderer/features/chat/adapters/reaction-anim/frame-ticker';
-import type { WorkerPort } from '../../src/renderer/features/chat/adapters/reaction-anim/in-page-port';
-import type { WorkerRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/protocol';
-import type { PlayRequest } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer';
+import { CachedBlitRenderer } from '../../src/renderer/lib/reaction-anim/engines/cached-blit-renderer';
+import type { FrameTicker } from '../../src/renderer/lib/reaction-anim/frames/frame-ticker';
+import type { WorkerPort } from '../../src/renderer/lib/reaction-anim/workers/in-page-port';
+import type { WorkerRequest } from '../../src/renderer/lib/reaction-anim/core/protocol';
+import type { PlayRequest } from '../../src/renderer/lib/reaction-anim/core/renderer';
 
 type FramesMsg = Extract<WorkerRequest, { type: 'frames' }>;
 const bitmap = (w: number, h: number) => { const b = { width: w, height: h, close: vi.fn(() => { b.width = 0; b.height = 0; }) }; return b as unknown as ImageBitmap & { close: ReturnType<typeof vi.fn> }; };

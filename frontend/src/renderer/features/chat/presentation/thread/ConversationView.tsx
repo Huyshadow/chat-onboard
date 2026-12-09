@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ChatStatus } from '@shared/ipc/channels/chat';
-import { MAX_REACT_BYTES } from '@shared/limits';
+import type { ChatStatus, OperationResult } from '@renderer/features/chat/ports/desktop-chat';
+import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
-import type { ViewMessage } from '@renderer/features/chat/application/history-model';
-import type { IpcResult } from '@shared/ipc/errors';
-import type { DesktopRendererAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';
-import type { UploadProgress } from '../utils/attachment-display';
+import type { ViewMessage } from '@renderer/features/chat/application/history/history-model';
+import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
+import type { UploadProgress } from '../shared/attachment-display';
 import { CustomReactControls } from '../reactions/components/CustomReactControls';
 import type { CustomReactSubmit } from '../reactions/components/CustomReactDialog';
 import { Composer } from '../composer/Composer';
@@ -13,14 +12,14 @@ import { ThreadHeader } from './ThreadHeader';
 import { MessageList } from './MessageList';
 import { LoadOlder } from './LoadOlder';
 import type { RowActions } from './MessageRow';
-import { chatMessageFor } from '../utils/ui-copy';
-import { fromViewMessage, keepSame } from '../utils/thread-message';
-import { chatBanner, connectionOf, toastFor } from '../utils/send-status';
-import { useConversationMessages } from '../hooks/useConversationMessages';
-import { useScrollAnchor } from '../hooks/useScrollAnchor';
-import { useReactEpoch } from '../hooks/useReactView';
-import { createReactMerge } from '../utils/react-merge';
-import { useToasts } from '../hooks/useToasts';
+import { chatMessageFor } from '../shared/ui-copy';
+import { fromViewMessage, keepSame } from './thread-message';
+import { chatBanner, connectionOf, toastFor } from './send-status';
+import { useConversationMessages } from './useConversationMessages';
+import { useScrollAnchor } from './useScrollAnchor';
+import { useReactEpoch } from './useReactView';
+import { createReactMerge } from './react-merge';
+import { useToasts } from './useToasts';
 import { NetworkBanner } from './NetworkBanner';
 import { Toasts } from './Toasts';
 
@@ -143,7 +142,7 @@ export function ConversationView({ access, identity, convId, visible, sendBlocke
     }
   }, [access]);
 
-  const changeReactLibrary = useCallback((call: Promise<IpcResult<unknown, string>>) => {
+  const changeReactLibrary = useCallback((call: Promise<OperationResult<unknown, string>>) => {
     setError(null);
     void call.then((result) => {
       if (!result.ok) setError(chatMessageFor(result.error.code));
@@ -153,7 +152,7 @@ export function ConversationView({ access, identity, convId, visible, sendBlocke
   const deleteReact = useCallback((reactKey: string) => changeReactLibrary(access.chat.reactDelete({ reactKey })), [access, changeReactLibrary]);
 
   const actions = useMemo<RowActions>(() => {
-    const report = async (call: Promise<IpcResult<unknown, string>>) => {
+    const report = async (call: Promise<OperationResult<unknown, string>>) => {
       setError(null);
       const res = await call;
       if (!res.ok) setError(chatMessageFor(res.error.code));

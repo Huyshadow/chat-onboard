@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ReactionRendererFactory, StaticRenderer } from '../../src/renderer/features/chat/adapters/reaction-anim/renderer-factory';
-import { loadBenchRenderers } from '../../src/renderer/features/chat/presentation/reactions/register-renderers';
+import { ReactionRendererFactory, StaticRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer-factory';
+import { loadBenchRenderers } from '../../src/renderer/lib/reaction-anim/bench/register-renderers';
 
 const BENCH_KINDS = ['cached-blit-shared', 'tlottie', 'lottie-svg', 'lottie-canvas', 'js-sprite'] as const;
 

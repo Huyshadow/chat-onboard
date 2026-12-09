@@ -18,7 +18,7 @@ export const sourceAliases = Object.fromEntries(
  */
 export const rendererAliases = (bench = process.env.REACTION_BENCH === '1'): { find: string | RegExp; replacement: string }[] => [
   ...(bench ? [] : [
-    { find: /^\.\/bench-renderers$/, replacement: fileURLToPath(new URL('src/renderer/features/chat/presentation/reactions/bench-renderers.off.ts', import.meta.url)) },
+    { find: /^\.\/bench-renderers$/, replacement: fileURLToPath(new URL('src/renderer/lib/reaction-anim/bench/bench-renderers.off.ts', import.meta.url)) },
     { find: /^@renderer\/lib\/stress$/, replacement: fileURLToPath(new URL('src/renderer/lib/stress.off.ts', import.meta.url)) },
   ]),
   ...Object.entries(sourceAliases).map(([find, replacement]) => ({ find, replacement })),

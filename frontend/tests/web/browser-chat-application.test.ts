@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { BrowserChatAccess } from '../../src/renderer/features/chat/application/chat-access';
-import { createBrowserChatCoordinator, type BrowserChatView } from '../../src/renderer/features/chat/application/browser-chat';
+import type { BrowserChatAccess } from '../../src/renderer/features/chat/application/access/chat-access';
+import { createBrowserChatCoordinator, type BrowserChatView } from '../../src/renderer/features/chat/application/access/browser-chat';
 import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 const SIGNED_OUT: ChatViewSnapshot = { state: 'off', user: null, server: null, node: null, conversations: [], messages: [] };

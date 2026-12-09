@@ -1,4 +1,4 @@
-import type { ChatAccess } from '@renderer/features/chat/application/chat-access';
+import type { ChatAccess } from '@renderer/features/chat/application/access/chat-access';
 
 export type Platform = ChatAccess['kind'];
 
