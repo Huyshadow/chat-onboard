@@ -1,0 +1,384 @@
+<title>Reaction OKR Run</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Source+Sans+3:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column, storm-bench order: headline with the numbers, KR x client grid, before/after cards, charts, every check, notes. */
+:root {
+  --bg: #f5f6f8; --surface: #ffffff; --ink: #161a21; --ink-2: #4a5261; --ink-3: #788090; --line: #e2e5eb;
+  --web: #1f5fd6; --desk: #b0499a; --muted: #b9bfca; --ref: #8a93a3;
+  --ok: #17803d; --ok-bg: #e3f4e8; --bad: #c4291c; --bad-bg: #fbe6e3; --warn: #a15c00; --warn-bg: #fdf0d9; --none-bg: #eef0f3;
+  --f-disp: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --f-body: "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1216; --surface: #171b21; --ink: #e8ebf0; --ink-2: #b2b9c5; --ink-3: #848c99; --line: #2a3039;
+  --web: #7aa7ff; --desk: #e08acb; --muted: #4a525e; --ref: #7d8696;
+  --ok: #5cc887; --ok-bg: #163222; --bad: #ff7a6b; --bad-bg: #3a1a17; --warn: #f0b45a; --warn-bg: #36280f; --none-bg: #222830;
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0f1216; --surface: #171b21; --ink: #e8ebf0; --ink-2: #b2b9c5; --ink-3: #848c99; --line: #2a3039;
+  --web: #7aa7ff; --desk: #e08acb; --muted: #4a525e; --ref: #7d8696;
+  --ok: #5cc887; --ok-bg: #163222; --bad: #ff7a6b; --bad-bg: #3a1a17; --warn: #f0b45a; --warn-bg: #36280f; --none-bg: #222830;
+  color-scheme: dark; }
+body { background: var(--bg); color: var(--ink); font: 400 15px/1.55 var(--f-body); }
+.wrap { max-width: 1000px; margin: 0 auto; padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 32px; }
+h1, h2, h3 { font-family: var(--f-disp); font-weight: 600; letter-spacing: .01em; text-wrap: balance; margin: 0; }
+h1 { font-size: 40px; line-height: 1.05; }
+h2 { font-size: 26px; line-height: 1.15; }
+h3 { font-size: 19px; line-height: 1.2; }
+p { margin: 0; max-width: 70ch; }
+code { font-family: var(--f-mono); font-size: .86em; }
+a { color: var(--web); }
+.eyebrow { font: 600 12px/16px var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.muted { color: var(--ink-3); font-size: 13px; }
+header.top { display: grid; gap: 10px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--ink-2); font-size: 13px; }
+.lede { font-size: 17px; line-height: 1.6; }
+.num { font-family: var(--f-disp); font-weight: 600; font-size: 1.12em; font-variant-numeric: tabular-nums; }
+.num.ok { color: var(--ok); } .num.bad { color: var(--bad); }
+section { display: grid; gap: 14px; min-width: 0; }
+[hidden] { display: none !important; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; font: 600 12px/1 var(--f-body); white-space: nowrap; }
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.s-pass { background: var(--ok-bg); color: var(--ok); }
+.s-fail { background: var(--bad-bg); color: var(--bad); }
+.s-deferred, .s-missing { background: var(--warn-bg); color: var(--warn); }
+.s-none { background: var(--none-bg); color: var(--ink-3); }
+.grid-wrap { overflow-x: auto; }
+table.matrix { border-collapse: collapse; width: 100%; font-size: 14px; }
+.matrix th, .matrix td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); }
+.matrix tr:last-child td { border-bottom: 0; }
+.matrix th { font: 600 12px/16px var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.matrix td.kr { font-family: var(--f-disp); font-weight: 600; font-size: 16px; white-space: nowrap; }
+.matrix td.kr span { display: block; font: 400 13px/18px var(--f-body); color: var(--ink-2); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.card { padding: 16px; display: grid; gap: 8px; align-content: start; }
+.card .label { font-size: 13px; color: var(--ink-2); }
+.card .line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.card .who { font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; width: 58px; }
+.card .who.web { color: var(--web); } .card .who.desktop { color: var(--desk); }
+.card .big { font: 600 30px/1 var(--f-disp); font-variant-numeric: tabular-nums; }
+.card .was { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.card .bar { font-size: 12px; color: var(--ink-3); }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.legend i.dash { height: 0; border-top: 2px dashed var(--ref); }
+.chart { position: relative; padding: 12px 8px 4px; min-width: 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--ink-3); font: 12px var(--f-body); }
+.chart .tick line, .chart .domain { stroke: var(--line); }
+.chart .grid line { stroke: var(--line); }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 14px rgb(0 0 0 / .12); border-radius: 8px; padding: 6px 10px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; z-index: 2; }
+.kr-block { display: grid; gap: 8px; }
+.kr-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.kr-head .tag { font: 700 13px/16px var(--f-disp); color: var(--ink-3); letter-spacing: .05em; }
+.cols-head, .row { display: grid; grid-template-columns: 22px minmax(0, 1fr) repeat(var(--n, 2), 112px); gap: 4px 12px; align-items: center; }
+.cols-head { padding: 8px 16px 0; font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.cols-head span:nth-child(n+3) { text-align: right; }
+ul.rows { list-style: none; margin: 0; padding: 0; }
+.row { padding: 10px 16px; }
+ul.rows > li + li { border-top: 1px solid var(--line); }
+.ic { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 700 12px/1 var(--f-body); }
+.name { font-weight: 600; min-width: 0; }
+.name code { font-weight: 400; color: var(--ink-3); margin-left: 6px; font-size: 12px; }
+.val { text-align: right; font: 600 16px/20px var(--f-disp); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.need { grid-column: 2 / -1; font-size: 13px; color: var(--ink-3); }
+details.more { grid-column: 2 / -1; font-size: 13px; color: var(--ink-2); }
+details.more summary { cursor: pointer; width: fit-content; }
+details.more dl { margin: 6px 0 0; display: grid; gap: 6px; }
+details.more dt { font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+details.more dd { margin: 0; overflow-wrap: anywhere; }
+table.ledger { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; width: 100%; }
+.ledger th, .ledger td { padding: 8px 14px; border-bottom: 1px solid var(--line); text-align: right; }
+.ledger th:first-child, .ledger td:first-child { text-align: left; }
+.ledger th { font: 600 12px/16px var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.ledger tr:last-child td { border-bottom: 0; }
+details.notes { font-size: 14px; color: var(--ink-2); }
+details.notes summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+details.notes ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; max-width: 75ch; }
+:focus-visible { outline: 2px solid var(--web); outline-offset: 2px; }
+@media (max-width: 640px) {
+  h1 { font-size: 32px; }
+  .cols-head { display: none; }
+  .row { grid-template-columns: 22px minmax(0, 1fr); }
+  .val { grid-column: 2; text-align: left; font-size: 14px; }
+  .val::before { content: attr(data-client) ": "; font: 500 12px var(--f-body); color: var(--ink-3); }
+}
+</style>
+
+<div class="wrap">
+  <header class="top" id="summary">
+    <span class="eyebrow" id="eyebrow">Reaction OKRs · live stack</span>
+    <h1>Reaction OKR Run</h1>
+    <div class="meta" id="meta"></div>
+    <p class="lede" id="lede"></p>
+    <p class="muted" id="was-note"></p>
+  </header>
+
+  <section id="status" aria-labelledby="status-h">
+    <h2 id="status-h">Status by client</h2>
+    <div class="panel grid-wrap"><table class="matrix" id="matrix"></table></div>
+  </section>
+
+  <section id="open" aria-labelledby="open-h">
+    <h2 id="open-h">Needs a look</h2>
+    <div class="panel" id="open-list" style="padding: 14px 16px; display: grid; gap: 12px;"></div>
+  </section>
+
+  <section id="cards" aria-label="Headline numbers, now and in the run before">
+    <div class="cards" id="card-list"></div>
+  </section>
+
+  <section id="fps" aria-labelledby="fps-h">
+    <h2 id="fps-h">Frame rate, second by second</h2>
+    <p class="muted">Page frames per second under load. KR1: 12 devices send 54 messages a second into the open chat for 20 s while the viewer taps. KR2: the viewer spams 200 taps at 20 a second. The dashed line is the 50 fps bar.</p>
+    <div class="legend" id="fps-legend"></div>
+    <div class="panel chart" id="fps-chart" role="img" aria-label="Frames per second each second of KR1 and KR2, per client"></div>
+  </section>
+
+  <section id="sync" aria-labelledby="sync-h">
+    <h2 id="sync-h">KR3: time until every other device shows a tap</h2>
+    <p class="muted">One dot per tap and receiving device: 24 taps × 3 receivers = 72 samples per client. The tick marks p50 and p95. The dashed line is the 1,000 ms bar for p95.</p>
+    <div class="panel chart" id="sync-chart" role="img" aria-label="Convergence latency per sample, per client, with p50 and p95"></div>
+  </section>
+
+  <section id="checks" aria-labelledby="checks-h">
+    <h2 id="checks-h">Every check</h2>
+    <p>One row per check, with the number each run measured. Open <i>details</i> for the full measurement.</p>
+    <div id="kr-lists" style="display: grid; gap: 22px;"></div>
+  </section>
+
+  <section id="ledger" aria-labelledby="ledger-h">
+    <h2 id="ledger-h">Tap ledger</h2>
+    <p class="muted">Every tap of the run followed from the click to the server row and to every device's screen.</p>
+    <div class="panel grid-wrap"><table class="ledger" id="ledger-table"></table></div>
+  </section>
+
+  <details class="notes" id="notes">
+    <summary>How these numbers were made</summary>
+    <ul>
+      <li id="note-run"></li>
+      <li>Every live check has a control: an injected 120 ms block the long-task probe must see, and live plays the no-replay check must see, so a broken probe can't pass.</li>
+      <li>fps is <code>requestAnimationFrame</code> counted per 1 s window; long tasks come from a <code>PerformanceObserver</code> (tasks ≥ 50 ms).</li>
+      <li>KR4 cuts the client's link with a TCP gate, makes changes from other devices, then opens the link and times the catch-up.</li>
+    </ul>
+  </details>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script>
+const RUNS = /*RUNS*/[];
+// The run before this one on the same client, for the "was" values: { client: { 'row/name': value } }.
+const BASE = /*BASE*/{};
+const META = /*META*/{};
+const KRS = [
+  { row: 'animation', n: 'KR1', title: 'Smooth animation under load', checks: ['fps-noise', 'longtasks-noise'] },
+  { row: 'spam', n: 'KR2', title: 'Spam taps stay bounded', checks: ['req-per-sec', 'taps-counted', 'fps-during-spam', 'rate-limited'] },
+  { row: 'sync', n: 'KR3', title: 'Devices agree fast', checks: ['sim-convergence', 'p95-convergence'] },
+  { row: 'o2o', n: 'KR4', title: 'Offline to online catch-up', checks: ['sim-catchup', 'e2e-catchup', 'no-replay-animation', 'offline-taps-committed-once', 'offline-taps-survive-reload', 'closed-chat-react-line'] },
+  { row: 'dal', n: 'KR5', title: 'Local storage never blocks', checks: ['conformance', 'no-longtask-during-writes'] },
+];
+const LABELS = {
+  'fps-noise': 'FPS ≥ 50 in every second', 'longtasks-noise': 'No task blocks the page > 50 ms',
+  'req-per-sec': 'REACT frames per second stay bounded', 'taps-counted': 'Every tap is counted once', 'fps-during-spam': 'FPS while spamming', 'rate-limited': 'Over-budget taps are rate limited',
+  'sim-convergence': 'Converges (simulation)', 'p95-convergence': 'p95 time until every device agrees',
+  'sim-catchup': 'Catch-up (simulation)', 'e2e-catchup': 'Catch-up in the real app', 'no-replay-animation': 'Old reactions do not replay',
+  'offline-taps-committed-once': 'Offline taps saved exactly once', 'offline-taps-survive-reload': 'Offline taps survive a reload', 'closed-chat-react-line': 'Closed chat shows who reacted',
+  'conformance': 'Storage contract and IndexedDB cases', 'no-longtask-during-writes': 'No long task while writing',
+};
+const NAMES = { web: 'Web', desktop: 'Desktop' };
+const COLOR = { web: 'var(--web)', desktop: 'var(--desk)' };
+const UNIT = { 'RATE_LIMITED answers': 'limited', 'taps lost or doubled': 'lost/doubled', 'catch-up plays': 'plays', 'differences': 'diffs' };
+const WORD = { pass: 'Pass', fail: 'Fail', deferred: 'Not valid', missing: 'Missing', none: 'Not run' };
+const ICON = { pass: '✓', fail: '✕', deferred: '!', missing: '?', none: '·' };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
+
+const run = (client) => RUNS.find((r) => r.client === client);
+const clients = RUNS.map((r) => r.client);
+function check(client, row, name) {
+  const c = run(client)?.checks.find((x) => x.row === row && x.name === name);
+  return c ? { s: c.status, c } : { s: 'missing' };
+}
+const ran = (k) => !META.rows || META.rows.includes(k.row);
+function krStatus(client, k) {
+  if (!ran(k)) return 'none';
+  const each = k.checks.map((n) => check(client, k.row, n).s);
+  return ['fail', 'deferred', 'missing'].find((s) => each.includes(s)) ?? 'pass';
+}
+const value = (client, key) => { const [row, name] = key.split('/'); return check(client, row, name).c?.value; };
+
+{
+  const short = (id) => esc(id.slice(11, 19));
+  const ghPr = (n) => `<a href="${esc(META.repo)}/pull/${n}">#${n}</a>`;
+  const code = `${esc(META.branch ?? '?')} <code>${esc(META.sha ?? '?')}</code>${META.dirty ? ' + local changes' : ''}`;
+  document.getElementById('meta').innerHTML = [
+    `<span>Code: ${code}${META.pr ? ` (${ghPr(META.pr)})` : ''}</span>`,
+    `<span>Run: ${RUNS.map((r) => `<code>${short(r.id)}</code> ${NAMES[r.client].toLowerCase()}`).join(' · ')}</span>`,
+    `<span>${esc(META.when ?? '')}</span>`,
+  ].join('');
+  document.getElementById('eyebrow').textContent = `Reaction OKRs · live stack · ${META.format ?? 'lottie'} reactions${META.renderer ? ` · ${META.renderer}` : ''}`;
+  const prev = META.previous ?? {};
+  const was = Object.entries(prev).map(([c, id]) => `${NAMES[c].toLowerCase()} <code>${short(id)}</code>`);
+  document.getElementById('was-note').innerHTML = was.length ? `"Was" is the run before this one on the same client: ${was.join(', ')}.` : 'No earlier run on this client to compare with.';
+  document.getElementById('note-run').innerHTML = `<code>${esc(META.command ?? 'pnpm test:okr')}</code> on the live stack (core, CS, Postgres, Redis in Docker) after a clean build; KRs run: ${esc((META.krs ?? []).join(', ') || 'all')}.`;
+}
+
+// Needs a look: every check that is not a pass, with the start of what it measured.
+{
+  const items = clients.flatMap((client) => KRS.filter(ran).flatMap((k) => k.checks.map((n) => ({ client, k, n, ...check(client, k.row, n) })).filter((x) => x.s !== 'pass')));
+  const el = document.getElementById('open-list');
+  if (!items.length) el.innerHTML = '<p>Nothing: every check of the KRs that ran passed.</p>';
+  else el.innerHTML = items.map((x) => `<div style="display: grid; gap: 4px;"><p><span class="chip s-${x.s}">${NAMES[x.client]} ${x.k.n}</span> <b>${esc(LABELS[x.n] ?? x.n)}</b> · ${WORD[x.s]}</p>`
+    + (x.c ? `<p class="muted" style="font-size: 14px;">${esc(x.c.measured.length > 600 ? `${x.c.measured.slice(0, 600)}…` : x.c.measured)}</p>` : '<p class="muted" style="font-size: 14px;">The check left no result (the spec did not get that far).</p>') + '</div>').join('');
+}
+
+// Lede: what passed, then the numbers that matter.
+{
+  const fails = clients.flatMap((c) => KRS.filter((k) => ran(k) && krStatus(c, k) !== 'pass').map((k) => `${NAMES[c]} ${k.n}`));
+  const n = (v, good) => `<span class="num ${good ? 'ok' : 'bad'}">${fmt(v)}</span>`;
+  const parts = [];
+  const nRan = KRS.filter(ran).length;
+  parts.push(fails.length ? `Not passing: <b>${esc(fails.join(', '))}</b>. ` : `<b>${nRan === KRS.length ? 'All five KRs pass' : nRan === 1 ? `${KRS.find(ran).n} passes` : `All ${nRan} KRs that ran pass`} on ${clients.map((c) => NAMES[c].toLowerCase()).join(' and ')}.</b> `);
+  if (run('desktop') && Number.isFinite(value('desktop', 'animation/fps-noise'))) {
+    const f = value('desktop', 'animation/fps-noise'); const lt = value('desktop', 'animation/longtasks-noise');
+    parts.push(`Under message noise, desktop's slowest second ran at ${n(f, f >= 50)} fps with ${n(lt, lt === 0)} long tasks. `);
+  }
+  const wf = value('web', 'animation/fps-noise');
+  if (Number.isFinite(wf)) parts.push(`Web held ${n(wf, wf >= 50)} fps. `);
+  const p95s = clients.filter((c) => Number.isFinite(value(c, 'sync/p95-convergence')));
+  const p95 = p95s.map((c) => `${NAMES[c].toLowerCase()} ${n(value(c, 'sync/p95-convergence'), value(c, 'sync/p95-convergence') <= 1000)} ms`).join(', ');
+  if (p95s.length) parts.push(`Devices agreed within a p95 of ${p95}. `);
+  const lost = RUNS.reduce((a, r) => a + (r.ledger.lost ?? 0) + (r.ledger.doubled ?? 0), 0);
+  const taps = RUNS.reduce((a, r) => a + (r.ledger.taps ?? 0), 0);
+  if (taps > 0) parts.push(`Of ${n(taps, true)} taps followed through the ledger, ${n(lost, lost === 0)} were lost or doubled.`);
+  document.getElementById('lede').innerHTML = parts.join('');
+}
+
+document.getElementById('matrix').innerHTML = '<thead><tr><th>Key result</th>' + clients.map((c) => `<th>${NAMES[c]}</th>`).join('') + '</tr></thead><tbody>'
+  + KRS.map((k) => `<tr><td class="kr">${k.n}<span>${esc(k.title)}</span></td>` + clients.map((c) => { const s = krStatus(c, k); return `<td><span class="chip s-${s}">${WORD[s]}</span></td>`; }).join('') + '</tr>').join('')
+  + '</tbody>';
+
+// Cards: now vs the run before on the same client. lower = true where a smaller number is better.
+const CARDS = [
+  { key: 'animation/fps-noise', label: 'KR1 · slowest second under noise', unit: 'fps', bar: 'bar ≥ 50 fps', ok: (v) => v >= 50 },
+  { key: 'animation/longtasks-noise', label: 'KR1 · long tasks > 50 ms under noise', unit: '', bar: 'bar 0', ok: (v) => v === 0 },
+  { key: 'sync/p95-convergence', label: 'KR3 · p95 until every device agrees', unit: 'ms', bar: 'bar ≤ 1,000 ms', ok: (v) => v <= 1000 },
+  { key: 'o2o/e2e-catchup', label: 'KR4 · catch-up after the link returns', unit: 'ms', bar: 'bar ≤ 5,000 ms', ok: (v) => v <= 5000 },
+];
+document.getElementById('card-list').innerHTML = CARDS.filter((card) => clients.some((c) => Number.isFinite(value(c, card.key)))).map((card) => `<div class="panel card" id="card-${card.key.replace('/', '-')}"><span class="label">${esc(card.label)}</span>`
+  + clients.map((c) => { const v = value(c, card.key); const was = BASE[c]?.[card.key];
+    return `<div class="line"><span class="who ${c}">${NAMES[c]}</span><span class="big" style="color: var(--${Number.isFinite(v) ? (card.ok(v) ? 'ok' : 'bad') : 'ink-3'})">${fmt(v)}</span><span class="was">${esc(card.unit)}${was !== undefined ? ` · was ${fmt(was)}` : ''}</span></div>`; }).join('')
+  + `<span class="bar">${esc(card.bar)}</span></div>`).join('');
+
+const tipFor = (el) => { const t = document.createElement('div'); t.className = 'tip'; t.hidden = true; el.append(t); return t; };
+const place = (tip, el, ev) => { const [px, py] = d3.pointer(ev, el); tip.style.left = `${Math.max(4, Math.min(px + 12, el.clientWidth - tip.offsetWidth - 4))}px`; tip.style.top = `${py + 12}px`; };
+
+document.getElementById('fps-legend').innerHTML = clients.map((c) => `<span><i style="background:${COLOR[c]}"></i>${NAMES[c]}</span>`).join('') + '<span><i class="dash"></i>50 fps bar</span>';
+
+function drawFps() {
+  const el = document.getElementById('fps-chart');
+  const panels = [['kr1', 'KR1 · message noise'], ['kr2', 'KR2 · tap spam']];
+  const width = Math.max(300, el.clientWidth - 16);
+  const narrow = width < 560;
+  const m = { top: 22, right: 12, bottom: 28, left: 36 };
+  const pw = narrow ? width : (width - 24) / 2;
+  const ph = 190;
+  const height = narrow ? ph * 2 + 20 : ph;
+  el.querySelector('svg')?.remove();
+  const svg = d3.select(el).insert('svg', ':first-child').attr('viewBox', `0 0 ${width} ${height}`);
+  const tip = el.querySelector('.tip') ?? tipFor(el);
+  panels.forEach(([key, title], i) => {
+    const ox = narrow ? 0 : i * (pw + 24);
+    const oy = narrow ? i * (ph + 20) : 0;
+    const len = Math.max(...RUNS.map((r) => r.series[key].length), 1);
+    const x = d3.scaleLinear().domain([1, Math.max(2, len)]).range([ox + m.left, ox + pw - m.right]);
+    const y = d3.scaleLinear().domain([0, 64]).range([oy + ph - m.bottom, oy + m.top]);
+    svg.append('text').attr('x', ox + m.left).attr('y', oy + 12).style('fill', 'var(--ink-2)').style('font-weight', 600).text(title);
+    svg.append('g').attr('class', 'grid').attr('transform', `translate(${ox + m.left},0)`).call(d3.axisLeft(y).tickValues([0, 20, 40, 60]).tickSize(-(pw - m.left - m.right)).tickFormat('')).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(${ox + m.left},0)`).call(d3.axisLeft(y).tickValues([0, 20, 40, 60]).tickSize(0)).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${oy + ph - m.bottom})`).call(d3.axisBottom(x).ticks(Math.min(len, narrow ? 5 : 8)).tickFormat((d) => `${d} s`));
+    svg.append('line').attr('x1', x.range()[0]).attr('x2', x.range()[1]).attr('y1', y(50)).attr('y2', y(50)).style('stroke', 'var(--ref)').attr('stroke-dasharray', '4 3');
+    for (const r of RUNS) {
+      const pts = r.series[key].map((f, j) => [j + 1, f]);
+      if (!pts.length) continue;
+      svg.append('path').datum(pts).attr('d', d3.line().x((d) => x(d[0])).y((d) => y(d[1]))).style('fill', 'none').style('stroke', COLOR[r.client]).attr('stroke-width', 2);
+      const lowest = pts.reduce((a, b) => (b[1] < a[1] ? b : a));
+      svg.append('circle').attr('cx', x(lowest[0])).attr('cy', y(lowest[1])).attr('r', 4).style('fill', COLOR[r.client]).style('stroke', 'var(--surface)').attr('stroke-width', 1.5);
+      svg.selectAll(null).data(pts).join('rect').attr('x', (d) => x(d[0]) - 6).attr('y', oy + m.top).attr('width', 12).attr('height', ph - m.top - m.bottom).style('fill', 'transparent')
+        .on('pointermove', (ev, d) => { tip.hidden = false; tip.textContent = `${title.split(' ·')[0]} second ${d[0]}: ` + RUNS.map((q) => `${NAMES[q.client]} ${q.series[key][d[0] - 1] ?? '—'} fps`).join(', '); place(tip, el, ev); })
+        .on('pointerleave', () => { tip.hidden = true; });
+    }
+  });
+}
+
+function drawSync() {
+  const el = document.getElementById('sync-chart');
+  const width = Math.max(300, el.clientWidth - 16);
+  const m = { top: 10, right: 20, bottom: 30, left: 76 };
+  const band = 54;
+  const height = m.top + m.bottom + band * RUNS.length;
+  const all = RUNS.flatMap((r) => r.series.kr3);
+  const x = d3.scaleLinear().domain([Math.min(400, d3.min(all) ?? 400), 1050]).range([m.left, width - m.right]);
+  const y = d3.scaleBand().domain(clients).range([m.top, height - m.bottom]).padding(0.2);
+  el.querySelector('svg')?.remove();
+  const svg = d3.select(el).insert('svg', ':first-child').attr('viewBox', `0 0 ${width} ${height}`);
+  const tip = el.querySelector('.tip') ?? tipFor(el);
+  svg.append('g').attr('class', 'grid').attr('transform', `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(6).tickSize(-(height - m.top - m.bottom)).tickFormat('')).call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(0,${height - m.bottom})`).call(d3.axisBottom(x).ticks(Math.floor(width / 110)).tickFormat((d) => `${d3.format(',')(d)} ms`));
+  svg.append('g').attr('transform', `translate(${m.left},0)`).call(d3.axisLeft(y).tickSize(0).tickFormat((c) => NAMES[c])).call((g) => g.select('.domain').remove());
+  svg.append('line').attr('x1', x(1000)).attr('x2', x(1000)).attr('y1', m.top).attr('y2', height - m.bottom).style('stroke', 'var(--ref)').attr('stroke-dasharray', '4 3');
+  for (const r of RUNS) {
+    const v = [...r.series.kr3].sort((a, b) => a - b);
+    if (!v.length) continue;
+    const q = (p) => v[Math.min(v.length - 1, Math.floor(p * v.length))];
+    const cy = y(r.client) + y.bandwidth() / 2;
+    // Deterministic jitter so the dots don't stack into one line.
+    svg.append('g').selectAll('circle').data(r.series.kr3).join('circle')
+      .attr('cx', (d) => x(Math.min(d, 1050))).attr('cy', (d, i) => cy + (((i * 37) % 21) - 10) * (y.bandwidth() / 30)).attr('r', 3)
+      .style('fill', COLOR[r.client]).style('fill-opacity', 0.55);
+    for (const [p, lab] of [[0.5, 'p50'], [0.95, 'p95']]) {
+      svg.append('line').attr('x1', x(q(p))).attr('x2', x(q(p))).attr('y1', cy - y.bandwidth() / 2).attr('y2', cy + y.bandwidth() / 2).style('stroke', 'var(--ink)').attr('stroke-width', 1.5);
+      svg.append('text').attr('x', x(q(p)) + (lab === 'p95' ? 4 : -4)).attr('y', cy - y.bandwidth() / 2 + 2).attr('text-anchor', lab === 'p95' ? 'start' : 'end').style('fill', 'var(--ink-2)').text(`${lab} ${q(p)}`);
+    }
+    svg.append('rect').attr('x', m.left).attr('y', y(r.client)).attr('width', width - m.left - m.right).attr('height', y.bandwidth()).style('fill', 'transparent')
+      .on('pointermove', (ev) => { tip.hidden = false; tip.textContent = `${NAMES[r.client]}: ${v.length} samples, min ${v[0]} ms, p50 ${q(0.5)}, p95 ${q(0.95)}, max ${v.at(-1)} ms`; place(tip, el, ev); })
+      .on('pointerleave', () => { tip.hidden = true; });
+  }
+}
+
+document.getElementById('kr-lists').innerHTML = KRS.filter(ran).map((k) => {
+  const rows = k.checks.map((n) => {
+    const per = clients.map((c) => ({ c: c, l: NAMES[c], ...check(c, k.row, n) }));
+    const worst = ['fail', 'deferred', 'missing', 'pass'].find((s) => per.some((p) => p.s === s)) ?? 'none';
+    const vals = per.map((p) => { const v = p.c && p.c.value != null ? `${fmt(p.c.value)} ${UNIT[p.c.unit] ?? p.c.unit ?? ''}`.trim() : WORD[p.s];
+      return `<span class="val" data-client="${p.l}" style="color: var(--${p.s === 'pass' ? 'ok' : p.s === 'fail' ? 'bad' : 'warn'})">${esc(v)}</span>`; }).join('');
+    const any = per.find((p) => p.c);
+    const details = per.filter((p) => p.c).map((p) => `<dt>${p.l} · ${WORD[p.s]}</dt><dd>${esc(p.c.measured)}</dd>`).join('');
+    return `<li><div class="row"><span class="ic s-${worst}" aria-label="${WORD[worst]}">${ICON[worst]}</span><span class="name">${esc(LABELS[n] ?? n)}<code>${esc(n)}</code></span>${vals}`
+      + (any ? `<span class="need">needs: ${esc(any.c.threshold)}</span><details class="more"><summary>details</summary><dl>${details}</dl></details>` : '') + '</div></li>';
+  }).join('');
+  return `<div class="kr-block" id="kr-${k.row}"><div class="kr-head"><span class="tag">${k.n}</span><h3>${esc(k.title)}</h3></div>`
+    + `<div class="panel" style="--n:${clients.length}"><div class="cols-head"><span></span><span>Check</span>${clients.map((c) => `<span>${NAMES[c]}</span>`).join('')}</div><ul class="rows">${rows}</ul></div></div>`;
+}).join('');
+
+{
+  const L = [['taps', 'Taps'], ['applied', 'Applied on the server'], ['lost', 'Lost'], ['doubled', 'Doubled'], ['never_converged', 'Never converged'], ['diverged', 'Diverged'], ['p50', 'Converge p50 (ms)'], ['p95', 'Converge p95 (ms)'], ['p99', 'Converge p99 (ms)']];
+  const bad = new Set(['lost', 'doubled', 'never_converged', 'diverged']);
+  document.getElementById('ledger-table').innerHTML = '<thead><tr><th></th>' + clients.map((c) => `<th>${NAMES[c]}</th>`).join('') + '</tr></thead><tbody>'
+    + L.map(([k, l]) => `<tr><td>${l}</td>` + RUNS.map((r) => { const v = r.ledger[k]; const col = bad.has(k) && Number.isFinite(v) ? (v === 0 ? 'ok' : 'bad') : 'ink'; return `<td style="color: var(--${col})">${fmt(v)}</td>`; }).join('') + '</tr>').join('') + '</tbody>';
+}
+
+// A run without KR1/KR2 (or KR3) has no series for that chart: its section goes.
+const hasFps = RUNS.some((r) => r.series.kr1.length || r.series.kr2.length);
+const hasSync = RUNS.some((r) => r.series.kr3.length);
+document.getElementById('fps').hidden = !hasFps;
+document.getElementById('sync').hidden = !hasSync;
+const drawAll = () => { if (hasFps) drawFps(); if (hasSync) drawSync(); };
+drawAll();
+let rz;
+new ResizeObserver(() => { clearTimeout(rz); rz = setTimeout(drawAll, 120); }).observe(document.getElementById('fps-chart'));
+</script>
