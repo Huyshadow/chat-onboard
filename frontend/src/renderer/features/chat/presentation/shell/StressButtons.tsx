@@ -3,7 +3,7 @@ import { stressTests, type StressTests } from '@renderer/lib/stress';
 
 /** How long each stress test holds the CPU. */
 const CPU_OFF_MS = 5_000;
-const FREEZE_MS = 3_000;
+const FREEZE_MS = 10_000;
 
 /** The rail's two manual stress tests, to watch the reactions under load by hand: "CPU off" (every core busy, so only
  * the GPU compositor keeps up) and a one-shot main-thread freeze. Only a REACTION_BENCH=1 build has them (lib/stress.ts). */
@@ -21,8 +21,10 @@ function StressRailButtons({ stress }: { stress: StressTests }) {
   // Let the click paint first, then block: the freeze is then visible on screen, not hidden inside the click.
   const freeze = () => setTimeout(() => stress.freezeMainThread(FREEZE_MS), 50);
 
-  const cpuLabel = burning ? 'CPU off…' : `CPU off (${CPU_OFF_MS / 1000} s, GPU only)`;
-  const freezeLabel = `Freeze main thread (${FREEZE_MS / 1000} s)`;
+  const cpuLabel = burning
+    ? 'CPU off: every core is busy…'
+    : `CPU off: keep every CPU core busy for ${CPU_OFF_MS / 1000} s (only GPU-drawn animation keeps moving)`;
+  const freezeLabel = `Freeze: block the main thread for ${FREEZE_MS / 1000} s (one long task, the UI stops responding)`;
   return (
     <>
       <button type="button" className="chat-rail-btn" data-testid="stress-cpu-off" aria-label={cpuLabel} title={cpuLabel} disabled={burning} onClick={cpuOff}>
