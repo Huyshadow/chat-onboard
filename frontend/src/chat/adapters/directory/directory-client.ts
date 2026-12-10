@@ -15,7 +15,7 @@ export interface DirectoryUser { id: string; displayName: string }
 export interface SearchResult { users: DirectoryUser[]; total: number }
 export interface NewConversation { kind: 'direct' | 'group'; title?: string; members: string[] }
 export interface CreatedConversation { convId: number; kind: 'direct' | 'group'; title: string | null; created: boolean }
-export interface ListedConversation { convId: number; kind: 'direct' | 'group'; title: string | null; peer: string | null; memberCount: number }
+export interface ListedConversation { convId: number; kind: 'direct' | 'group'; title: string | null; peer: string | null; memberCount: number; members: { userId: string; name: string }[] }
 
 export interface DirectoryClient {
   search(query: string, limit: number): Promise<SearchResult>;
@@ -29,7 +29,9 @@ const Kind = z.enum(['direct', 'group']);
 const SearchWire = z.object({ users: z.array(z.object({ id: z.string().min(1), display_name: z.string() })), total: z.number().int().nonnegative() });
 const CreatedWire = z.object({ conv_id: z.number().int().positive(), kind: Kind, title: z.string().optional(), created: z.boolean() });
 const ListWire = z.object({
-  conversations: z.array(z.object({ conv_id: z.number().int().positive(), kind: Kind, title: z.string().nullable(), peer: z.string().nullable(), member_count: z.number().int().nonnegative() })),
+  conversations: z.array(z.object({ conv_id: z.number().int().positive(), kind: Kind, title: z.string().nullable(), peer: z.string().nullable(), member_count: z.number().int().nonnegative(),
+    // An older server sends no members: the dialog then falls back to account names.
+    members: z.array(z.object({ id: z.string().min(1), display_name: z.string() })).default([]) })),
 });
 
 const PresenceWire = z.object({ online: z.array(z.string().min(1)) });
@@ -90,7 +92,7 @@ export function createDirectoryClient(opts: { baseUrl: string; getToken(): Promi
     },
     async list() {
       const wire = parsed(ListWire, await call('GET', '/conversations'));
-      return wire.conversations.map((c) => ({ convId: c.conv_id, kind: c.kind, title: c.title, peer: c.peer, memberCount: c.member_count }));
+      return wire.conversations.map((c) => ({ convId: c.conv_id, kind: c.kind, title: c.title, peer: c.peer, memberCount: c.member_count, members: c.members.map((m) => ({ userId: m.id, name: m.display_name })) }));
     },
     async presence(users) {
       const params = new URLSearchParams({ users: users.join(',') });

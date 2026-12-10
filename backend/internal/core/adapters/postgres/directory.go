@@ -216,11 +216,18 @@ func (p *Pool) CreateConversation(ctx context.Context, n NewConversation) (Creat
 // ConversationInfo is one row of a user's conversation list. Title is the group's own title, or for
 // a direct chat the other person's display name; a group created before titles existed has none
 // (nil) and the client falls back to its number. Peer is the other person's account in a direct chat.
+// Members names everyone who has been in it, those who left too, so an old reaction still shows a name.
 type ConversationInfo struct {
 	ConvID      int64
 	Kind        string
 	Title, Peer *string
 	MemberCount int
+	Members     []Member
+}
+
+// Member is one account of a conversation as the list names it.
+type Member struct {
+	ID, DisplayName string
 }
 
 // ListConversations lists the conversations user is an active member of, newest first.
@@ -252,7 +259,46 @@ func (p *Pool) ListConversations(ctx context.Context, user string) ([]Conversati
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := p.attachMembers(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// attachMembers fills each listed conversation's Members in one query, members who left included.
+func (p *Pool) attachMembers(ctx context.Context, convs []ConversationInfo) error {
+	if len(convs) == 0 {
+		return nil
+	}
+	at := make(map[int64]int, len(convs))
+	ids := make([]int64, len(convs))
+	for i, c := range convs {
+		at[c.ConvID] = i
+		ids[i] = c.ConvID
+		convs[i].Members = []Member{}
+	}
+	rows, err := p.pgx.Query(ctx, `
+		SELECT m.conv_id, u.user_id, u.display_name
+		FROM conv_members m JOIN users u ON u.user_id = m.user_id
+		WHERE m.conv_id = ANY ($1)
+		ORDER BY m.conv_id, u.user_id`, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var conv int64
+		var m Member
+		if err := rows.Scan(&conv, &m.ID, &m.DisplayName); err != nil {
+			return err
+		}
+		i := at[conv]
+		convs[i].Members = append(convs[i].Members, m)
+	}
+	return rows.Err()
 }
 
 // SharedActivePeers keeps the candidates user may ask about: accounts that share a conversation with

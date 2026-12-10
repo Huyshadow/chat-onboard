@@ -59,10 +59,13 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
           const { convId, text } = req as { convId: number; text: string };
           return database.saveDraft(convId, text);
         }
-        case 'chat:keptTitles': return { items: database.reactions.conversations().map(conversationTitleOf) };
+        case 'chat:keptTitles': return { items: database.reactions.conversations().map((r) => conversationTitleOf(r, database.reactions.members(r.convId))) };
         case 'chat:keepTitles': {
           const now = Date.now();
-          database.reactions.upsertConversations((req as { items: ConversationTitleRow[] }).items.map((t) => conversationRecordOf(t, now)));
+          const { items } = req as { items: ConversationTitleRow[] };
+          database.reactions.upsertConversations(items.map((t) => conversationRecordOf(t, now)));
+          // The names the reactions dialog shows, offline too.
+          for (const t of items) if (t.members.length > 0) database.reactions.upsertMembers(t.convId, t.members);
           return { saved: true };
         }
         case 'chat:search': return reads.search((req as { query: string }).query, AbortSignal.any([ctx.signal, lifetime.signal]));

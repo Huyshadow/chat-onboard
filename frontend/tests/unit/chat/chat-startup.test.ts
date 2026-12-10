@@ -118,10 +118,10 @@ describe('directory calls from the page', () => {
   it('creates, and lists the conversations with their titles', async () => {
     const f = fixture();
     f.deps.directory.create = async (req) => ({ convId: 9, kind: req.kind, title: req.title ?? null, created: true });
-    f.deps.directory.list = async () => [{ convId: 9, kind: 'group', title: 'Trip', peer: null, memberCount: 3 }];
+    f.deps.directory.list = async () => [{ convId: 9, kind: 'group', title: 'Trip', peer: null, memberCount: 3, members: [] }];
     await f.handlers.login({ login: 'alice', password: 'pw' }, ctx);
     await expect(f.handlers.createConversation({ kind: 'group', title: 'Trip', members: ['bob', 'cy'] }, ctx)).resolves.toEqual({ convId: 9, kind: 'group', title: 'Trip', created: true });
-    await expect(f.handlers.conversationTitles(undefined, ctx)).resolves.toEqual({ items: [{ convId: 9, kind: 'group', title: 'Trip', peer: null, memberCount: 3 }] });
+    await expect(f.handlers.conversationTitles(undefined, ctx)).resolves.toEqual({ items: [{ convId: 9, kind: 'group', title: 'Trip', peer: null, memberCount: 3, members: [] }] });
   });
 
   it('chat:presence forwards the users to the directory and passes who is online through', async () => {
