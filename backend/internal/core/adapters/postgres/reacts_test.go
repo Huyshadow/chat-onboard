@@ -68,13 +68,16 @@ func TestSeededReacts(t *testing.T) {
 	for _, a := range got {
 		seen[a.Key] = a
 	}
-	for i, key := range []string{"like", "heart", "haha", "wow", "sad", "angry"} {
+	// 001 seeds the first six, 007 the other twenty.
+	for i, key := range []string{"like", "heart", "haha", "wow", "sad", "angry",
+		"dislike", "fire", "adore", "clap", "thinking", "mindblown", "scream", "party", "vomit", "poo",
+		"pray", "ok", "peace", "clown", "yawn", "woozy", "loveeyes", "whale", "heartfire", "moon"} {
 		a, ok := seen[key]
 		if !ok || a.Retired || a.Version != 1 {
 			t.Errorf("react %s = %+v (present=%v), want published version 1", key, a, ok)
 			continue
 		}
-		wantID := fmt.Sprintf("00000000-0000-7000-8000-00000000000%d", i+1)
+		wantID := fmt.Sprintf("00000000-0000-7000-8000-%012d", i+1)
 		if a.ID.String() != wantID || a.Renderer != "svg" || a.StaticPath != "reacts/"+key+"/1.svg" {
 			t.Errorf("react %s = %+v, want id %s, svg, reacts/%s/1.svg", key, a, wantID, key)
 		}

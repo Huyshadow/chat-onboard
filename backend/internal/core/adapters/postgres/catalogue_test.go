@@ -64,7 +64,7 @@ func TestCatalogueBuiltinsAndMine(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := byKey(list)
-	for _, k := range []string{"like", "heart", "haha", "wow", "sad", "angry"} {
+	for _, k := range []string{"like", "heart", "haha", "wow", "sad", "angry", "dislike", "moon"} {
 		if r, ok := got[k]; !ok || r.OwnerID != "" || r.Rev != 1 || r.Deleted {
 			t.Errorf("builtin %s = %+v (present=%v), want owner none, rev 1, not deleted", k, r, ok)
 		}

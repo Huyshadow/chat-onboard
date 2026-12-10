@@ -298,8 +298,9 @@ func TestMigration006DropsTotals(t *testing.T) {
 		t.Fatalf("recalled_at = %v, %v, want the original timestamp and NULL", recalled1, recalled2)
 	}
 	var seeded int
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM reacts WHERE status = 'published' AND asset_version = 1`).Scan(&seeded); err != nil || seeded != 6 {
-		t.Fatalf("seeded published reacts = %d (err %v), want 6", seeded, err)
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM reacts WHERE status = 'published' AND asset_version = 1`).Scan(&seeded); err != nil || seeded != 26 {
+		// 001 seeds six, 007 twenty more; running SQL twice adds none.
+		t.Fatalf("seeded published reacts = %d (err %v), want 26", seeded, err)
 	}
 	var n int
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'messages' AND column_name = 'reaction_revision'`).Scan(&n); err != nil || n != 0 {

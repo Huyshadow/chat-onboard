@@ -38,6 +38,12 @@ var ReactLogWatermark string
 //go:embed 006_react_totals_drop.sql
 var ReactLogDrop string
 
+// MoreBuiltinReacts seeds twenty more builtin reacts. It runs on every migrate, after the historical
+// block below, and inserts nothing that is already there.
+//
+//go:embed 007_more_builtin_reacts.sql
+var MoreBuiltinReacts string
+
 // LegacySQL is the historical schema prefix. Keep these files intact so upgrade tests can apply
 // the exact schema that existed before reaction totals were removed.
 var LegacySQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactLog + "\n" + ReactLogWatermark
@@ -45,7 +51,7 @@ var LegacySQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactL
 // SQL applies the historical schema and cutover only until 006 has removed react_ops.rev. A later
 // run sees the final schema and skips the whole historical prefix, avoiding temporary DDL and
 // preserving the final conv_events view and its grants. The unique outer dollar tag lets the
-// embedded files keep their own DO $$ blocks.
+// embedded files keep their own DO $$ blocks. The seeds after it (007 on) are idempotent and always run.
 var SQL = `DO $chat_migrate$
 BEGIN
     IF NOT (EXISTS (SELECT 1 FROM information_schema.columns
@@ -54,4 +60,5 @@ BEGIN
                              WHERE table_schema = current_schema() AND table_name = 'react_ops' AND column_name = 'rev')) THEN
         EXECUTE $chat_schema$` + LegacySQL + "\n" + ReactLogDrop + `$chat_schema$;
     END IF;
-END $chat_migrate$;`
+END $chat_migrate$;
+` + MoreBuiltinReacts

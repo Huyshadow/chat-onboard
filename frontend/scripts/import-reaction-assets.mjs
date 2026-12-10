@@ -6,9 +6,10 @@
 //
 // Two formats (default lottie), and the folder always holds exactly one of them, so a run is never a mix:
 //   lottie  idle.webp + the five Lottie JSON files per key, copied from the Telegram folder (--src).
-//   svg     ONLY idle.svg per key, generated here (no network, no --src): a plain vector face, drawn by <img> like the webp.
+//   svg     ONLY idle.svg for the bar's six keys, generated here (no network, no --src): a plain vector face, drawn by <img> like
+//           the webp. The other keys have no drawing, so they show their glyph.
 //           It has no Lottie JSON, so nothing animates: the SVG run of the OKR suite measures the still icons.
-// Either way the folder is cleared of the six keys first, and `<dest>/.format` (at the root, so the build's `*/*` glob never
+// Either way the folder is cleared of every key first, and `<dest>/.format` (at the root, so the build's `*/*` glob never
 // picks it up) records which one is there; scripts/okr/common.sh reads it to know whether a re-import and a clean build are due.
 //
 // A missing lottie source file is a warning; the app then falls back to the static image or the glyph. Exits 1 when --src does
@@ -29,6 +30,26 @@ const MAPPING = {
   wow: '14_Star_Struck',
   sad: '12_Crying_Face',
   angry: '11_Face_with_Symbols_on_Mouth',
+  dislike: '03_Thumbs_Down',
+  fire: '04_Fire',
+  adore: '05_Smiling_Face_with_Hearts',
+  clap: '06_Clapping_Hands',
+  thinking: '08_Thinking_Face',
+  mindblown: '09_Exploding_Head',
+  scream: '10_Screaming_Face',
+  party: '13_Party_Popper',
+  vomit: '15_Face_Vomiting',
+  poo: '16_Pile_of_Poo',
+  pray: '17_Folded_Hands',
+  ok: '18_Okay',
+  peace: '19_Dove_of_Peace',
+  clown: '20_Clown_Face',
+  yawn: '21_Yawning_Face',
+  woozy: '22_Woozy_Face',
+  loveeyes: '23_Smiling_Face_with_Heart_Eyes',
+  whale: '24_Whale',
+  heartfire: '25_Heart_on_Fire',
+  moon: '26_New_Moon_Face',
 };
 const JSONS = ['hover.json', 'center.json', 'around.json', 'effect.json', 'activate.json'];
 
@@ -83,7 +104,7 @@ for (const key of Object.keys(MAPPING)) rmSync(path.join(dest, key), { recursive
 mkdirSync(dest, { recursive: true });
 
 if (format === 'svg') {
-  for (const key of Object.keys(MAPPING)) {
+  for (const key of Object.keys(SVGS)) {
     mkdirSync(path.join(dest, key), { recursive: true });
     writeFileSync(path.join(dest, key, 'idle.svg'), `${SVGS[key]}\n`);
     console.log(`${key} <- generated: 1/1 files (idle.svg)`);
