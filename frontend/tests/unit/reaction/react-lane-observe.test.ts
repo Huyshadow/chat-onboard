@@ -23,6 +23,7 @@ function rig(observe?: ReactObserver) {
   let accept = true;
   const sent: string[][] = [];
   const lane = createReactLane({
+    device: 'd1',
     pending: createPendingReacts(memoryStorage(), 'k'),
     now: () => START + clock.now(),
     random: () => 0.5,
@@ -124,6 +125,7 @@ describe('observation off', () => {
       const clock = createFakeScheduler();
       let n = 0;
       const lane = createReactLane({
+        device: 'd1',
         pending: createPendingReacts(memoryStorage(), 'k'), now: () => START + clock.now(), random: () => 0.5, setTimer: clock.schedule,
         transmit: () => { log.info('chat.transmit'); return true; }, mine: () => new Set(),
         pull: async () => undefined, overlayChanged: () => undefined, newId: () => `r${++n}`,

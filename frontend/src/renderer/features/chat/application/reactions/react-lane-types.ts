@@ -31,7 +31,9 @@ export interface ReactLaneDeps {
   pull(): Promise<void>;
   /** A message's overlay or "sending" mark changed. */
   overlayChanged(conv: number): void;
-  /** New client_react_id; absent: crypto.randomUUID(). */
+  /** This device's id: every client_react_id is `<device>-<tap ms>-<counter>`, readable in logs. */
+  device: string;
+  /** Tests only: pins the client_react_id. */
   newId?(): string;
   /** Every state an op enters, for logs and tests. */
   trace?(clientReactId: string, state: LaneState): void;
