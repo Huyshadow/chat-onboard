@@ -68,6 +68,7 @@ function rig(opts: { holdPull?: boolean } = {}) {
   let up = true;
   const lost: ReactAck[] = [];
   const lane = createReactLane({
+    device: 'd1',
     pending: createPendingReacts({ getItem: () => null, setItem: () => undefined, removeItem: () => undefined }, 'k'),
     now: () => 1_800_000_000_000 + clock.now(), random: () => 0.5, setTimer: clock.schedule,
     transmit: (conv, ops) => {

@@ -24,6 +24,7 @@ function rig(extra: Partial<ReactLaneDeps> = {}) {
   let accept = true;
   const paints: (() => void)[] = [];
   const lane = createReactLane({
+    device: 'd1',
     pending: createPendingReacts(memoryStorage(), 'k'),
     now: () => START + clock.now(),
     mono: () => MONO0 + clock.now(),

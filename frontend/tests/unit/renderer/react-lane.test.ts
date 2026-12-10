@@ -74,7 +74,7 @@ function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
   const knobs = { transmit: true, random: 0.5 };
   let n = 0;
   const deps: ReactLaneDeps = {
-    pending, now: clock.now, random: () => knobs.random, setTimer: clock.setTimer,
+    device: 'd1', pending, now: clock.now, random: () => knobs.random, setTimer: clock.setTimer,
     transmit: (conv, ops) => {
       sent.push({ at: clock.now(), conv, ops });
       log.push(`transmit:${conv}:${ops.map((o) => o.client_react_id).join(',')}`);

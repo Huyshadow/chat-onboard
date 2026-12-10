@@ -32,7 +32,7 @@ export interface PageReactsDeps {
   markPlayed?(convId: number, serverId: number, rev: number): void;
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
-  /** Pins the client_react_id (tests); absent: the lane's `<device>-<tap ms>-<counter>`. */
+  /** Tests only: pins the client_react_id; the lane otherwise makes `<device>-<tap ms>-<counter>`. */
   newId?(): string;
   /** The test harness's observer (built only for ?observe=1); the lane emits its action events to it. */
   observe?: ReactObserver;
