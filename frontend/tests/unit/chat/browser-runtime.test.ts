@@ -608,7 +608,7 @@ describe('browser runtime', () => {
     await waitFor(() => viewOf(a.posted).length === 1, 'the message');
     a.send({ type: 'signOut', clearLocal: false });
     await waitFor(() => a.statuses().at(-1) === 'off', 'status off');
-    // What earlier sessions saved: 3 hearts, as the aggregate row (user '') at the message's reaction_rev (v10).
+    // What earlier sessions saved: 3 hearts nobody on this device can name, as the message's one record at its reaction_rev.
     const [dbName] = t.dbNames();
     const request = t.base.open(dbName!);
     const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
@@ -617,7 +617,7 @@ describe('browser runtime', () => {
       const messages = tx.objectStore('messages');
       const got = messages.index('byServer').get([1, 1]);
       got.onsuccess = () => messages.put({ ...got.result, reactionRev: 7 });
-      tx.objectStore('messageReacts').put({ convId: 1, serverId: 1, userId: '', reactKey: 'heart', count: 3 });
+      tx.objectStore('messageReacts').put({ convId: 1, serverId: 1, reacts: { '': { heart: 3 } }, reactedAt: null });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

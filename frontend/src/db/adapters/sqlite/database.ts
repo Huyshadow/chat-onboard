@@ -20,6 +20,7 @@ import { open, seal } from '../crypto/crypto';
 import { createDraftStore } from './drafts';
 import { searchMessages } from './message-search';
 import { listConversations, listMessages } from './queries';
+import { createReactRows } from './react-rows';
 import { createReactionStore, type SqliteReactionStore } from './reactions';
 import { applySchema } from './schema';
 
@@ -206,14 +207,14 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   // A head with no messages (a chat made, nothing said yet) is still a chat of mine, so its row exists whatever its head.
   const ensureConv = db.prepare('INSERT OR IGNORE INTO conv_state (conv_id) VALUES (?)');
   const deleteMessagesOf = db.prepare("DELETE FROM messages WHERE conv_id = ? AND status = 'sent'");
-  const deleteReactsOf = db.prepare('DELETE FROM message_reacts WHERE conv_id = ?');
   const resetToHead = db.prepare(
     `INSERT INTO conv_state (conv_id, synced_id, history_from, cursor, last_seq) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
        synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq,
        react_last_seq = 0`,
   );
-  // The log wrote who rows (other members' taps) for a message before it was stored; only my own messages keep them.
-  const dropWho = db.prepare("DELETE FROM message_reacts WHERE conv_id = ? AND server_id = ? AND user_id NOT IN ('', ?)");
+  // The log wrote who entries (other members' taps) for a message before it was stored; only my own messages keep them. The chat list's
+  // pointer (conv_last_react) follows the stored messages of mine: see react-rows.ts.
+  const reacts = createReactRows(db, account.userId);
   // History (G7) only lowers history_from (0: nothing older is left); it never touches synced_id or pts.
   const lowerHistoryFrom = db.prepare(
     `INSERT INTO conv_state (conv_id, history_from) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET
@@ -303,12 +304,13 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         return 0;
       }
       turnSent.run(m.convId, m.serverId, m.serverMsgId, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.convId, ...k);
+      reacts.follow(m.convId, m.serverId);
       return 1;
     }
     const params: SQLInputValue[] = [m.convId, m.serverId, m.serverMsgId, ...k, body, m.ts, attachment, m.attachment?.mediaId ?? null, m.convId];
     const stored = Number(insertMessage.run(...params).changes);
-    // The log wrote who rows for this message while it was unknown; they are only kept on my own messages.
-    if (stored > 0 && m.sender !== account.userId) dropWho.run(m.convId, m.serverId, account.userId);
+    // The log wrote who entries for this message while it was unknown; on my own message they may now lead the chat.
+    if (stored > 0 && m.sender === account.userId) reacts.follow(m.convId, m.serverId);
     return stored;
   }
 
@@ -384,7 +386,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       const synced = (selectSyncedOf.get(h.convId) as { synced_id: number } | undefined)?.synced_id ?? 0;
       if (h.lastServerId > synced) {
         deleteMessagesOf.run(h.convId);
-        deleteReactsOf.run(h.convId);
+        reacts.dropChat(h.convId);
         resetToHead.run(h.convId, h.lastServerId, h.lastServerId, h.lastServerId);
       }
       putReceipt({ convId: h.convId, userId: account.userId, deliveredId: h.readId, readId: h.readId, readAt: null });
@@ -421,6 +423,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     const row = selectForRecall.get(convId, serverId) as { sender: string; server_msg_id: string; ts: number } | undefined;
     if (!row) return false;
     blankMessage.run(seal(key, '', aad.message({ convId, serverId, sender: row.sender, ts: row.ts, serverMsgId: row.server_msg_id })), convId, serverId);
+    reacts.recalled(convId, serverId);
     return true;
   }
 
@@ -523,7 +526,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     clearCacheKeepUnsent() {
       transaction(() => {
         // F9: only sent rows go; my unsent rows wait for the send queue.
-        db.exec("DELETE FROM messages WHERE status = 'sent'; DELETE FROM conv_state; DELETE FROM conv_receipts; DELETE FROM message_reacts");
+        db.exec("DELETE FROM messages WHERE status = 'sent'; DELETE FROM conv_state; DELETE FROM conv_receipts; DELETE FROM message_reacts; DELETE FROM conv_last_react");
       });
     },
 

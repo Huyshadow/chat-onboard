@@ -77,6 +77,79 @@ describe('chat database queries', () => {
     expect(chatConversations.response.safeParse({ items }).success).toBe(true);
   });
 
+  describe('lastReact (the conv_last_react pointer)', () => {
+    const at = (iso: string) => Date.parse(iso);
+    const add = (seq: number, m: number, user: string, key: string, time: string) => ({ seq, msg: m, user, key, op: 'add' as const, amount: 1, at: time });
+    const clear = (seq: number, m: number, user: string, key: string) => ({ seq, msg: m, user, key, op: 'clear' as const, amount: 1, at: '2026-12-02T20:00:00Z' });
+    const last = (convId = 1) => db.conversations().items.find((i) => i.convId === convId)?.lastReact;
+    beforeEach(() => {
+      db.close();
+      db = openChatDatabase({ file, key, log, account: { userId: 'me', deviceId: 'pc' } });
+    });
+
+    it('clearing the newest reaction falls back to the next newest, then to none', () => {
+      seed(1, [1, 2, 3], { cursor: 3, lastSeq: 3, readSeq: 0 }, (s) => msg(1, s, { sender: 'me', ts: s }));
+      db.reactions.applyReactLog(1, [add(1, 1, 'alice', 'heart', '2026-12-02T10:00:00Z'), add(2, 2, 'carol', 'wow', '2026-12-02T11:00:00Z'), add(3, 3, 'dave', 'like', '2026-12-02T12:00:00Z')], 3);
+      expect(last()).toEqual({ at: at('2026-12-02T12:00:00Z'), by: 'dave', emoji: 'like' });
+      db.reactions.applyReactLog(1, [clear(4, 3, 'dave', 'like')], 4);
+      expect(last()).toEqual({ at: at('2026-12-02T11:00:00Z'), by: 'carol', emoji: 'wow' });
+      db.reactions.applyReactLog(1, [clear(5, 2, 'carol', 'wow')], 5);
+      expect(last()).toEqual({ at: at('2026-12-02T10:00:00Z'), by: 'alice', emoji: 'heart' });
+      db.reactions.applyReactLog(1, [clear(6, 1, 'alice', 'heart')], 6);
+      expect(last()).toBeUndefined();
+    });
+
+    it('a newer reaction on another message takes over; an older one leaves it', () => {
+      seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) => msg(1, s, { sender: 'me', ts: s }));
+      db.reactions.applyReactLog(1, [add(1, 1, 'alice', 'heart', '2026-12-02T10:00:00Z')], 1);
+      db.reactions.applyReactLog(1, [add(2, 2, 'carol', 'wow', '2026-12-02T09:00:00Z')], 2);
+      expect(last()).toEqual({ at: at('2026-12-02T10:00:00Z'), by: 'alice', emoji: 'heart' });
+      db.reactions.applyReactLog(1, [add(3, 2, 'carol', 'wow', '2026-12-02T11:00:00Z')], 3);
+      expect(last()).toEqual({ at: at('2026-12-02T11:00:00Z'), by: 'carol', emoji: 'wow' });
+    });
+
+    it('recalling the message it points at falls back to the next newest', () => {
+      seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) => msg(1, s, { sender: 'me', ts: s }));
+      db.reactions.applyReactLog(1, [add(1, 1, 'alice', 'heart', '2026-12-02T10:00:00Z'), add(2, 2, 'carol', 'wow', '2026-12-02T11:00:00Z')], 2);
+      expect(last()?.by).toBe('carol');
+      db.applyUpdates({ pts: 1, syncedIds: new Map(), messages: [], recalls: [{ convId: 1, serverId: 2 }] });
+      expect(last()).toEqual({ at: at('2026-12-02T10:00:00Z'), by: 'alice', emoji: 'heart' });
+      db.applyUpdates({ pts: 2, syncedIds: new Map(), messages: [], recalls: [{ convId: 1, serverId: 1 }] });
+      expect(last()).toBeUndefined();
+    });
+
+    it('a message stored later that turns out to be mine shows up; one that is not mine never does', () => {
+      seed(1, [1], { cursor: 1, lastSeq: 1, readSeq: 0 }, (s) => msg(1, s, { sender: 'me', ts: s }));
+      // 2 and 3 are not stored yet: their reactions are folded but never touch the chat list.
+      db.reactions.applyReactLog(1, [add(1, 2, 'alice', 'heart', '2026-12-02T10:00:00Z'), add(2, 3, 'dave', 'like', '2026-12-02T12:00:00Z')], 2);
+      expect(last()).toBeUndefined();
+      seed(1, [2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) => msg(1, s, { sender: 'me', ts: s }));
+      expect(last()).toEqual({ at: at('2026-12-02T10:00:00Z'), by: 'alice', emoji: 'heart' });
+      seed(1, [3], { cursor: 3, lastSeq: 3, readSeq: 0 }, (s) => msg(1, s, { sender: 'bob', ts: s }));
+      expect(last()).toEqual({ at: at('2026-12-02T10:00:00Z'), by: 'alice', emoji: 'heart' });
+      // Its counts and who rows stay.
+      expect(db.reactions.messageReacts(1, 3)?.rows).toEqual([{ userId: '', reactKey: 'like', count: 1 }, { userId: 'dave', reactKey: 'like', count: 1 }]);
+    });
+
+    it('a message of someone else never sets it, and recalled rows are not counted', () => {
+      seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) => msg(1, s, { sender: s === 1 ? 'bob' : 'me', ts: s }));
+      db.reactions.applyReactLog(1, [add(1, 1, 'dave', 'like', '2026-12-02T13:00:00Z')], 1);
+      expect(last()).toBeUndefined();
+      db.reactions.applyReactLog(1, [add(2, 2, 'carol', 'wow', '2026-12-02T11:00:00Z')], 2);
+      expect(last()?.by).toBe('carol');
+      db.applyUpdates({ pts: 1, syncedIds: new Map(), messages: [], recalls: [{ convId: 1, serverId: 2 }] });
+      expect(last()).toBeUndefined();
+    });
+
+    it('a too_far head drops the chat\'s pointer with its messages', () => {
+      seed(1, [1], { cursor: 1, lastSeq: 1, readSeq: 0 }, (s) => msg(1, s, { sender: 'me', ts: s }));
+      db.reactions.applyReactLog(1, [add(1, 1, 'alice', 'heart', '2026-12-02T10:00:00Z')], 1);
+      expect(last()).toBeDefined();
+      db.applyUpdates({ pts: 5, syncedIds: new Map(), messages: [], snapshot: true, heads: [{ convId: 1, lastServerId: 9, readId: 0 }] });
+      expect(last()).toBeUndefined();
+    });
+  });
+
   it('lists a stored attachment as its id, name, size and kind, never its hash', () => {
     const mediaId = randomUUID();
     seed(1, [1, 2], { cursor: 2, lastSeq: 2, readSeq: 0 }, (s) =>
@@ -208,7 +281,7 @@ describe('chat database queries', () => {
     db.reactions.applyReactLog(2, [row(7, 2, 1, 'bob', 'wow')], 7);
     const page = db.messages('me', { convId: 1, limit: 10 });
     expect(page.messages.map((m) => [m.reacts, m.reactionRev])).toEqual([
-      [{ rows: [{ userId: '', reactKey: 'heart', count: 3 }, { userId: '', reactKey: 'like', count: 1 }], pending: false, failed: false }, 4],
+      [{ rows: [{ userId: 'bob', reactKey: 'heart', count: 3 }, { userId: 'me', reactKey: 'like', count: 1 }], pending: false, failed: false }, 4],
       [undefined, undefined],
       [undefined, 6],
     ]);

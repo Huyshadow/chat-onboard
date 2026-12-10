@@ -1,6 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { packReactRows, type StoredReactRow } from '@shared/domain/react-state';
+import { createReactRows } from './react-rows';
 
 /**
+ * v14 keeps the file of a v13 one: `message_reacts` holds ONE row per reacted message (`reacts`, every member's taps on every message,
+ * and `reacted_at`, as JSON text, see `PackedReacts`) instead of one row per user and emoji; taps a v13 file kept without a name (the
+ * aggregate beyond mine and `who`) go under user ''. `conv_last_react` keeps per chat the newest timed entry by someone else on a stored,
+ * non-recalled message of mine (the chat list's "X reacted" line), upkept in the transactions that change those rows. The upgrade packs
+ * the old rows per message, builds the pointer, and drops the old table and its `message_reacts_at` index.
  * v13 (react log) keeps the data of a v12 file: `conv_state` gains `react_last_seq` (the seq of the last react log row this device applied
  * for the chat, 0 = from the start of the log). `messages.reaction_rev` is now the seq of the last log row applied to the message and
  * `message_reacts` is the sum of those rows, so a v12 file's revisions (per message counters) and its stored counts mean nothing in
@@ -22,7 +29,7 @@ import type { DatabaseSync } from 'node:sqlite';
  * and rebuilt (no migration): the server is the source of truth and the client reloads through getDifference. Unsent
  * rows of an older file are lost (dev builds only).
  */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export class SchemaError extends Error {
   override name = 'SchemaError';
@@ -30,6 +37,14 @@ export class SchemaError extends Error {
     super(`database schema is ${kind}`);
   }
 }
+
+// The v14 reaction tables, shared by a new file and the v13 -> v14 upgrade.
+const REACTS_DDL = `
+CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, reacts TEXT NOT NULL, reacted_at TEXT NULL,
+  PRIMARY KEY (conv_id, server_id)) WITHOUT ROWID;
+CREATE TABLE conv_last_react (conv_id INTEGER PRIMARY KEY, server_id INTEGER NOT NULL, user_id TEXT NOT NULL, react_key TEXT NOT NULL,
+  reacted_at REAL NOT NULL);
+`;
 
 // `conv_state` keeps the view-head columns (cursor, last_seq) beside the new synced_id and
 // history_from until the engine moves to them; all of them default to 0 so a row can start from either side.
@@ -68,12 +83,11 @@ CREATE TABLE reacts (react_key TEXT PRIMARY KEY, static_path TEXT, animation_pat
 CREATE INDEX reacts_owner ON reacts (owner_id);
 CREATE TABLE react_uploads (upload_id TEXT PRIMARY KEY, name TEXT NOT NULL, file_path TEXT, sha256 TEXT NOT NULL, replaces_key TEXT,
   status TEXT NOT NULL CHECK (status IN ('uploading', 'processing', 'rejected')), error TEXT, created_at REAL NOT NULL) WITHOUT ROWID;
--- A message's reactions, the sum of its react log rows (v13): one aggregate row per emoji with user_id = '' (the total), one row per
--- emoji of mine with user_id = me, and on my messages one row per other member with its reacted_at. Log rows are folded in per
--- message in seq order; the seq of the last one is messages.reaction_rev.
-CREATE TABLE message_reacts (conv_id INTEGER NOT NULL, server_id INTEGER NOT NULL, user_id TEXT NOT NULL, react_key TEXT NOT NULL,
-  count INTEGER NOT NULL CHECK (count >= 1), reacted_at REAL NULL, PRIMARY KEY (conv_id, server_id, user_id, react_key)) WITHOUT ROWID;
-CREATE INDEX message_reacts_at ON message_reacts (conv_id, reacted_at);
+-- A message's reactions, the sum of its react log rows, ONE row per reacted message (v14): reacts {user: {emoji: taps}} for every member
+-- (user '' = taps this device cannot name) and reacted_at {user: {emoji: ms of the last add}}, as JSON text; totals and mine are worked
+-- out on read. Log rows are folded in per message in seq order; the seq of the last one is messages.reaction_rev.
+-- conv_last_react is the newest timed entry by someone else on a non-recalled stored message of mine.
+${REACTS_DDL}
 CREATE TABLE members (conv_id INTEGER NOT NULL, user_id TEXT NOT NULL, name_enc BLOB NOT NULL, PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
 `;
 
@@ -89,18 +103,41 @@ function ensureWriterEpoch(db: DatabaseSync): void {
   }
 }
 
+/** v13 -> v14: the rows of `message_reacts` (one per user and emoji) become one packed row per message, then `conv_last_react` is built. */
+function packV13Reacts(db: DatabaseSync): void {
+  const me = (db.prepare('SELECT user_id FROM account_store LIMIT 1').get() as { user_id: string } | undefined)?.user_id ?? '';
+  const old = db.prepare('SELECT conv_id, server_id, user_id, react_key, count, reacted_at FROM message_reacts ORDER BY conv_id, server_id').all() as
+    { conv_id: number; server_id: number; user_id: string; react_key: string; count: number; reacted_at: number | null }[];
+  db.exec('DROP INDEX IF EXISTS message_reacts_at; DROP TABLE message_reacts');
+  db.exec(REACTS_DDL);
+  const rows = createReactRows(db, me);
+  const groups = new Map<string, { conv: number; msg: number; rows: StoredReactRow[] }>();
+  for (const r of old) {
+    const k = `${r.conv_id}:${r.server_id}`;
+    const g = groups.get(k) ?? { conv: r.conv_id, msg: r.server_id, rows: [] };
+    g.rows.push({ userId: r.user_id, reactKey: r.react_key, count: r.count, reactedAt: r.reacted_at });
+    groups.set(k, g);
+  }
+  for (const g of groups.values()) if (packReactRows(g.rows)) rows.write(g.conv, g.msg, g.rows);
+  for (const conv of new Set([...groups.values()].map((g) => g.conv))) rows.rebuild(conv);
+}
+
 export function applySchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
   if (version > SCHEMA_VERSION) throw new SchemaError('newer');
-  if (version === 12) {
+  if (version === 12 || version === 13) {
     // v12 -> v13 keeps the file (messages, outbox, drafts, receipts); only the reaction counts are redone from the log.
+    // v13 -> v14 keeps it too: the reaction rows are packed per message and the chat list's pointer is built. One transaction.
     db.exec('BEGIN IMMEDIATE');
     try {
       ensureWriterEpoch(db);
-      db.exec('ALTER TABLE conv_state ADD COLUMN react_last_seq INTEGER NOT NULL DEFAULT 0');
-      db.exec('DELETE FROM message_reacts');
-      db.exec('UPDATE messages SET reaction_rev = 0, reaction_played_rev = 0, react_stale = 1 WHERE server_id IS NOT NULL');
+      if (version === 12) {
+        db.exec('ALTER TABLE conv_state ADD COLUMN react_last_seq INTEGER NOT NULL DEFAULT 0');
+        db.exec('DELETE FROM message_reacts');
+        db.exec('UPDATE messages SET reaction_rev = 0, reaction_played_rev = 0, react_stale = 1 WHERE server_id IS NOT NULL');
+      }
+      packV13Reacts(db);
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       db.exec('COMMIT');
     } catch (err) {

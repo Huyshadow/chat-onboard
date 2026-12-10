@@ -495,7 +495,7 @@ describe('session wiring: a pull draws before it saves', () => {
     resources.reactView?.({ active: 7, open: [7], visible: { 7: [10] } });
     await settle();
     const reactEvents = () => posts.filter((p) => p.type === 'reactEvent' && p.event?.type !== 'caughtUp');
-    expect(reactEvents()).toEqual([{ type: 'reactEvent', event: { type: 'reactsPulled', conv: 7, msgs: [{ msg: 10, rev: 1, rows: [{ userId: '', reactKey: '👍', count: 1 }] }] } }]);
+    expect(reactEvents()).toEqual([{ type: 'reactEvent', event: { type: 'reactsPulled', conv: 7, msgs: [{ msg: 10, rev: 1, rows: [{ userId: 'alice', reactKey: '👍', count: 1 }] }] } }]);
     expect(posts.filter((p) => p.type === 'changed')).toEqual([]);
     release();
     await settle();

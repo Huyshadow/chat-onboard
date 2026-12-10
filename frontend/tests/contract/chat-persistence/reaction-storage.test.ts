@@ -244,9 +244,12 @@ describe.each([
     await h.store.applyReactLog(1, rows, 9);
     await h.append(1, [msg(1, 42)], 42);
     await h.reopen();
-    // Totals (user ''), and mine (bob) when I am among the reactors.
+    // Totals (user ''), and one row per member and emoji (mine, bob, among them).
     expect(await h.store.messageReacts(1, 42)).toEqual({
-      rows: [{ userId: '', reactKey: 'heart', count: 5 }, { userId: '', reactKey: 'laugh', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 }].sort(byKey),
+      rows: [
+        { userId: '', reactKey: 'heart', count: 5 }, { userId: '', reactKey: 'laugh', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 },
+        { userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'heart', count: 3 }, { userId: 'tom', reactKey: 'laugh', count: 1 },
+      ].sort(byKey),
       reactionRev: 9,
       playedRev: 0,
     });
@@ -288,7 +291,7 @@ describe.each([
     await h.store.applyReactLog(1, [add(5, 'tom')], 5);
     await h.store.applyReactLog(1, [add(6, 'tom')], 6);
     await h.store.markReactionPlayed(1, 42, 5);
-    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 2 }], reactionRev: 6, playedRev: 5 });
+    expect(await h.store.messageReacts(1, 42)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 2 }, { userId: 'tom', reactKey: 'heart', count: 2 }], reactionRev: 6, playedRev: 5 });
   });
 
   it('rejects an invalid played revision', async () => {
@@ -311,7 +314,7 @@ describe.each([
     await whole.store.applyReactLog(1, all, 7);
     expect(await paged.store.messageReacts(1, 42)).toEqual(await whole.store.messageReacts(1, 42));
     expect((await paged.store.messageReacts(1, 42))?.rows).toEqual([
-      { userId: '', reactKey: 'heart', count: 2 }, { userId: '', reactKey: 'laugh', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 },
+      { userId: '', reactKey: 'heart', count: 2 }, { userId: '', reactKey: 'laugh', count: 1 }, { userId: 'bob', reactKey: 'heart', count: 1 }, { userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'laugh', count: 1 },
     ].sort(byKey));
     expect(await paged.store.reactLastSeq(1)).toBe(7);
     await paged.reopen();
@@ -342,12 +345,12 @@ describe.each([
     expect(await h.store.reactLastSeq(1)).toBe(4);
   });
 
-  it('who rows only on my own messages, with reacted_at from the row, and a clear takes them down', async () => {
+  it('who rows on every message, mine or not, with reacted_at from the row, and a clear takes them down', async () => {
     const h = await setup();
     await h.append(1, [other(42), mineMsg(43)], 43);
     const rows = (m: number) => [add(1, 'alice', 'heart', m), add(2, 'alice', 'heart', m), add(3, 'bob', 'heart', m)];
     await h.store.applyReactLog(1, [...rows(42), ...rows(43).map((r) => ({ ...r, seq: r.seq + 10 }))], 13);
-    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 3 }, { userId: 'bob', reactKey: 'heart', count: 1 }]);
+    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 3 }, { userId: 'alice', reactKey: 'heart', count: 2 }, { userId: 'bob', reactKey: 'heart', count: 1 }]);
     expect((await h.store.messageReacts(1, 43))?.rows).toEqual([
       { userId: '', reactKey: 'heart', count: 3 }, { userId: 'alice', reactKey: 'heart', count: 2 }, { userId: 'bob', reactKey: 'heart', count: 1 },
     ]);
@@ -417,7 +420,7 @@ describe.each([
     expect(await h.store.staleReacts(2)).toEqual([]);
     expect(await h.store.reactLastSeq(2)).toBe(0);
     await h.store.applyReactLog(1, [add(101, 'huy', 'heart', 42)], 101);
-    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 2 }]);
+    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 2 }, { userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'heart', count: 1 }]);
     expect((await h.store.staleReacts(1)).map((r) => r.serverId)).toEqual([43]);
     await h.reopen();
     expect(await h.store.reactLastSeq(1)).toBe(101);
@@ -432,10 +435,10 @@ describe.each([
     // Message 40 is new to this device: its rows were folded while it was not stored. The cursor stays.
     await h.history(1, [other(40), other(42)], 40);
     expect(await h.store.reactLastSeq(1)).toBe(3);
-    expect(await h.store.messageReacts(1, 40)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 1 }], reactionRev: 3, playedRev: 0 });
+    expect(await h.store.messageReacts(1, 40)).toEqual({ rows: [{ userId: '', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'heart', count: 1 }], reactionRev: 3, playedRev: 0 });
     await h.store.applyReactLog(1, log, 3);
-    expect((await h.store.messageReacts(1, 40))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 1 }]);
-    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 2 }]);
+    expect((await h.store.messageReacts(1, 40))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'heart', count: 1 }]);
+    expect((await h.store.messageReacts(1, 42))?.rows).toEqual([{ userId: '', reactKey: 'heart', count: 2 }, { userId: 'huy', reactKey: 'heart', count: 1 }, { userId: 'tom', reactKey: 'heart', count: 1 }]);
   });
 
   it('rows for an unknown message never animate and are not reported as applied', async () => {
@@ -458,7 +461,7 @@ describe.each([
     await h.store.applyReactLog(1, [add(1, 'tom', 'heart', 42), add(2, 'bob', 'heart', 42), add(3, 'tom', 'heart', 43)], 3);
     const states = await h.store.reactStates(1, [42, 43, 99]);
     expect(states.map((s) => [s.msg, s.rev, s.mine])).toEqual([[42, 2, false], [43, 3, true]]);
-    expect(states[0]!.rows.map((r) => [r.userId, r.reactKey, r.count])).toEqual([['', 'heart', 2], ['bob', 'heart', 1]]);
+    expect(states[0]!.rows.map((r) => [r.userId, r.reactKey, r.count])).toEqual([['', 'heart', 2], ['bob', 'heart', 1], ['tom', 'heart', 1]]);
     expect(states[1]!.rows.find((r) => r.userId === 'tom')?.reactedAt).toBe(Date.parse(at(3)));
   });
 
