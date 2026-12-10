@@ -18,6 +18,7 @@ describe('lane queue counts (the live page\'s react_q)', () => {
     const clock = createFakeScheduler();
     let n = 0;
     const lane = createReactLane({
+      device: 'd1',
       pending: createPendingReacts(memoryStorage(), 'k'),
       now: () => 1_800_000_000_000 + clock.now(), random: () => 0.5, setTimer: clock.schedule,
       transmit: () => true, mine: () => new Set(),

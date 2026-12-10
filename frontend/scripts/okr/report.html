@@ -99,6 +99,27 @@ table.ledger { border-collapse: collapse; font-size: 14px; font-variant-numeric:
 details.notes { font-size: 14px; color: var(--ink-2); }
 details.notes summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 details.notes ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; max-width: 75ch; }
+ul.measured { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+ul.measured li { line-height: 1.5; }
+.kv { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+.kv > span { background: var(--none-bg); border-radius: 6px; padding: 0 7px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kv b { font-weight: 600; color: var(--ink-2); }
+code.arr { background: var(--none-bg); border-radius: 4px; padding: 0 4px; }
+details.how { padding: 14px 16px; }
+details.how > summary { cursor: pointer; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; list-style: none; }
+details.how > summary::-webkit-details-marker { display: none; }
+details.how > summary::before { content: "▸"; color: var(--ink-3); width: 12px; transition: transform .15s; }
+details.how[open] > summary::before { transform: rotate(90deg); }
+details.how > summary .tag { font: 700 13px/16px var(--f-disp); color: var(--ink-3); letter-spacing: .05em; }
+details.how > summary .bar { font-size: 13px; color: var(--ink-3); }
+.how-body { display: grid; gap: 14px; margin-top: 12px; font-size: 14px; }
+.how-body h4 { margin: 0 0 4px; font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.how-body ul, .how-body ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 80ch; }
+.how-body p.problem { background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; max-width: none; }
+.how-clients { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.how-clients > div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 4px; }
+.how-clients .who { font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; }
+.how-clients .who.web { color: var(--web); } .how-clients .who.desktop { color: var(--desk); }
 :focus-visible { outline: 2px solid var(--web); outline-offset: 2px; }
 @media (max-width: 640px) {
   h1 { font-size: 32px; }
@@ -123,6 +144,12 @@ details.notes ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px;
     <div class="panel grid-wrap"><table class="matrix" id="matrix"></table></div>
   </section>
 
+  <section id="how" aria-labelledby="how-h">
+    <h2 id="how-h">Each KR: precondition and how we solve it</h2>
+    <p class="muted">Open a KR to see the problem, what we set up before measuring, and how we solve it. Web and desktop use the same server.</p>
+    <div id="how-list" style="display: grid; gap: 14px;"></div>
+  </section>
+
   <section id="open" aria-labelledby="open-h">
     <h2 id="open-h">Needs a look</h2>
     <div class="panel" id="open-list" style="padding: 14px 16px; display: grid; gap: 12px;"></div>
@@ -134,9 +161,9 @@ details.notes ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px;
 
   <section id="fps" aria-labelledby="fps-h">
     <h2 id="fps-h">Frame rate, second by second</h2>
-    <p class="muted">Page frames per second under load. KR1: 12 devices send 54 messages a second into the open chat for 20 s while the viewer taps. KR2: the viewer spams 200 taps at 20 a second. The dashed line is the 50 fps bar.</p>
+    <p class="muted">Page frames per second under load. KR1 message noise: 12 devices send 54 messages a second into the open chat for 20 s while the viewer taps. KR1 reaction storm: 12 devices send 180 reactions a second onto 12 of the viewer's own messages for 20 s. KR2: the viewer spams 200 taps at 20 a second. The dashed line is the 50 fps bar.</p>
     <div class="legend" id="fps-legend"></div>
-    <div class="panel chart" id="fps-chart" role="img" aria-label="Frames per second each second of KR1 and KR2, per client"></div>
+    <div class="panel chart" id="fps-chart" role="img" aria-label="Frames per second each second of KR1 (message noise, reaction storm) and KR2, per client"></div>
   </section>
 
   <section id="sync" aria-labelledby="sync-h">
@@ -163,6 +190,7 @@ details.notes ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px;
       <li id="note-run"></li>
       <li>Every live check has a control: an injected 120 ms block the long-task probe must see, and live plays the no-replay check must see, so a broken probe can't pass.</li>
       <li>fps is <code>requestAnimationFrame</code> counted per 1 s window; long tasks come from a <code>PerformanceObserver</code> (tasks ≥ 50 ms).</li>
+      <li>The machine's CPU, load and busiest processes are sampled every second. A KR1 fps check that misses 50 fps only in seconds when the machine was saturated (all cores ≥ 85% busy, or load ≥ 1.5 × cores, which counts threads waiting for the disk) is <i>Not valid: machine busy</i>, not a fail: the app's frames waited for a core, which its own probes cannot see. Long tasks are always counted.</li>
       <li>KR4 cuts the client's link with a TCP gate, makes changes from other devices, then opens the link and times the catch-up.</li>
     </ul>
   </details>
@@ -175,7 +203,7 @@ const RUNS = /*RUNS*/[];
 const BASE = /*BASE*/{};
 const META = /*META*/{};
 const KRS = [
-  { row: 'animation', n: 'KR1', title: 'Smooth animation under load', checks: ['fps-noise', 'longtasks-noise'] },
+  { row: 'animation', n: 'KR1', title: 'Smooth animation under load', checks: ['fps-noise', 'longtasks-noise', 'fps-storm', 'longtasks-storm'] },
   { row: 'spam', n: 'KR2', title: 'Spam taps stay bounded', checks: ['req-per-sec', 'taps-counted', 'fps-during-spam', 'rate-limited'] },
   { row: 'sync', n: 'KR3', title: 'Devices agree fast', checks: ['sim-convergence', 'p95-convergence'] },
   { row: 'o2o', n: 'KR4', title: 'Offline to online catch-up', checks: ['sim-catchup', 'e2e-catchup', 'no-replay-animation', 'offline-taps-committed-once', 'offline-taps-survive-reload', 'closed-chat-react-line'] },
@@ -183,11 +211,111 @@ const KRS = [
 ];
 const LABELS = {
   'fps-noise': 'FPS ≥ 50 in every second', 'longtasks-noise': 'No task blocks the page > 50 ms',
+  'fps-storm': 'FPS ≥ 50 in a reaction storm', 'longtasks-storm': 'No task > 50 ms in a reaction storm',
   'req-per-sec': 'REACT frames per second stay bounded', 'taps-counted': 'Every tap is counted once', 'fps-during-spam': 'FPS while spamming', 'rate-limited': 'Over-budget taps are rate limited',
   'sim-convergence': 'Converges (simulation)', 'p95-convergence': 'p95 time until every device agrees',
   'sim-catchup': 'Catch-up (simulation)', 'e2e-catchup': 'Catch-up in the real app', 'no-replay-animation': 'Old reactions do not replay',
   'offline-taps-committed-once': 'Offline taps saved exactly once', 'offline-taps-survive-reload': 'Offline taps survive a reload', 'closed-chat-react-line': 'Closed chat shows who reacted',
   'conformance': 'Storage contract and IndexedDB cases', 'no-longtask-during-writes': 'No long task while writing',
+};
+// Per KR, in plain words: the problem, what is set up before measuring, the fix step by step ([short title, one sentence]),
+// and what differs between web and desktop.
+const HOW = {
+  animation: {
+    bar: '≥ 50 fps every second, no freeze > 50 ms, in both windows',
+    problem: 'Many messages, or many reactions from other people, arrive while reactions animate. If all of it runs on the UI thread, the chat stutters.',
+    pre: [
+      ['Chat', 'a group chat is open, the reacted message is near the top, 40 messages under it.'],
+      ['Load', '12 other devices send 54 messages a second for 20 s.'],
+      ['User', 'taps and long-presses reactions the whole time.'],
+      ['Ready', 'real animations are installed and loaded once before measuring.'],
+      ['Storm (2nd window)', '12 other people send 180 reactions a second onto 12 of my own messages on screen, for 20 s; I just watch.'],
+    ],
+    how: [
+      ['Draw off the UI thread', 'animations are drawn by 2 background workers (ThorVG), the UI thread only shows the result.'],
+      ['Cap the plays', 'at most 40 small animations and 1 big one at the same time.'],
+      ['Keep room for my taps', 'other people\'s taps may use only 32 of the 40, so my own tap always plays.'],
+      ['Drop, don\'t queue', 'when full, a reaction keeps only its newest tap and plays it when a slot frees; taps older than 10 s never play.'],
+      ['Rest between plays', 'after a play, a reaction waits a moment before it plays again (longer when the workers are busy).'],
+      ['Play only what is seen', 'no new animation while scrolling fast; it must stay on screen briefly; off-screen ones stop.'],
+      ['Batch new messages', '54 messages a second become a few screen updates a second, not 54.'],
+    ],
+    web: 'Messages are handled in a background Worker; the page only draws.',
+    desktop: 'Messages are handled in a separate chat process; the window only draws.',
+  },
+  spam: {
+    bar: '≤ 2 requests a second, every tap counted once',
+    problem: 'A user taps very fast. Sending one request per tap floods the server, and resends can count a tap twice.',
+    pre: [
+      ['Spam', '200 taps on one message, 20 a second, mixed emoji.'],
+      ['Over limit', '240 taps at 60 a second (the limit is 20 a second).'],
+      ['Counted at', 'the server\'s door, so every request and resend is seen.'],
+    ],
+    how: [
+      ['Show at once', 'a tap updates the screen right away and is saved on the device.'],
+      ['Merge', 'taps on the same message are combined (add then remove cancels out).'],
+      ['Send every 500 ms', 'one request per chat, so 20 taps a second become at most 2 requests.'],
+      ['One at a time', 'only one request per chat waits for an answer.'],
+      ['Respect the limit', 'if the server says "too fast", wait the time it asks, then resend the same request.'],
+      ['Unique tap ids', 'every tap has an id, so a resend is never counted twice.'],
+    ],
+    web: 'Requests go through the web bridge to the chat server.',
+    desktop: 'Requests go through the chat process, which holds the connection.',
+  },
+  sync: {
+    bar: 'all devices show the same counts; 95% within 1 s',
+    problem: 'Several people react at the same time on different devices. Every screen must end with the same, correct counts, quickly.',
+    pre: [
+      ['Devices', '4 people in one group, chat open on each.'],
+      ['Race', 'all 4 tap 3 shared messages at once for 10 s.'],
+      ['Timing', 'they take turns tapping a 4th message; 72 measurements.'],
+    ],
+    how: [
+      ['One log on the server', 'every reaction is a numbered row; the count is the sum of the rows.'],
+      ['Small ping', 'the server tells other devices only which messages changed, no counts.'],
+      ['One pull', 'the device fetches the new rows once for all pings that arrived together.'],
+      ['Show, then save', 'the new counts are drawn at once while they are saved in one step.'],
+      ['No double count', 'rows already applied are skipped if a pull is repeated.'],
+      ['Closed chats', 'only marked; fetched in the background so the chat list says "X reacted".'],
+    ],
+    web: 'Each device is a browser tab; the Worker fetches the rows.',
+    desktop: 'The chat process fetches the rows and saves them.',
+  },
+  o2o: {
+    bar: 'up to date within 5 s, nothing replays, offline taps saved once',
+    problem: 'A device goes offline and misses reactions. When it comes back it must catch up fast, not replay old animations, and not lose or double its own offline taps.',
+    pre: [
+      ['Offline', 'device C loses its connection.'],
+      ['Missed', 'others add 24 reactions, then 100 more in a second outage.'],
+      ['Own taps', 'C taps while offline; once the server\'s answer is lost, once C reloads while offline.'],
+    ],
+    how: [
+      ['Catch up first', 'on reconnect, fetch everything missed, then send my waiting taps.'],
+      ['No replay', 'each message remembers the last reaction it animated; older ones never play again.'],
+      ['Taps kept on the device', 'offline taps are saved, so a reload keeps them.'],
+      ['Same ids on resend', 'if an answer is lost, the resent taps are recognised and saved only once.'],
+      ['Chat list', 'closed chats catch up in the background and show "X reacted".'],
+    ],
+    web: 'Waiting taps are saved in the browser database (IndexedDB).',
+    desktop: 'Waiting taps are saved in the app database (SQLite).',
+  },
+  dal: {
+    bar: 'storage tests pass, no freeze > 50 ms while saving',
+    problem: 'Saving many reactions to the local database can freeze the screen if it runs on the UI thread.',
+    pre: [
+      ['Big page', 'another member reacts to 200 messages at once.'],
+      ['Burst', '100 small reaction requests, 10 ms apart, from 10 accounts.'],
+      ['Tests', 'the storage test suite runs on its own first.'],
+    ],
+    how: [
+      ['Database off the UI thread', 'all reads and writes happen in another thread or process.'],
+      ['One write per page', 'a page of rows is saved in one step, not row by row.'],
+      ['Fewer fetches', 'pings that arrive together share one fetch.'],
+      ['UI only draws', 'the screen gets the final counts and just shows them.'],
+    ],
+    web: 'IndexedDB runs in a background Worker.',
+    desktop: 'SQLite runs in a separate database process.',
+  },
 };
 const NAMES = { web: 'Web', desktop: 'Desktop' };
 const COLOR = { web: 'var(--web)', desktop: 'var(--desk)' };
@@ -258,6 +386,36 @@ const value = (client, key) => { const [row, name] = key.split('/'); return chec
   document.getElementById('lede').innerHTML = parts.join('');
 }
 
+const li = ([t, d]) => `<li><b>${esc(t)}</b> — ${esc(d)}</li>`;
+document.getElementById('how-list').innerHTML = KRS.map((k) => { const h = HOW[k.row];
+  return `<details class="panel how" id="how-${k.row}"><summary><span class="tag">${k.n}</span><h3>${esc(k.title)}</h3><span class="bar">${esc(h.bar)}</span></summary><div class="how-body">`
+    + `<p class="problem"><b>Problem.</b> ${esc(h.problem)}</p>`
+    + `<div><h4>Before we measure</h4><ul>${h.pre.map(li).join('')}</ul></div>`
+    + `<div><h4>How we solve it</h4><ol>${h.how.map(li).join('')}</ol></div>`
+    + `<div class="how-clients"><div><span class="who web">Web</span><span>${esc(h.web)}</span></div><div><span class="who desktop">Desktop</span><span>${esc(h.desktop)}</span></div></div>`
+    + '</div></details>'; }).join('');
+
+// A check's `measured` text made readable: top-level "; " parts become bullets, {"k":n} objects become chips, [..] lists mono.
+function splitTop(s) {
+  const out = []; let depth = 0, cur = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if ('{[('.includes(ch)) depth++; else if ('}])'.includes(ch)) depth = Math.max(0, depth - 1);
+    if (ch === ';' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function prettyPart(p) {
+  return esc(p).replace(/\{(?:&quot;[^{}]*?&quot;:[^{}]*?,?)+\}/g, (m) => {
+    try { const o = JSON.parse(m.replaceAll('&quot;', '"'));
+      return `<span class="kv">${Object.entries(o).map(([key, v]) => `<span><b>${esc(key)}</b> ${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</span>`).join('')}</span>`;
+    } catch { return m; } })
+    .replace(/\[[^\[\]]{12,}\]/g, (m) => `<code class="arr">${m}</code>`);
+}
+const prettyMeasured = (s) => `<ul class="measured">${splitTop(String(s ?? '')).map((p) => `<li>${prettyPart(p)}</li>`).join('')}</ul>`;
+
 document.getElementById('matrix').innerHTML = '<thead><tr><th>Key result</th>' + clients.map((c) => `<th>${NAMES[c]}</th>`).join('') + '</tr></thead><tbody>'
   + KRS.map((k) => `<tr><td class="kr">${k.n}<span>${esc(k.title)}</span></td>` + clients.map((c) => { const s = krStatus(c, k); return `<td><span class="chip s-${s}">${WORD[s]}</span></td>`; }).join('') + '</tr>').join('')
   + '</tbody>';
@@ -265,6 +423,7 @@ document.getElementById('matrix').innerHTML = '<thead><tr><th>Key result</th>' +
 // Cards: now vs the run before on the same client. lower = true where a smaller number is better.
 const CARDS = [
   { key: 'animation/fps-noise', label: 'KR1 · slowest second under noise', unit: 'fps', bar: 'bar ≥ 50 fps', ok: (v) => v >= 50 },
+  { key: 'animation/fps-storm', label: 'KR1 · slowest second in a reaction storm', unit: 'fps', bar: 'bar ≥ 50 fps', ok: (v) => v >= 50 },
   { key: 'animation/longtasks-noise', label: 'KR1 · long tasks > 50 ms under noise', unit: '', bar: 'bar 0', ok: (v) => v === 0 },
   { key: 'sync/p95-convergence', label: 'KR3 · p95 until every device agrees', unit: 'ms', bar: 'bar ≤ 1,000 ms', ok: (v) => v <= 1000 },
   { key: 'o2o/e2e-catchup', label: 'KR4 · catch-up after the link returns', unit: 'ms', bar: 'bar ≤ 5,000 ms', ok: (v) => v <= 5000 },
@@ -281,20 +440,20 @@ document.getElementById('fps-legend').innerHTML = clients.map((c) => `<span><i s
 
 function drawFps() {
   const el = document.getElementById('fps-chart');
-  const panels = [['kr1', 'KR1 · message noise'], ['kr2', 'KR2 · tap spam']];
+  const panels = [['kr1', 'KR1 · message noise'], ['kr1storm', 'KR1 · reaction storm'], ['kr2', 'KR2 · tap spam']];
   const width = Math.max(300, el.clientWidth - 16);
   const narrow = width < 560;
   const m = { top: 22, right: 12, bottom: 28, left: 36 };
-  const pw = narrow ? width : (width - 24) / 2;
+  const pw = narrow ? width : (width - 24 * (panels.length - 1)) / panels.length;
   const ph = 190;
-  const height = narrow ? ph * 2 + 20 : ph;
+  const height = narrow ? ph * panels.length + 20 * (panels.length - 1) : ph;
   el.querySelector('svg')?.remove();
   const svg = d3.select(el).insert('svg', ':first-child').attr('viewBox', `0 0 ${width} ${height}`);
   const tip = el.querySelector('.tip') ?? tipFor(el);
   panels.forEach(([key, title], i) => {
     const ox = narrow ? 0 : i * (pw + 24);
     const oy = narrow ? i * (ph + 20) : 0;
-    const len = Math.max(...RUNS.map((r) => r.series[key].length), 1);
+    const len = Math.max(...RUNS.map((r) => (r.series[key] ?? []).length), 1);
     const x = d3.scaleLinear().domain([1, Math.max(2, len)]).range([ox + m.left, ox + pw - m.right]);
     const y = d3.scaleLinear().domain([0, 64]).range([oy + ph - m.bottom, oy + m.top]);
     svg.append('text').attr('x', ox + m.left).attr('y', oy + 12).style('fill', 'var(--ink-2)').style('font-weight', 600).text(title);
@@ -303,13 +462,13 @@ function drawFps() {
     svg.append('g').attr('transform', `translate(0,${oy + ph - m.bottom})`).call(d3.axisBottom(x).ticks(Math.min(len, narrow ? 5 : 8)).tickFormat((d) => `${d} s`));
     svg.append('line').attr('x1', x.range()[0]).attr('x2', x.range()[1]).attr('y1', y(50)).attr('y2', y(50)).style('stroke', 'var(--ref)').attr('stroke-dasharray', '4 3');
     for (const r of RUNS) {
-      const pts = r.series[key].map((f, j) => [j + 1, f]);
+      const pts = (r.series[key] ?? []).map((f, j) => [j + 1, f]);
       if (!pts.length) continue;
       svg.append('path').datum(pts).attr('d', d3.line().x((d) => x(d[0])).y((d) => y(d[1]))).style('fill', 'none').style('stroke', COLOR[r.client]).attr('stroke-width', 2);
       const lowest = pts.reduce((a, b) => (b[1] < a[1] ? b : a));
       svg.append('circle').attr('cx', x(lowest[0])).attr('cy', y(lowest[1])).attr('r', 4).style('fill', COLOR[r.client]).style('stroke', 'var(--surface)').attr('stroke-width', 1.5);
       svg.selectAll(null).data(pts).join('rect').attr('x', (d) => x(d[0]) - 6).attr('y', oy + m.top).attr('width', 12).attr('height', ph - m.top - m.bottom).style('fill', 'transparent')
-        .on('pointermove', (ev, d) => { tip.hidden = false; tip.textContent = `${title.split(' ·')[0]} second ${d[0]}: ` + RUNS.map((q) => `${NAMES[q.client]} ${q.series[key][d[0] - 1] ?? '—'} fps`).join(', '); place(tip, el, ev); })
+        .on('pointermove', (ev, d) => { tip.hidden = false; tip.textContent = `${title.split(' ·')[0]} second ${d[0]}: ` + RUNS.map((q) => `${NAMES[q.client]} ${(q.series[key] ?? [])[d[0] - 1] ?? '—'} fps`).join(', '); place(tip, el, ev); })
         .on('pointerleave', () => { tip.hidden = true; });
     }
   });
@@ -357,7 +516,7 @@ document.getElementById('kr-lists').innerHTML = KRS.filter(ran).map((k) => {
     const vals = per.map((p) => { const v = p.c && p.c.value != null ? `${fmt(p.c.value)} ${UNIT[p.c.unit] ?? p.c.unit ?? ''}`.trim() : WORD[p.s];
       return `<span class="val" data-client="${p.l}" style="color: var(--${p.s === 'pass' ? 'ok' : p.s === 'fail' ? 'bad' : 'warn'})">${esc(v)}</span>`; }).join('');
     const any = per.find((p) => p.c);
-    const details = per.filter((p) => p.c).map((p) => `<dt>${p.l} · ${WORD[p.s]}</dt><dd>${esc(p.c.measured)}</dd>`).join('');
+    const details = per.filter((p) => p.c).map((p) => `<dt>${p.l} · ${WORD[p.s]}</dt><dd>${prettyMeasured(p.c.measured)}</dd>`).join('');
     return `<li><div class="row"><span class="ic s-${worst}" aria-label="${WORD[worst]}">${ICON[worst]}</span><span class="name">${esc(LABELS[n] ?? n)}<code>${esc(n)}</code></span>${vals}`
       + (any ? `<span class="need">needs: ${esc(any.c.threshold)}</span><details class="more"><summary>details</summary><dl>${details}</dl></details>` : '') + '</div></li>';
   }).join('');
@@ -373,7 +532,7 @@ document.getElementById('kr-lists').innerHTML = KRS.filter(ran).map((k) => {
 }
 
 // A run without KR1/KR2 (or KR3) has no series for that chart: its section goes.
-const hasFps = RUNS.some((r) => r.series.kr1.length || r.series.kr2.length);
+const hasFps = RUNS.some((r) => r.series.kr1.length || (r.series.kr1storm ?? []).length || r.series.kr2.length);
 const hasSync = RUNS.some((r) => r.series.kr3.length);
 document.getElementById('fps').hidden = !hasFps;
 document.getElementById('sync').hidden = !hasSync;

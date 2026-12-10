@@ -144,18 +144,23 @@ export async function runBenchNoise(chat: BenchChat, seconds: number, tag: strin
 
 /** storm: every noise device reacts on the viewer's targets at BENCH_STORM_HZ, not waiting for each answer (the CS limit is the pace). */
 async function runStorm(chat: BenchChat, seconds: number): Promise<NoiseResult & { reactions: number }> {
-  const hz = stormHz();
+  return stormReacts(chat.wires, chat.conv, chat.targets, stormHz(), seconds);
+}
+
+/** A reaction storm: each device reacts `hz` times a second for `seconds` on the targets (random emoji, one in STORM_BIG_EVERY a
+ *  long press), the devices spread evenly over each period. Shared by the storm bench and KR1's storm window. */
+export async function stormReacts(wires: WireDevice[], conv: number, targets: number[], hz: number, seconds: number): Promise<NoiseResult & { reactions: number }> {
   const t0 = Date.now() + 200;
   const verdicts: Promise<boolean>[] = [];
-  await Promise.all(chat.wires.map(async (w, n) => {
-    const offset = (n / chat.wires.length) * (1000 / hz);
+  await Promise.all(wires.map(async (w, n) => {
+    const offset = (n / wires.length) * (1000 / hz);
     for (let i = 0; i < Math.floor(seconds * hz); i += 1) {
       const wait = t0 + offset + (i * 1000) / hz - Date.now();
       if (wait > 0) await pause(wait);
       const k = n * 7919 + i;
-      const target = chat.targets[k % chat.targets.length]!;
+      const target = targets[k % targets.length]!;
       const emoji = KEY_OF[REACT_LABELS[k % REACT_LABELS.length]!]!;
-      verdicts.push(w.react(chat.conv, target, emoji, k % STORM_BIG_EVERY === 0 ? 'big' : undefined).then(() => true, () => false));
+      verdicts.push(w.react(conv, target, emoji, k % STORM_BIG_EVERY === 0 ? 'big' : undefined).then(() => true, () => false));
     }
   }));
   const done = await Promise.all(verdicts);

@@ -1,5 +1,5 @@
 {
-  "animation": ["fps-noise", "longtasks-noise"],
+  "animation": ["fps-noise", "longtasks-noise", "fps-storm", "longtasks-storm"],
   "spam": ["req-per-sec", "taps-counted", "fps-during-spam", "rate-limited"],
   "sync": ["sim-convergence", "p95-convergence"],
   "o2o": ["sim-catchup", "e2e-catchup", "no-replay-animation", "offline-taps-committed-once", "offline-taps-survive-reload"],

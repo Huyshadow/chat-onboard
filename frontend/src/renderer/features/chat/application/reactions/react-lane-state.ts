@@ -33,7 +33,8 @@ export function createLaneState(d: ReactLaneDeps) {
     o.state = s;
     d.trace?.(o.p.clientReactId, s);
   };
-  const newId = () => d.newId?.() ?? crypto.randomUUID();
+  let idCounter = 0;
+  const newId = () => d.newId?.() ?? `${d.device}-${d.now()}-${++idCounter}`;
   /** The ops of a chat that still have to be sent or answered (A8 is ACKed: only its overlay is held, in `acked`). */
   const live = (c: Chat) => [...ops.values()].filter((o) => o.p.conv === c.conv && o.state !== 'A8');
   const unsent = (c: Chat) => live(c).filter((o) => !c.inFlight?.ops.includes(o));

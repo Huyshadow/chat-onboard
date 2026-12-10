@@ -27,7 +27,7 @@ Arrows show source dependencies. At runtime the application calls injected callb
 | Settings patch, revision, read-only, failed-save rules | `src/main/application/settings.ts`, `settings-ports.ts`; `src/shared/domain/settings-domain.ts` | `main/adapters/settings/settings-service.ts`, `migrations.ts`, `main/compose/settings.ts` |
 | Browser capacity, idempotency, temporary session | `src/chat/application/session/web-session.ts`, `web-session-ports.ts`; `src/shared/domain/chat-view.ts` | `chat/browser-runtime.ts` (reads `WEB_SESSION_LIMITS`), `scripts/web/server.ts` (static assets, loopback) |
 | Browser polling, action ordering, request keys, selection | `src/renderer/features/chat/application/access/browser-chat.ts` | `renderer/web/WebChat.tsx`, `renderer/features/chat/adapters/web/worker-api.ts`, `chat-access.ts`; composed in `renderer/web/main.tsx` |
-| Renderer history, cache and draft policy | `renderer/features/chat/application/history/conversation.ts`, `drafts.ts`, `history-model.ts`, `chat-access.ts` | hooks `thread/useConversationMessages`, `composer/useDraft` (`presentation/`); `renderer/features/chat/adapters/desktop/desktop-chat-access.ts`; composed in `renderer/main.tsx` |
+| Renderer history, cache and draft policy | `renderer/features/chat/application/history/conversation.ts`, `drafts.ts`, `history-model.ts`, `chat-access.ts` | hooks `thread/messages/useConversationMessages`, `composer/useDraft` (`presentation/`); `renderer/features/chat/adapters/desktop/desktop-chat-access.ts`; composed in `renderer/main.tsx` |
 
 Source paths are under `src/` unless they start with `scripts/`. Each application folder is process-local: it imports its own modules and the plain shared values it names, so the chat worker, the main process and the renderer never share application code.
 
@@ -41,7 +41,7 @@ ESLint enforces the boundaries for every application folder (`src/chat/applicati
 
 Existing process rules still apply elsewhere.
 
-New work puts business rules behind application-owned ports and keeps I/O and validation at those boundaries, without adding wrapper layers for naming alone. In the renderer, React components, hooks and pure display helpers (`presentation/shared/model.ts`, `thread/scroll.ts`, `shared/ui-copy.ts`) live in `presentation/` and are not application code.
+New work puts business rules behind application-owned ports and keeps I/O and validation at those boundaries, without adding wrapper layers for naming alone. In the renderer, React components, hooks and pure display helpers (`presentation/shared/model.ts`, `thread/scroll/scroll.ts`, `shared/ui-copy.ts`) live in `presentation/` and are not application code.
 
 Desktop windows receive a direct SQLite worker port from the trusted port broker.
 There is no hidden import renderer or alternate database proxy. The broker checks

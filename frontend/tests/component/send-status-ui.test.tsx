@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MessageList } from '../../src/renderer/features/chat/presentation/thread/MessageList';
-import { NetworkBanner } from '../../src/renderer/features/chat/presentation/thread/NetworkBanner';
-import { Toasts } from '../../src/renderer/features/chat/presentation/thread/Toasts';
-import { TOAST_MS, useToasts } from '../../src/renderer/features/chat/presentation/thread/useToasts';
-import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/thread/thread-message';
+import { MessageList } from '../../src/renderer/features/chat/presentation/thread/messages/MessageList';
+import { NetworkBanner } from '../../src/renderer/features/chat/presentation/thread/status/NetworkBanner';
+import { Toasts } from '../../src/renderer/features/chat/presentation/thread/status/Toasts';
+import { TOAST_MS, useToasts } from '../../src/renderer/features/chat/presentation/thread/status/useToasts';
+import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/thread/messages/thread-message';
 import { WebChat } from '../../src/renderer/web/WebChat';
 import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';
 import type { WebChatApi } from '../../src/renderer/features/chat/ports/web-chat-api';

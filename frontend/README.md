@@ -56,7 +56,7 @@ ID differ from DeskFlow so normal launches use a separate application profile.
 | `tests` | Unit, component, contract, e2e (`tests/e2e/reaction` holds the live OKR specs) and packaged integration tests |
 
 The browser and desktop load `src/renderer/styles.css`, which shares `src/renderer/app/theme.css` and
-the per-area stylesheets under `src/renderer/features/chat/presentation/<area>/` (shell, conversations, thread, composer, attachments, reactions, shared) plus `src/renderer/web/tab-notice.css` (imported by `styles.css`): sign-in, conversation sidebar (a compact strip on small screens),
+the per-area stylesheets under `src/renderer/features/chat/presentation/<area>/` (shell, conversations, thread, composer, attachments, reactions, shared) plus `src/renderer/web/tab/tab-notice.css` (imported by `styles.css`): sign-in, conversation sidebar (a compact strip on small screens),
 message bubbles and composer use the same styling, including dark mode. The desktop composition was narrowed to chat; Forge builds only
 chat/DB workers and the necessary preloads. Workspace/notes/indexing, tray/menu
 composition and automatic updates are not started. The desktop API exposes chat, app information, settings and performance reporting. There is no workspace screen or indexing worker in this copy.

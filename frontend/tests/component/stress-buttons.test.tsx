@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const stress = vi.hoisted(() => ({ burnAllCores: vi.fn(), freezeMainThread: vi.fn() }));
 vi.mock('../../src/renderer/lib/stress', () => ({ stressTests: stress }));
 
-import { StressButtons } from '../../src/renderer/features/chat/presentation/shell/StressButtons';
+import { StressButtons } from '../../src/renderer/features/chat/presentation/shell/rail/StressButtons';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 

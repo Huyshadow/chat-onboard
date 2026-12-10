@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { BrowserThread } from '../../src/renderer/web/BrowserThread';
+import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
 import type { ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
 import { renderSvgStill } from '../../src/renderer/lib/reaction-anim/engines/svg-still';

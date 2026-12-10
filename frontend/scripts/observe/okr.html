@@ -170,7 +170,7 @@
 // The OKR board. Polls /okr/state (the runner's KR states and the check files the specs write) and listens to /stream for the
 // app's `perf.sample` (one per device per second: fps over that 1 s window, long tasks, tap-to-paint p95). Reads only; changes nothing.
 const KRS = [
-  { id: 'kr1-animation', row: 'animation', n: 'KR1', title: 'Smooth animation under load', what: '54 msg/s arrive while reactions play' },
+  { id: 'kr1-animation', row: 'animation', n: 'KR1', title: 'Smooth animation under load', what: '54 msg/s, then 180 reactions/s on my messages' },
   { id: 'kr2-spam', row: 'spam', n: 'KR2', title: 'Spam taps stay bounded', what: 'every tap counted, few frames sent' },
   { id: 'kr3-sync', row: 'sync', n: 'KR3', title: 'Devices agree fast', what: 'all screens match the server' },
   { id: 'kr4-o2o', row: 'o2o', n: 'KR4', title: 'Offline → online catch-up', what: 'no loss, no replayed animation' },
@@ -178,6 +178,7 @@ const KRS = [
 ];
 const LABELS = {
   'fps-noise': 'FPS ≥ 50 in every second', 'longtasks-noise': 'No task blocks the page > 50 ms',
+  'fps-storm': 'FPS ≥ 50 in a reaction storm', 'longtasks-storm': 'No task > 50 ms in a reaction storm',
   'req-per-sec': 'REACT frames per second stay bounded', 'taps-counted': 'Every tap is counted once', 'fps-during-spam': 'FPS while spamming',
   'sim-convergence': 'Converges (simulation)', 'p95-convergence': 'p95 time until every device agrees',
   'sim-catchup': 'Catch-up (simulation)', 'e2e-catchup': 'Catch-up in the real app', 'no-replay-animation': 'Old reactions do not replay',

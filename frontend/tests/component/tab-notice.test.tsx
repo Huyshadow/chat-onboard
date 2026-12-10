@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TabNotice } from '../../src/renderer/web/TabNotice';
-import { THEME_KEY } from '../../src/renderer/web/themeStore';
+import { TabNotice } from '../../src/renderer/web/tab/TabNotice';
+import { THEME_KEY } from '../../src/renderer/web/theme/themeStore';
 
 afterEach(() => {
   cleanup();

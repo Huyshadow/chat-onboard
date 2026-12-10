@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LoadingState } from '../../src/renderer/features/chat/presentation/shell/LoadingState';
+import { LoadingState } from '../../src/renderer/features/chat/presentation/shell/screens/LoadingState';
 
 afterEach(cleanup);
 

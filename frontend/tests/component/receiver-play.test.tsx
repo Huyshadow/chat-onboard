@@ -4,7 +4,7 @@ import type { ChatViewReacts } from '../../src/shared/domain/chat-view';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { ReactChip } from '../../src/renderer/features/chat/presentation/reactions/components/ReactChip';
-import { BrowserThread } from '../../src/renderer/web/BrowserThread';
+import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
 import { ReceiveBudgetContext } from '../../src/renderer/features/chat/presentation/reactions/receive-budget';
 import { createReceiveBudget } from '../../src/renderer/lib/reaction-anim/core/receive-budget';

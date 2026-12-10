@@ -68,6 +68,7 @@ const run = {
   client, id, checks: checksOf(id), ledger: ledgerOf(id),
   series: {
     kr1: ndjson(path.join(series, 'kr1-fps.ndjson')).map((r) => r.fps),
+    kr1storm: ndjson(path.join(series, 'kr1-storm-fps.ndjson')).map((r) => r.fps),
     kr2: ndjson(path.join(series, 'kr2-fps.ndjson')).map((r) => r.fps),
     kr4: ndjson(path.join(series, 'kr4-fps.ndjson')).map((r) => r.fps),
     kr3: ndjson(path.join(series, 'kr3-legs.ndjson')).map((r) => r.latency_ms),

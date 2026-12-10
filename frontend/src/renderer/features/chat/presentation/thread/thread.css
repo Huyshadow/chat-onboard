@@ -1,4 +1,4 @@
-/* The open conversation: header, back button, message list and bubbles. Drawn by thread/ThreadHeader, MessageList, MessageRow. */
+/* The open conversation: header, back button, message list and bubbles. Drawn by thread/header/ThreadHeader, thread/messages/MessageList and MessageRow. */
 
 .chat-pick {
   flex: 1;

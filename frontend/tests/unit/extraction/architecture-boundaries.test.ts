@@ -161,7 +161,7 @@ describe('renderer application (src/renderer/features/chat/application)', () => 
 
 describe('renderer UI, ports and the reaction animation library', () => {
   const ui = 'src/renderer/features/chat/presentation/shell/ChatPanel.tsx';
-  const webUi = 'src/renderer/web/BrowserThread.tsx';
+  const webUi = 'src/renderer/web/thread/BrowserThread.tsx';
   const port = 'src/renderer/features/chat/ports/desktop-access.ts';
   const lib = 'src/renderer/lib/reaction-anim/core/renderer.ts';
   forbidden(ui, 'an adapter', `import { createDesktopChatAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';\nexport const a = createDesktopChatAccess;`);
@@ -183,7 +183,7 @@ describe('renderer UI, ports and the reaction animation library', () => {
 describe('renderer UI is an allowlist (presentation, app, web)', () => {
   const ui = 'src/renderer/features/chat/presentation/shell/ChatPanel.tsx';
   const app = 'src/renderer/app/App.tsx';
-  const webUi = 'src/renderer/web/BrowserThread.tsx';
+  const webUi = 'src/renderer/web/thread/BrowserThread.tsx';
   forbidden(ui, 'the main process by alias', `import type { ChatHost } from '@main/chat/chat-host';\nexport type A = ChatHost;`);
   forbidden(ui, 'the chat worker by alias', `import type { ChatEngine } from '@chat/application/engine/engine';\nexport type A = ChatEngine;`);
   forbidden(ui, 'the preload script by alias', `import '@preload/preload';`);

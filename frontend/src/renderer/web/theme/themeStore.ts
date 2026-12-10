@@ -1,4 +1,4 @@
-import type { ThemeChoice } from '../features/chat/presentation/shell/ThemeMenu';
+import type { ThemeChoice } from '../../features/chat/presentation/shell/rail/ThemeMenu';
 
 export const THEME_KEY = 'deskflow.theme';
 

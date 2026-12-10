@@ -106,13 +106,35 @@ okr_observe_start() {
   done
   echo "observe collector did not start; see .run/observe/collector.log (the run goes on without it)" >&2
 }
-# Only the shell that started the collector stops it.
+# The machine's CPU, load and busiest processes once a second (scripts/okr/machine-sampler.mjs), into the run's series/machine.ndjson:
+# a slow second on a saturated machine is then "not valid: machine busy", not a fail of the app. Runs whatever OKR_OBSERVE says; the
+# first script of a run starts it (OKR_MACHINE_SAMPLER is exported, so the kr*.sh all.sh calls leave it), and okr_observe_stop stops it.
+okr_machine_start() {
+  [[ -z ${OKR_MACHINE_SAMPLER:-} ]] || return 0
+  node scripts/okr/machine-sampler.mjs ".run/okr-runs/$OKR_RUN_ID/series/machine.ndjson" &
+  OKR_MACHINE_PID=$!
+  export OKR_MACHINE_SAMPLER=1
+}
+# Only the shell that started the collector (or the sampler) stops it.
 okr_observe_stop() {
+  if [[ -n ${OKR_MACHINE_PID:-} ]]; then
+    kill "$OKR_MACHINE_PID" 2>/dev/null || true
+    wait "$OKR_MACHINE_PID" 2>/dev/null || true
+    OKR_MACHINE_PID=
+  fi
   [[ -n ${OKR_OBSERVE_PID:-} ]] || return 0
   kill "$OKR_OBSERVE_PID" 2>/dev/null || true
   wait "$OKR_OBSERVE_PID" 2>/dev/null || true
   OKR_OBSERVE_PID=
 }
+# Keep the Mac awake for the whole run: idle sleep froze every process for 286 s in the middle of a KR1 window (10 Dec), and with the
+# display off macOS draws no frames at all. caffeinate -dims (display, idle, disk, system) lives as long as this shell (-w). The first
+# script of a run starts it; the kr*.sh all.sh calls see OKR_CAFFEINATED and leave it.
+if [[ -z ${OKR_CAFFEINATED:-} ]] && command -v caffeinate >/dev/null 2>&1; then
+  caffeinate -dims -w $$ &
+  export OKR_CAFFEINATED=1
+fi
+okr_machine_start
 okr_observe_start
 # A later `trap ... EXIT` (okr_live, all.sh) replaces this one, so each of those calls okr_observe_stop too.
 trap okr_observe_stop EXIT
