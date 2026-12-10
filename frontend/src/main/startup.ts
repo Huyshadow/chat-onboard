@@ -6,6 +6,7 @@ export type StartupOutcome = 'squirrel' | 'refused' | 'second-instance' | 'prima
 export interface StartupApp {
   readonly isPackaged: boolean;
   enableSandbox(): void;
+  disableHardwareAcceleration(): void;
   requestSingleInstanceLock(): boolean;
   whenReady(): Promise<unknown>;
   quit(): void;
@@ -15,6 +16,8 @@ export interface StartupApp {
 export interface StartupDeps {
   app: StartupApp;
   argv: readonly string[];
+  /** CHAT_GPU=off: no GPU, Chromium composites and rasterizes on the CPU (a low-end machine by hand). */
+  gpuOff: boolean;
   platform: NodeJS.Platform;
   registerSchemes(): void;
   runSquirrel(action: SquirrelAction): void;
@@ -27,6 +30,8 @@ export function runPreReady(deps: StartupDeps): StartupOutcome {
   const { app } = deps;
   // Every renderer is sandboxed even if a future window forgets sandbox: true. Must run before ready.
   app.enableSandbox();
+  // Only honoured before ready; it cannot be switched on a running app, so it is a launch mode, not a button.
+  if (deps.gpuOff) app.disableHardwareAcceleration();
 
   // Chromium reads these before any JS runs, so they are refused here, before anything else happens.
   // Dev keeps them: `pnpm start` and Playwright drive stock Electron through the inspector.

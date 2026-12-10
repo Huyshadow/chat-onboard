@@ -13,6 +13,7 @@
   },
   "scripts": {
     "start": "electron-forge start",
+    "start:cpu": "CHAT_GPU=off electron-forge start",
     "web:build": "vite build --config vite.browser.config.ts && vite build --config vite.web-server.config.ts",
     "web": "pnpm web:build && node --env-file-if-exists=.env .run/web-chat/server/main.mjs",
     "package": "electron-forge package",

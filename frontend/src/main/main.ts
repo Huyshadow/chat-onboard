@@ -69,12 +69,13 @@ async function bootstrap(): Promise<void> {
   shown.openFirst();
   // Signing back in forks the chat process; the window is created first so the fork does not hold it up.
   chat.resume();
-  log.info('app.ready', { packaged: app.isPackaged, dev: Boolean(devServerUrl) });
+  log.info('app.ready', { packaged: app.isPackaged, dev: Boolean(devServerUrl), gpu: app.getGPUFeatureStatus() });
 }
 
 runPreReady({
   app,
   argv: process.argv,
+  gpuOff: process.env.CHAT_GPU === 'off',
   platform: process.platform,
   registerSchemes,
   runSquirrel: () => app.quit(),
