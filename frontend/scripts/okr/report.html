@@ -99,6 +99,26 @@ table.ledger { border-collapse: collapse; font-size: 14px; font-variant-numeric:
 details.notes { font-size: 14px; color: var(--ink-2); }
 details.notes summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 details.notes ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; max-width: 75ch; }
+ul.measured { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+ul.measured li { line-height: 1.5; }
+.kv { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+.kv > span { background: var(--none-bg); border-radius: 6px; padding: 0 7px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kv b { font-weight: 600; color: var(--ink-2); }
+code.arr { background: var(--none-bg); border-radius: 4px; padding: 0 4px; }
+details.how { padding: 14px 16px; }
+details.how > summary { cursor: pointer; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; list-style: none; }
+details.how > summary::-webkit-details-marker { display: none; }
+details.how > summary::before { content: "▸"; color: var(--ink-3); width: 12px; transition: transform .15s; }
+details.how[open] > summary::before { transform: rotate(90deg); }
+details.how > summary .tag { font: 700 13px/16px var(--f-disp); color: var(--ink-3); letter-spacing: .05em; }
+details.how > summary .bar { font-size: 13px; color: var(--ink-3); }
+.how-body { display: grid; gap: 14px; margin-top: 12px; font-size: 14px; }
+.how-body h4 { margin: 0 0 4px; font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.how-body ul, .how-body ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 80ch; }
+.how-clients { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.how-clients > div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 4px; }
+.how-clients .who { font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; }
+.how-clients .who.web { color: var(--web); } .how-clients .who.desktop { color: var(--desk); }
 :focus-visible { outline: 2px solid var(--web); outline-offset: 2px; }
 @media (max-width: 640px) {
   h1 { font-size: 32px; }
@@ -121,6 +141,12 @@ details.notes ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px;
   <section id="status" aria-labelledby="status-h">
     <h2 id="status-h">Status by client</h2>
     <div class="panel grid-wrap"><table class="matrix" id="matrix"></table></div>
+  </section>
+
+  <section id="how" aria-labelledby="how-h">
+    <h2 id="how-h">Each KR: precondition and how we solve it</h2>
+    <p class="muted">What has to be true before a KR is measured, the steps the client takes to meet the bar, and where web and desktop differ. Web runs in Chromium against the web bridge; desktop is the packaged Electron app. Both use the same live stack (core, CS, account service, Postgres, Redis).</p>
+    <div id="how-list" style="display: grid; gap: 14px;"></div>
   </section>
 
   <section id="open" aria-labelledby="open-h">
@@ -188,6 +214,104 @@ const LABELS = {
   'sim-catchup': 'Catch-up (simulation)', 'e2e-catchup': 'Catch-up in the real app', 'no-replay-animation': 'Old reactions do not replay',
   'offline-taps-committed-once': 'Offline taps saved exactly once', 'offline-taps-survive-reload': 'Offline taps survive a reload', 'closed-chat-react-line': 'Closed chat shows who reacted',
   'conformance': 'Storage contract and IndexedDB cases', 'no-longtask-during-writes': 'No long task while writing',
+};
+// Per KR: what must hold before it is measured, how the client meets the bar, and what differs between web and desktop.
+const HOW = {
+  animation: {
+    bar: 'every 1 s window ≥ 50 fps, 0 long tasks > 50 ms',
+    pre: [
+      'The viewer has a group chat open with one reacted message near the top and 40 filler messages under it, scrolled up so the message stays tappable while new ones arrive.',
+      'The reaction files (Lottie set) are imported and the client is a clean build, so real animations play (no glyph fallback).',
+      'Warm-up: the picker bar is opened once so the clips are loaded; the window measures steady tapping, not the first import.',
+      'Noise: 12 other devices send 4.5 msg/s each (54 msg/s, at least 40 msg/s required) into the same chat for 20 s while the viewer taps and long-presses reactions through the real UI.',
+      'Control: an injected 120 ms block must be seen by the long-task probe, so a broken probe cannot pass.',
+    ],
+    how: [
+      'Animations are drawn off the UI thread: the default renderer is ThorVG in a pool of 2 workers drawing on OffscreenCanvas; the UI thread only places the canvas.',
+      'One shared play book caps the plays: at most 40 small plays and one big group at a time; play() never throws, a failed play is counted, not retried.',
+      'Received taps get their own share (32 small, 1 big) so a flood of other people\'s taps never takes the slots my own taps need. When the share is full the play is not queued; each pill keeps only its latest tap and plays it when a slot frees.',
+      'Receive rules: no new play while scrolling fast; a pill must be half on screen for a short dwell; plays start staggered; a play fully off screen stops; a pill rests after a play (longer when workers are busy).',
+      'Worker clock is the worker\'s own requestAnimationFrame, and the worker clears its canvas when a play ends.',
+      'Incoming messages are applied in batches by the store, so 54 msg/s becomes a few renders a second, not 54.',
+    ],
+    web: 'Chromium page. Messages arrive in the page\'s chat Worker (via the web bridge) and only the snapshot is posted to the UI thread.',
+    desktop: 'Packaged Electron app. Messages arrive in the chat utility process and reach the renderer over IPC; the same ThorVG worker renderer draws. CHAT_GPU=off can force CPU raster to test weak machines.',
+  },
+  spam: {
+    bar: '≤ 2 REACT frames/s at 20 taps/s; every tap counted once; ≥ 50 fps; RATE_LIMITED honoured',
+    pre: [
+      'One message on screen; the viewer taps it 20 times a second for 10 s (200 real pointer clicks, mixed emoji across the bar\'s six reacts).',
+      'REACT frames are counted at the chat server\'s door by a TCP proxy, resends included.',
+      'Rate-limit part: 240 taps at 60/s on one message, three times the device budget (20/s, burst 40; account 60/s).',
+      'A ledger of what the person intended, tap by tap, is what the server and the screen must equal afterwards.',
+    ],
+    how: [
+      'A tap is drawn at once (+1 overlay) and saved to pending_reacts; nothing waits for the network.',
+      'Ops on the same message are merged before sending (add then remove cancels out), then one REACT batch per chat goes out every 500 ms: 20 taps/s becomes ≤ 2 frames/s.',
+      'One batch in flight per chat with a 5 s ACK timer. The server answers each op with its log seq (REACT_ACK_BATCH).',
+      'On RATE_LIMITED the client waits the retry_after_ms the server asked for and resends the SAME batch (same op ids), never re-merged, so the server can deduplicate.',
+      'Every op has a client_react_id: a resend that the server already applied is not counted twice.',
+      'The overlay stays until the store has pulled the log row at the ACK\'s seq, so the count on screen never flickers back.',
+    ],
+    web: 'The lane runs in the page; frames go through the web bridge to the CS. The proxy sits in front of the bridge\'s CS connection.',
+    desktop: 'The lane runs in the renderer and hands batches to the chat utility process, which holds the TCP socket to the CS.',
+  },
+  sync: {
+    bar: 'all screens equal the server once quiet; p95 ≤ 1,000 ms over ≥ 60 samples',
+    pre: [
+      'Four devices, four different people in one group, all with the chat open.',
+      'Simulation: for 10 s all four tap three shared messages at once (mostly one more of a random react, sometimes "remove my reactions").',
+      'Latency: the people take turns tapping a fourth message, 24 taps × 3 receiving devices = 72 samples; a sample times out at 6 s.',
+      'A ledger of each person\'s intended reactions is the truth the server\'s react log and every screen are compared with.',
+    ],
+    how: [
+      'The server keeps one react log per chat; every op is a row with a seq. A message\'s counts are the sum of its rows (the fold).',
+      'After applying a batch the server pushes REACT_SIGNAL to the other devices: only message ids, no counts.',
+      'An open chat collects the signalled ids and does ONE pull in the next microtask (GET /reacts/log after its cursor). One pull in flight per chat, at least 100 ms apart; what arrives meanwhile goes in the next pull.',
+      'A pulled page is folded in memory and drawn at once, while the store writes rows + reaction_rev + cursor in one transaction. A failed write leaves the cursor, so the retry takes the same page and seq ≤ reaction_rev stops double counting.',
+      'Screen messages are verified against the log; a mismatch not repaired in time is logged as react.diverged.',
+      'A closed chat only marks messages stale and queues one background catch-up, so the chat list can say "X reacted".',
+    ],
+    web: 'Each device is a Chromium page; the pull goes from the page\'s Worker through the web bridge to the core.',
+    desktop: 'The chat process pulls straight from the core and writes through the DB process; the renderer gets the folded counts.',
+  },
+  o2o: {
+    bar: 'chips equal the server within 5 s of the link returning; no replayed animation; offline taps saved exactly once',
+    pre: [
+      'Device C is the author of 12 messages (only the author plays other people\'s reactions), opened in C\'s chat.',
+      '"Offline" = the TCP gate in front of C\'s chat socket is cut and the core\'s HTTP calls fail (Chromium offline mode would keep the WebSocket up).',
+      'Round 1: while C is away, A and B add 24 reactions. Round 2: 100 more while C is away again.',
+      'Offline taps: C taps while offline; in one case the first REACT\'s answer is dropped on the way back; in another C reloads while still offline.',
+      'Controls: live reactions must play before the outage and after the catch-up, so "0 plays" is real.',
+    ],
+    how: [
+      'On reconnect the client first pulls every open chat from its cursor (priority queue), and only then resends and flushes pending taps.',
+      'The pull brings everything missed in log pages of 500 rows; if the server pruned rows (RESYNC_REQUIRED) the cursor jumps to the log start and messages are refetched.',
+      'No replay: the page remembers the newest rev it played per message. A pull that jumps rev 5 → 7 plays 7 once and never 6; untouched messages play nothing; a reload plays nothing (played state is live only, the count already shows).',
+      'Offline taps stay in pending_reacts in local storage, so they survive a reload; nothing is sent while offline.',
+      'When the link returns, the same batch with the same op ids is sent. If the answer was lost, the resend is deduplicated by client_react_id, so each tap is saved once.',
+      'Closed chats get a background catch-up so the chat list row names who reacted.',
+    ],
+    web: 'Pending ops and the cursor live in IndexedDB (owned by the page\'s Worker), so a reload keeps them.',
+    desktop: 'Pending ops and the cursor live in SQLite in the DB utility process; the chat process resends after its reconnect.',
+  },
+  dal: {
+    bar: 'contract and IndexedDB cases pass; 0 long tasks > 50 ms on the UI thread while writing',
+    pre: [
+      'Conformance: the vitest storage contract and the IndexedDB cases in Chromium, no server.',
+      'W1: another member reacts to 200 messages in one REACT; the signal names all 200; the page pulls once and applies a 200-row page.',
+      'W2: a burst of 100 REACT frames of 2 ops, 10 ms apart, from ten other accounts (inside the rate limit, every ACK must be OK).',
+      'Real accounts, real group, real SEND/REACT frames on the live stack; a 120 ms control block proves the probe works.',
+    ],
+    how: [
+      'The database never runs on the UI thread: all reads and writes go through a data-access layer (DAL) that lives in another thread or process.',
+      'A log page is folded once in memory and written in one transaction (rows, reaction_rev, cursor), not one write per row.',
+      'Signals in one tick share one pull; one pull in flight per chat, so a burst becomes a few pulls, not 100.',
+      'The UI thread only receives the posted, already-folded state and renders it.',
+    ],
+    web: 'IndexedDB inside the page\'s Worker. The UI thread gets postMessage snapshots.',
+    desktop: 'SQLite inside the "DeskFlow DB" utility process; the chat process writes through it. The renderer only sees IPC and render work.',
+  },
 };
 const NAMES = { web: 'Web', desktop: 'Desktop' };
 const COLOR = { web: 'var(--web)', desktop: 'var(--desk)' };
@@ -257,6 +381,34 @@ const value = (client, key) => { const [row, name] = key.split('/'); return chec
   if (taps > 0) parts.push(`Of ${n(taps, true)} taps followed through the ledger, ${n(lost, lost === 0)} were lost or doubled.`);
   document.getElementById('lede').innerHTML = parts.join('');
 }
+
+document.getElementById('how-list').innerHTML = KRS.map((k) => { const h = HOW[k.row];
+  return `<details class="panel how" id="how-${k.row}"><summary><span class="tag">${k.n}</span><h3>${esc(k.title)}</h3><span class="bar">bar: ${esc(h.bar)}</span></summary><div class="how-body">`
+    + `<div><h4>Precondition</h4><ul>${h.pre.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>`
+    + `<div><h4>How we solve it</h4><ol>${h.how.map((p) => `<li>${esc(p)}</li>`).join('')}</ol></div>`
+    + `<div class="how-clients"><div><span class="who web">Web</span><span>${esc(h.web)}</span></div><div><span class="who desktop">Desktop</span><span>${esc(h.desktop)}</span></div></div>`
+    + '</div></details>'; }).join('');
+
+// A check's `measured` text made readable: top-level "; " parts become bullets, {"k":n} objects become chips, [..] lists mono.
+function splitTop(s) {
+  const out = []; let depth = 0, cur = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if ('{[('.includes(ch)) depth++; else if ('}])'.includes(ch)) depth = Math.max(0, depth - 1);
+    if (ch === ';' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function prettyPart(p) {
+  return esc(p).replace(/\{(?:&quot;[^{}]*?&quot;:[^{}]*?,?)+\}/g, (m) => {
+    try { const o = JSON.parse(m.replaceAll('&quot;', '"'));
+      return `<span class="kv">${Object.entries(o).map(([key, v]) => `<span><b>${esc(key)}</b> ${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</span>`).join('')}</span>`;
+    } catch { return m; } })
+    .replace(/\[[^\[\]]{12,}\]/g, (m) => `<code class="arr">${m}</code>`);
+}
+const prettyMeasured = (s) => `<ul class="measured">${splitTop(String(s ?? '')).map((p) => `<li>${prettyPart(p)}</li>`).join('')}</ul>`;
 
 document.getElementById('matrix').innerHTML = '<thead><tr><th>Key result</th>' + clients.map((c) => `<th>${NAMES[c]}</th>`).join('') + '</tr></thead><tbody>'
   + KRS.map((k) => `<tr><td class="kr">${k.n}<span>${esc(k.title)}</span></td>` + clients.map((c) => { const s = krStatus(c, k); return `<td><span class="chip s-${s}">${WORD[s]}</span></td>`; }).join('') + '</tr>').join('')
@@ -357,7 +509,7 @@ document.getElementById('kr-lists').innerHTML = KRS.filter(ran).map((k) => {
     const vals = per.map((p) => { const v = p.c && p.c.value != null ? `${fmt(p.c.value)} ${UNIT[p.c.unit] ?? p.c.unit ?? ''}`.trim() : WORD[p.s];
       return `<span class="val" data-client="${p.l}" style="color: var(--${p.s === 'pass' ? 'ok' : p.s === 'fail' ? 'bad' : 'warn'})">${esc(v)}</span>`; }).join('');
     const any = per.find((p) => p.c);
-    const details = per.filter((p) => p.c).map((p) => `<dt>${p.l} · ${WORD[p.s]}</dt><dd>${esc(p.c.measured)}</dd>`).join('');
+    const details = per.filter((p) => p.c).map((p) => `<dt>${p.l} · ${WORD[p.s]}</dt><dd>${prettyMeasured(p.c.measured)}</dd>`).join('');
     return `<li><div class="row"><span class="ic s-${worst}" aria-label="${WORD[worst]}">${ICON[worst]}</span><span class="name">${esc(LABELS[n] ?? n)}<code>${esc(n)}</code></span>${vals}`
       + (any ? `<span class="need">needs: ${esc(any.c.threshold)}</span><details class="more"><summary>details</summary><dl>${details}</dl></details>` : '') + '</div></li>';
   }).join('');
