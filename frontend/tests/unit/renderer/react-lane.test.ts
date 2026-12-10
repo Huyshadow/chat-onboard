@@ -123,6 +123,14 @@ describe('sender lane: batches', () => {
     expect(t.sent[0]!.ops[0]).toEqual({ client_react_id: 'r1', msg: 100, op: 'add', emoji: 'e0' });
   });
 
+  it('without a pinned id, client_react_id is <device>-<tap ms>-<counter>', () => {
+    t = setup({ newId: undefined, device: 'web-d1' });
+    const t0 = t.clock.now();
+    const a = t.lane.tap(add(1, 100, '❤️'));
+    const b = t.lane.tap(add(1, 100, '👍'));
+    expect([a, b]).toEqual([`web-d1-${t0}-1`, `web-d1-${t0}-2`]);
+  });
+
   it('a long press keeps its effect on the wire, a clear all has no emoji', () => {
     t.lane.tap(add(1, 100, '❤️', { effect: 'big' }));
     t.mine.set('1:100', new Set(['❤️']));

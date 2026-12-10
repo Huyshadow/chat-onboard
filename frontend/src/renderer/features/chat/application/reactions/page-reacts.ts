@@ -32,7 +32,8 @@ export interface PageReactsDeps {
   markPlayed?(convId: number, serverId: number, rev: number): void;
   schedule(fn: () => void, ms: number): () => void;
   now(): number;
-  newId(): string;
+  /** Pins the client_react_id (tests); absent: the lane's `<device>-<tap ms>-<counter>`. */
+  newId?(): string;
   /** The test harness's observer (built only for ?observe=1); the lane emits its action events to it. */
   observe?: ReactObserver;
   /** Harness only (given while observing): a pull applied a change that a SIGNAL (reaching the chat process at `at`) announced; `effect` says its big effect rides along. */
@@ -166,7 +167,8 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
       mineCount: (convId, serverId, emoji) => mineByMsg.get(revKey(convId, serverId))?.counts.get(emoji) ?? 0,
       pull: () => d.pull?.() ?? Promise.resolve(),
       overlayChanged: (convId) => { if (inView === 0) notify(convId); },
-      newId: d.newId,
+      device: me.device,
+      ...(d.newId && { newId: d.newId }),
       ...(d.observe && { observe: d.observe, ...(d.afterPaint && { afterPaint: d.afterPaint }) }),
     });
     lane.hydrate();

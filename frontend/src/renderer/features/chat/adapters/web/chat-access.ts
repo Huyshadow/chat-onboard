@@ -29,7 +29,6 @@ export function createBrowserChatAccess(api: WebChatApi, probe: PageProbe = crea
     markPlayed: (convId, seq, rev) => { void api.action({ type: 'markReactionPlayed', convId, seq, rev }).catch(() => undefined); },
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
     now: () => Date.now(),
-    newId: () => crypto.randomUUID(),
   }), observer);
   api.onReact?.((event) => reacts.event(event));
   observer.queues.react = () => reacts.queue();

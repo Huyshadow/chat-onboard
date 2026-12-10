@@ -36,7 +36,6 @@ function desktopSender(api: DesktopApi, probe: PageProbe): { sender: PageSubmiss
     markPlayed: (convId, seq, rev) => { void api.chat.markReactionPlayed({ convId, seq, rev }).catch(() => undefined); },
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
     now: () => Date.now(),
-    newId: () => crypto.randomUUID(),
   }), observer);
   api.chat.onReactEvent((event) => reacts.event(event));
   const sender = createPageSubmission<DesktopSendResult>({
