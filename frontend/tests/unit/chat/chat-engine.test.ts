@@ -144,7 +144,7 @@ describe('chat engine: sending', () => {
 });
 
 describe('chat engine: read', () => {
-  it('moves the read seq up to the committed synced_id, sends READ once, never moves it down', async () => {
+  it('moves the read seq up to the committed last_msg_id, sends READ once, never moves it down', async () => {
     const t = setup();
     online(t);
     t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 1)));

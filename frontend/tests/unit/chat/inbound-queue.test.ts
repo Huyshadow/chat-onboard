@@ -14,7 +14,7 @@ function upd(pts: number, convId = 7, serverId = pts, ptsCount = 1): Update {
   return { pts, ptsCount, kind: 'message', convId, serverId, message: msg(convId, serverId) };
 }
 
-interface Applied { pts: number[]; newPts: number; syncedIds: Map<number, number> }
+interface Applied { pts: number[]; newPts: number }
 
 function setup(pts: number, results: (boolean | Promise<boolean> | (() => Promise<boolean>))[] = []) {
   let now = 0;
@@ -22,14 +22,16 @@ function setup(pts: number, results: (boolean | Promise<boolean> | (() => Promis
   const applied: Applied[] = [];
   const differences: { pts: number; at: number }[] = [];
   const caughtUp: number[] = [];
+  const gapClosed: number[] = [];
   const queue = createInboundQueue({
-    apply: (updates, newPts, syncedIds) => {
-      applied.push({ pts: updates.map((u) => u.pts), newPts, syncedIds: new Map(syncedIds) });
+    apply: (updates, newPts) => {
+      applied.push({ pts: updates.map((u) => u.pts), newPts });
       const result = results.length > 0 ? results.shift()! : true;
       return typeof result === 'function' ? result() : Promise.resolve(result);
     },
     getDifference: (from) => { differences.push({ pts: from, at: now }); },
     onCaughtUp: () => { caughtUp.push(now); },
+    onGapClosed: () => { gapClosed.push(now); },
     schedule: (fn, ms) => {
       const timer = { at: now + ms, fn, live: true };
       timers.push(timer);
@@ -48,7 +50,7 @@ function setup(pts: number, results: (boolean | Promise<boolean> | (() => Promis
     }
     now = end;
   }
-  return { queue, applied, differences, caughtUp, advance };
+  return { queue, applied, differences, caughtUp, gapClosed, advance };
 }
 
 describe('inbound queue', () => {
@@ -64,22 +66,23 @@ describe('inbound queue', () => {
     await queue.push([{ ...upd(103, 7, 42, 3), message: undefined }, upd(104, 7, 41)]);
     expect(applied).toHaveLength(1);
     expect(applied[0]!.newPts).toBe(104);
-    expect(applied[0]!.syncedIds).toEqual(new Map([[7, 42]]));
     expect(queue.pts).toBe(104);
+    expect(queue.gapOpen).toBe(false);
   });
 
   it('next with pts_count 3 moves pts by 3', async () => {
     const { queue, applied } = setup(100);
     await queue.push([upd(103, 7, 42, 3)]);
-    expect(applied).toEqual([{ pts: [103], newPts: 103, syncedIds: new Map([[7, 42]]) }]);
+    expect(applied).toEqual([{ pts: [103], newPts: 103 }]);
     expect(queue.pts).toBe(103);
   });
 
   it('gap applies now, pts stays, getDifference after 500 ms', async () => {
     const { queue, applied, differences, advance } = setup(104);
     await queue.push([upd(106)]);
-    expect(applied).toEqual([{ pts: [106], newPts: 104, syncedIds: new Map() }]);
+    expect(applied).toEqual([{ pts: [106], newPts: 104 }]);
     expect(queue.pts).toBe(104);
+    expect(queue.gapOpen).toBe(true);
     advance(GAP_MS - 1);
     expect(differences).toEqual([]);
     advance(1);
@@ -202,20 +205,25 @@ describe('inbound queue', () => {
     await Promise.all([p106, p107]);
     expect(queue.pts).toBe(105);
     // 107 is applied as a gap against the rewound pts, never past it.
-    expect(applied[1]).toEqual({ pts: [107], newPts: 105, syncedIds: new Map() });
+    expect(applied[1]).toEqual({ pts: [107], newPts: 105 });
+    expect(queue.gapOpen).toBe(true);
     advance(backoffDelay(0, () => RANDOM));
     expect(differences.map((d) => d.pts)).toEqual([105]);
     await queue.difference({ updates: [upd(106, 7, 20), upd(107, 7, 21)], pts: 107, more: false });
-    expect(applied[2]).toEqual({ pts: [106], newPts: 107, syncedIds: new Map([[7, 21]]) });
+    expect(applied[2]).toEqual({ pts: [106], newPts: 107 });
     expect(queue.pts).toBe(107);
+    expect(queue.gapOpen).toBe(false);
   });
 
-  it('synced_id never skips a gap', async () => {
-    const { queue, applied } = setup(104);
+  it('a gap stays open until the hole fills, then closes once', async () => {
+    const { queue, applied, gapClosed } = setup(104);
     await queue.push([upd(106, 7, 31)]);
-    expect(applied[0]!.syncedIds.has(7)).toBe(false);
+    expect(queue.gapOpen).toBe(true);
+    expect(gapClosed).toEqual([]);
     await queue.push([upd(105, 7, 30)]);
-    expect(applied[1]).toEqual({ pts: [105], newPts: 106, syncedIds: new Map([[7, 31]]) });
+    expect(applied[1]).toEqual({ pts: [105], newPts: 106 });
+    expect(queue.gapOpen).toBe(false);
+    expect(gapClosed).toHaveLength(1);
   });
 
   it('push during getDifference applies once', async () => {
@@ -298,14 +306,17 @@ describe('inbound queue', () => {
     expect(far.differences).toEqual([{ pts: 100, at: 0 }]);
   });
 
-  it('a hole holds every conversation’s synced_id', async () => {
-    const { queue, applied } = setup(100);
+  it('a hole holds every conversation: the gap stays open across chats until it fills', async () => {
+    const { queue, applied, gapClosed } = setup(100);
     await queue.push([upd(102, 8, 50)]);
+    expect(queue.gapOpen).toBe(true);
     await queue.push([upd(103, 7, 60)]);
-    expect(applied[0]!.syncedIds).toEqual(new Map());
-    expect(applied[1]!.syncedIds).toEqual(new Map());
+    expect(applied[1]!.newPts).toBe(100);
+    expect(queue.gapOpen).toBe(true);
     await queue.push([upd(101, 9, 70)]);
-    expect(applied[2]).toEqual({ pts: [101], newPts: 103, syncedIds: new Map([[9, 70], [8, 50], [7, 60]]) });
+    expect(applied[2]).toEqual({ pts: [101], newPts: 103 });
+    expect(queue.gapOpen).toBe(false);
+    expect(gapClosed).toHaveLength(1);
   });
 
   it('a rejected apply is a failed save', async () => {
@@ -390,7 +401,9 @@ describe('inbound queue', () => {
     expect(differences).toEqual([{ pts: 100, at: 0 }, { pts: 100, at: 0 }]);
     // The map is gone: filling 101 no longer passes 102.
     await queue.difference({ updates: [upd(101)], pts: 101, more: false });
-    expect(applied.at(-1)).toEqual({ pts: [101], newPts: 101, syncedIds: new Map([[7, 101]]) });
+    expect(applied.at(-1)).toEqual({ pts: [101], newPts: 101 });
+    // The dropped updates are saved above the hole, so the gap stays open until pts passes them.
+    expect(queue.gapOpen).toBe(true);
   });
 
   it('caught up fires when a loop ends with no hole and no follow-up', async () => {

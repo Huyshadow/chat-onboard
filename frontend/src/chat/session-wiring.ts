@@ -193,7 +193,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       throw new SessionOpenUnavailable(err);
     }
     const restored = await persistence.load();
-    const [pts, syncedIds, receipts] = await Promise.all([persistence.loadPts(), persistence.loadSyncedIds(), persistence.loadReceipts()]);
+    const [pts, receipts] = await Promise.all([persistence.loadPts(), persistence.loadReceipts()]);
     const held = [...restored.outbox.keys()].map(Number).filter(Number.isSafeInteger);
     restored.ids.last = Math.max(restored.ids.last, ...held);
     const { ids } = restored;
@@ -429,10 +429,10 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           }
         },
       },
-      { convs: restored.convs, outbox: restored.outbox, pts, syncedIds, receipts },
+      { convs: restored.convs, outbox: restored.outbox, pts, receipts },
     );
     applicationEngine = engine;
-    // G7: history pages come over the same HTTP client as getDifference; they never move synced_id or pts.
+    // G7: history pages come over the same HTTP client as getDifference; they never move pts.
     const history = createHistorySync({
       store: persistence,
       api: () => {

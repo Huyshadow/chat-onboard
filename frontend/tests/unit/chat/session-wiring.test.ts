@@ -177,7 +177,7 @@ describe('session wiring: too far behind (spec F6, §11 D2)', () => {
     // Opening it later asks nothing more: history_from is set.
     expect(await resources.history?.(1, false)).toEqual({ loaded: 0, more: true });
     expect(t.difference.historyAsked).toEqual([[1, undefined]]);
-    // G7: the history rows never went through applyUpdates (pts, synced_id).
+    // G7: the history rows never went through applyUpdates (pts).
     expect(t.store.pages.flatMap((p) => p.messages)).toEqual([]);
   });
 

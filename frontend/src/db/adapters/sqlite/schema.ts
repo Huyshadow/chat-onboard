@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 /**
+ * v14 drops `conv_state.synced_id`: pts alone tracks sync, DELIVERED/READ wait while a pts gap is open and otherwise go up
+ * to the chat's last_msg_id (`last_seq`). The upgrade keeps the file; it only drops the column.
  * v13 (react log) keeps the data of a v12 file: `conv_state` gains `react_last_seq` (the seq of the last react log row this device applied
  * for the chat, 0 = from the start of the log). `messages.reaction_rev` is now the seq of the last log row applied to the message and
  * `message_reacts` is the sum of those rows, so a v12 file's revisions (per message counters) and its stored counts mean nothing in
@@ -22,7 +24,7 @@ import type { DatabaseSync } from 'node:sqlite';
  * and rebuilt (no migration): the server is the source of truth and the client reloads through getDifference. Unsent
  * rows of an older file are lost (dev builds only).
  */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export class SchemaError extends Error {
   override name = 'SchemaError';
@@ -31,8 +33,8 @@ export class SchemaError extends Error {
   }
 }
 
-// `conv_state` keeps the view-head columns (cursor, last_seq) beside the new synced_id and
-// history_from until the engine moves to them; all of them default to 0 so a row can start from either side.
+// `conv_state` keeps the view-head columns (cursor, last_seq; last_seq is the chat's last_msg_id) beside history_from;
+// all of them default so a row can start from either side.
 // `account_store` is file scope: one row, the user and device this file belongs to, the last pts the client committed
 // and the offset of the server clock from the device clock (HELLO_OK).
 // `conv_receipts` holds what other members have delivered and read; my own row holds my read_id.
@@ -53,7 +55,7 @@ CREATE TABLE messages (conv_id INTEGER NOT NULL, server_id INTEGER NULL, server_
 CREATE INDEX messages_unsent ON messages (client_msg_id) WHERE status <> 'sent';
 CREATE INDEX messages_media ON messages (media_id) WHERE media_id IS NOT NULL;
 CREATE INDEX messages_search_order ON messages (ts DESC, conv_id DESC, server_id DESC);
-CREATE TABLE conv_state (conv_id INTEGER PRIMARY KEY, synced_id INTEGER NOT NULL DEFAULT 0, history_from INTEGER,
+CREATE TABLE conv_state (conv_id INTEGER PRIMARY KEY, history_from INTEGER,
   cursor INTEGER NOT NULL DEFAULT 0, last_seq INTEGER NOT NULL DEFAULT 0,
   unread INTEGER NOT NULL DEFAULT 0, last_react_sync_at REAL NULL, react_last_seq INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX conv_state_react_sync ON conv_state (last_react_sync_at);
@@ -93,14 +95,18 @@ export function applySchema(db: DatabaseSync): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
   const version = row?.user_version ?? 0;
   if (version > SCHEMA_VERSION) throw new SchemaError('newer');
-  if (version === 12) {
+  if (version === 12 || version === 13) {
     // v12 -> v13 keeps the file (messages, outbox, drafts, receipts); only the reaction counts are redone from the log.
+    // v13 -> v14 keeps it too and drops conv_state.synced_id.
     db.exec('BEGIN IMMEDIATE');
     try {
       ensureWriterEpoch(db);
-      db.exec('ALTER TABLE conv_state ADD COLUMN react_last_seq INTEGER NOT NULL DEFAULT 0');
-      db.exec('DELETE FROM message_reacts');
-      db.exec('UPDATE messages SET reaction_rev = 0, reaction_played_rev = 0, react_stale = 1 WHERE server_id IS NOT NULL');
+      if (version === 12) {
+        db.exec('ALTER TABLE conv_state ADD COLUMN react_last_seq INTEGER NOT NULL DEFAULT 0');
+        db.exec('DELETE FROM message_reacts');
+        db.exec('UPDATE messages SET reaction_rev = 0, reaction_played_rev = 0, react_stale = 1 WHERE server_id IS NOT NULL');
+      }
+      db.exec('ALTER TABLE conv_state DROP COLUMN synced_id');
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       db.exec('COMMIT');
     } catch (err) {

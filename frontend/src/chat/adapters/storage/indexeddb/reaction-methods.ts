@@ -1,7 +1,7 @@
 import type { ReactLast } from '@shared/domain/chat-view';
 import type { AppliedReact, MessageReacts } from '@shared/domain/chat-domain';
 import { checkLogRow, type StoredReactRow } from '@shared/domain/react-state';
-import { done, type ConvRow, type ConvStateRow, type MessageReactRow, type MessageRow } from '../indexeddb-schema';
+import { done, withoutSynced, type ConvRow, type ConvStateRow, type MessageReactRow, type MessageRow } from '../indexeddb-schema';
 import type { IndexedDbStore } from '../indexeddb-store';
 import type { StoreContext } from './context';
 import { writeReactLog } from './react-log';
@@ -57,7 +57,7 @@ export function reactionMethods(ctx: StoreContext): Pick<IndexedDbStore, 'messag
           const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
           request.onsuccess = () => {
             const row = request.result;
-            const next: ConvStateRow = { convId, syncedId: 0, historyFrom: null, ...row, reactLastSeq: Math.max(row?.reactLastSeq ?? 0, lastSeq) };
+            const next: ConvStateRow = { convId, historyFrom: null, ...withoutSynced(row), reactLastSeq: Math.max(row?.reactLastSeq ?? 0, lastSeq) };
             if (opts.syncedAt !== undefined) next.lastReactSyncAt = Math.max(row?.lastReactSyncAt ?? 0, opts.syncedAt);
             states.put(next);
           };
@@ -86,7 +86,7 @@ export function reactionMethods(ctx: StoreContext): Pick<IndexedDbStore, 'messag
         const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
         request.onsuccess = () => {
           const row = request.result;
-          states.put({ convId, syncedId: 0, historyFrom: null, ...row, reactLastSeq: Math.max(0, logStartSeq - 1) } satisfies ConvStateRow);
+          states.put({ convId, historyFrom: null, ...withoutSynced(row), reactLastSeq: Math.max(0, logStartSeq - 1) } satisfies ConvStateRow);
         };
         return () => undefined;
       });

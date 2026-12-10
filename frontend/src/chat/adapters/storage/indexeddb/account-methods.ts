@@ -1,10 +1,9 @@
-import { MAX_DAL_CONVS } from '@shared/limits';
-import type { AccountRow, ConversationRow, ConvReceiptRow, ConvStateRow, MemberRow } from '../indexeddb-schema';
+import type { AccountRow, ConversationRow, ConvReceiptRow, MemberRow } from '../indexeddb-schema';
 import type { IndexedDbStore } from '../indexeddb-store';
 import type { StoreContext } from './context';
 
-/** Small per-account and per-chat tables: members, conversations, the account row (pts, server offset), synced ids and receipts. */
-export function accountMethods(ctx: StoreContext): Pick<IndexedDbStore, 'upsertMembers' | 'members' | 'upsertConversations' | 'conversations' | 'loadPts' | 'loadServerOffset' | 'saveServerOffset' | 'loadSyncedIds' | 'saveReceipts' | 'loadReceipts'> {
+/** Small per-account and per-chat tables: members, conversations, the account row (pts, server offset) and receipts. */
+export function accountMethods(ctx: StoreContext): Pick<IndexedDbStore, 'upsertMembers' | 'members' | 'upsertConversations' | 'conversations' | 'loadPts' | 'loadServerOffset' | 'saveServerOffset' | 'saveReceipts' | 'loadReceipts'> {
   const { keyRange, account, read, writeTx, writeQueue } = ctx;
   return {
     async upsertMembers(convId, rows) {
@@ -44,10 +43,6 @@ export function accountMethods(ctx: StoreContext): Pick<IndexedDbStore, 'upsertM
         };
         return () => undefined;
       });
-    },
-    async loadSyncedIds() {
-      const rows = await read('convState', (s) => s.getAll() as IDBRequest<ConvStateRow[]>);
-      return new Map(rows.filter((r) => r.syncedId > 0).sort((a, b) => a.convId - b.convId).slice(0, MAX_DAL_CONVS).map((r) => [r.convId, r.syncedId]));
     },
     // Receipt rows ride the write queue with the other ops (one transaction per flush).
     saveReceipts(rows) {

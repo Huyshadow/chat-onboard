@@ -344,14 +344,13 @@ describe('engine: receive through the inbound queue', () => {
     expect(t.changed).toEqual([3]);
   });
 
-  it('one page is one applyUpdates: messages, synced_id and pts together', async () => {
+  it('one page is one applyUpdates: messages and pts together', async () => {
     const t = setup();
     t.engine.onConnected({ serverTs: 0 });
     t.pendingAsks.shift()!(page([upd(1, 3, 1), upd(2, 3, 2), upd(3, 4, 1)], 3));
     await flush();
     expect(t.applied).toHaveLength(1);
     expect(t.applied[0]!.messages.map((m) => [m.convId, m.serverId])).toEqual([[3, 1], [3, 2], [4, 1]]);
-    expect(t.applied[0]!.syncedIds).toEqual(new Map([[3, 2], [4, 1]]));
     expect(t.applied[0]!.pts).toBe(3);
     expect(t.engine.pts).toBe(3);
   });
@@ -384,7 +383,6 @@ describe('engine: receive through the inbound queue', () => {
     const own = t.applied.at(-1)!;
     expect(own.pts).toBe(5);
     expect(own.messages).toEqual([expect.objectContaining({ convId: 2, serverId: 11, sender: 'bob', body: 'hi', clientMsgId: 'c1' })]);
-    expect(own.syncedIds).toEqual(new Map([[2, 11]]));
     expect(t.engine.pts).toBe(5);
     expect(t.engine.outbox.has('c1')).toBe(false);
   });
@@ -543,16 +541,16 @@ describe('engine: getDifference outcomes', () => {
 
   it('too far clears only changed chats, keeps unsent (D2)', async () => {
     const t = setup({ initial: {
-      pts: 40, syncedIds: new Map([[1, 5], [2, 9]]), outbox: new Map([['u1', entry('u1', 1)]]),
+      pts: 40, outbox: new Map([['u1', entry('u1', 1)]]),
       convs: new Map([[1, { cursor: 5, lastSeq: 5, readSeq: 5 }], [2, { cursor: 9, lastSeq: 9, readSeq: 9 }]]),
     } });
-    // The server lost state (F6): the snapshot pts is lower than mine. Chat 1 moved past my synced_id, chat 2 did not.
+    // The server lost state (F6): the snapshot pts is lower than mine. Chat 1 moved past my last_msg_id, chat 2 did not.
     const heads = [{ convId: 1, lastServerId: 12, readId: 7 }, { convId: 2, lastServerId: 9, readId: 9 }];
     t.answers.push({ ...page([], 30), tooFar: { pts: 30, convs: heads } });
     t.engine.onConnected({ serverTs: 0 });
     await flush();
-    // One transaction: pts as given (snapshot), the heads; the store clears what moved.
-    expect(t.applied).toEqual([{ messages: [], syncedIds: new Map(), pts: 30, snapshot: true, heads }]);
+    // One transaction: pts as given (snapshot), the heads and the chats the engine clears.
+    expect(t.applied).toEqual([{ messages: [], pts: 30, snapshot: true, heads, cleared: [1] }]);
     expect(t.tooFar).toEqual([{ pts: 30, convs: heads, cleared: [1] }]);
     // A fresh queue continues from the snapshot pts, as a new getDifference loop.
     expect(t.resets()).toBe(1);
@@ -565,16 +563,31 @@ describe('engine: getDifference outcomes', () => {
     expect([...t.engine.outbox.keys()]).toEqual(['u1']);
     t.pendingAsks.shift()!(page([upd(31, 1, 13)], 31));
     await flush();
-    expect(t.applied.at(-1)).toMatchObject({ pts: 31, syncedIds: new Map([[1, 13]]) });
+    expect(t.applied.at(-1)).toMatchObject({ pts: 31, messages: [expect.objectContaining({ convId: 1, serverId: 13 })] });
     t.clock.advance(0);
     expect(t.sends()).toEqual(['u1']);
     expect(t.phases.at(-1)).toBe('online');
   });
 
+  it('too far while a gap is open also clears a chat that got a row above the hole, even if its head did not move (D2)', async () => {
+    const t = setup({ initial: { pts: 10, convs: new Map([[1, { cursor: 5, lastSeq: 5, readSeq: 5 }], [2, { cursor: 9, lastSeq: 9, readSeq: 9 }]]) } });
+    t.engine.onConnected({ serverTs: 0 });
+    t.pendingAsks.shift()!(page([], 10));
+    await flush();
+    // pts 11 is missing; 12 (chat 2, server_id 10) is saved above the hole.
+    t.engine.handle({ type: 'msgBatch', updates: [upd(12, 2, 10)] });
+    await flush();
+    const heads = [{ convId: 1, lastServerId: 5, readId: 5 }, { convId: 2, lastServerId: 10, readId: 9 }];
+    t.answers.push({ ...page([], 8), tooFar: { pts: 8, convs: heads } });
+    t.clock.advance(1_000);
+    await flush();
+    expect(t.tooFar).toEqual([{ pts: 8, convs: heads, cleared: [2] }]);
+  });
+
   it('a push that lands while the too_far snapshot saves is not saved by the old queue (its pts cannot climb back)', async () => {
     let release!: () => void;
     const t = setup({
-      initial: { pts: 40, syncedIds: new Map([[1, 5]]), convs: new Map([[1, { cursor: 5, lastSeq: 5, readSeq: 5 }]]) },
+      initial: { pts: 40, convs: new Map([[1, { cursor: 5, lastSeq: 5, readSeq: 5 }]]) },
       apply: (p) => (p.snapshot ? new Promise<void>((resolve) => { release = resolve; }) : Promise.resolve()),
     });
     // F6: the server lost state, so the snapshot pts (30) is below mine (40).
@@ -604,7 +617,7 @@ describe('engine: getDifference outcomes', () => {
     await flush();
     expect(t.phases.at(-1)).toBe('online');
     expect(t.engine.convs.get(1)).toEqual({ cursor: 40, lastSeq: 40, readSeq: 38 });
-    // READ may reach the head the snapshot named: it is this device's synced_id now.
+    // READ may reach the head the snapshot named: it is this chat's last_msg_id now.
     t.engine.markRead(1);
     t.clock.advance(READ_DEBOUNCE_MS);
     expect(t.sent).toContainEqual({ type: 'read', convId: 1, upTo: 40 });
@@ -691,28 +704,34 @@ describe('engine: unread, read and recall in the apply transaction', () => {
     t.pendingAsks.shift()!(page([upd(1, 3, 1), recall, recalledOriginal], 3));
     await flush();
     expect(t.applied[0]!.recalls).toEqual([{ convId: 3, serverId: 1 }, { convId: 3, serverId: 7 }]);
-    // The recall row itself is not a message to draw; it still counts towards synced_id.
+    // The recall row itself is not a message to draw.
     expect(t.applied[0]!.messages.map((m) => m.serverId)).toEqual([1, 7]);
-    expect(t.applied[0]!.syncedIds).toEqual(new Map([[3, 7]]));
   });
 
-  it('READ never goes past the committed synced_id', async () => {
+  it('READ is held while a gap is open, then goes up to last_msg_id once it closes', async () => {
     const t = setup();
     t.engine.onConnected({ serverTs: 0 });
-    // 1 and 2 are saved; 4 arrives across a hole (pts 3 missing), so synced_id stays at 2.
+    // 1 and 2 are saved; 4 arrives across a hole (pts 3 missing): the gap is open.
     t.pendingAsks.shift()!(page([upd(1, 3, 1), upd(2, 3, 2)], 2));
     await flush();
     t.engine.handle({ type: 'msgBatch', updates: [upd(4, 3, 4)] });
     await flush();
-    expect(t.engine.markRead(3)).toBe(2);
+    const before = t.engine.markRead(3);
+    expect(before).toBeLessThan(4);
     t.clock.advance(READ_DEBOUNCE_MS);
-    expect(t.sent.filter((c) => c.type === 'read')).toEqual([{ type: 'read', convId: 3, upTo: 2 }]);
+    expect(t.sent.filter((c) => c.type === 'read')).toEqual([]);
+    // 3 fills the hole: the held read is taken up to last_msg_id 4.
+    t.engine.handle({ type: 'msgBatch', updates: [upd(3, 3, 3)] });
+    await flush();
+    t.clock.advance(READ_DEBOUNCE_MS);
+    expect(t.sent.filter((c) => c.type === 'read')).toEqual([{ type: 'read', convId: 3, upTo: 4 }]);
+    expect(t.engine.convs.get(3)!.readSeq).toBe(4);
   });
 });
 
 describe('engine: READ made offline (C3)', () => {
   it('is sent on the next connect', async () => {
-    const t = setup({ initial: { syncedIds: new Map([[3, 4]]) } });
+    const t = setup({ initial: { convs: new Map([[3, { cursor: 4, lastSeq: 4, readSeq: 0 }]]) } });
     expect(t.engine.markRead(3)).toBe(4);
     expect(t.sent.filter((c) => c.type === 'read')).toEqual([]);
     t.engine.onConnected({ serverTs: 0 });
@@ -721,7 +740,7 @@ describe('engine: READ made offline (C3)', () => {
 });
 
 describe('engine: receipts', () => {
-  it('DELIVERED never above committed synced_id', async () => {
+  it('DELIVERED never above committed last_msg_id, and held while a gap is open', async () => {
     let release!: () => void;
     let hold = false;
     const t = setup({ apply: () => (hold ? new Promise<void>((r) => { release = r; }) : Promise.resolve()) });
@@ -745,9 +764,9 @@ describe('engine: receipts', () => {
     ]);
   });
 
-  it('a too_far snapshot owes DELIVERED up to the head it commits as synced_id, for the chats whose head moved', async () => {
-    const t = setup({ initial: { pts: 40, syncedIds: new Map([[2, 9]]), convs: new Map([[2, { cursor: 9, lastSeq: 9, readSeq: 9 }]]) } });
-    // Chat 1 is new to this device, chat 2 did not move: only chat 1's synced_id rises.
+  it('a too_far snapshot owes DELIVERED up to the head it commits as last_msg_id, for the chats whose head moved', async () => {
+    const t = setup({ initial: { pts: 40, convs: new Map([[2, { cursor: 9, lastSeq: 9, readSeq: 9 }]]) } });
+    // Chat 1 is new to this device, chat 2 did not move: only chat 1's last_msg_id rises.
     const heads = [{ convId: 1, lastServerId: 12, readId: 7 }, { convId: 2, lastServerId: 9, readId: 9 }];
     t.answers.push({ ...page([], 30), tooFar: { pts: 30, convs: heads } });
     t.engine.onConnected({ serverTs: 0 });
@@ -776,7 +795,7 @@ describe('engine: v1 receipts (v1/3)', () => {
   });
 
   it('READ_ACK enters the inbound queue at its pts', async () => {
-    const t = setup({ initial: { pts: 3, syncedIds: new Map([[3, 4]]) } });
+    const t = setup({ initial: { pts: 3, convs: new Map([[3, { cursor: 4, lastSeq: 4, readSeq: 0 }]]) } });
     t.engine.onConnected({ serverTs: 0 });
     t.pendingAsks.shift()!(page([], 3));
     await flush();
@@ -795,7 +814,7 @@ describe('engine: v1 receipts (v1/3)', () => {
   });
 
   it('read update from MSG_BATCH sets my read_id and unread 0, and sends no READ of its own', async () => {
-    const t = setup({ initial: { pts: 3, syncedIds: new Map([[3, 4]]), convs: new Map([[3, { cursor: 4, lastSeq: 4, readSeq: 0 }]]) } });
+    const t = setup({ initial: { pts: 3, convs: new Map([[3, { cursor: 4, lastSeq: 4, readSeq: 0 }]]) } });
     t.engine.onConnected({ serverTs: 0 });
     t.pendingAsks.shift()!(page([], 3));
     await flush();
@@ -842,7 +861,7 @@ describe('engine: clock offset (F3)', () => {
 });
 
 describe('engine: reactions are not in a page (protocol v11)', () => {
-  // A message carries no reactions since v11: the counts come from the react log, so a page is messages, synced_id and pts only.
+  // A message carries no reactions since v11: the counts come from the react log, so a page is messages and pts only.
   const plain = (pts: number, serverId: number): Update => ({
     pts, ptsCount: 1, kind: 'message', convId: 1, serverId, message: msg(1, serverId, 'bob'),
   });

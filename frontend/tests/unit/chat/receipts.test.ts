@@ -11,10 +11,12 @@ function setup(initial: ReceiptRow[] = [], online = true) {
   const sent: Frame[] = [];
   const saved: ReceiptRow[][] = [];
   const changed: number[] = [];
-  const synced = new Map<number, number>();
+  // The chat's committed last_msg_id; `gap.open` is a pts gap (or the first catch-up still running): receipts are held.
+  const last = new Map<number, number>();
+  const gap = { open: false };
   const r = createReceipts({
     send: (f) => sent.push(f),
-    synced: (c) => synced.get(c) ?? 0,
+    limit: (c) => (gap.open ? null : last.get(c) ?? 0),
     save: (rows) => saved.push(rows),
     changed: (c) => changed.push(c),
     schedule: (fn, ms) => { const t = { at: now + ms, fn, live: true }; timers.push(t); return () => { t.live = false; }; },
@@ -31,14 +33,14 @@ function setup(initial: ReceiptRow[] = [], online = true) {
     }
     now = end;
   };
-  return { r, sent, saved, changed, synced, advance };
+  return { r, sent, saved, changed, last, gap, advance };
 }
 const row = (convId: number, userId: string, deliveredId: number, readId: number, readAt: number | null = null): ReceiptRow => ({ convId, userId, deliveredId, readId, readAt });
 
 describe('receipts module: DELIVERED', () => {
-  it('DELIVERED never above committed synced_id', () => {
+  it('DELIVERED never above committed last_msg_id', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     t.r.committed([1]);
     t.advance(DELIVERED_BATCH_MS);
     expect(t.sent).toEqual([{ type: 'delivered', items: [{ convId: 1, upTo: 62 }] }]);
@@ -48,24 +50,25 @@ describe('receipts module: DELIVERED', () => {
 
   it('gap holds DELIVERED until filled, then one DELIVERED', () => {
     const t = setup();
-    // 64 arrived and is drawn, 63 is missing: synced_id stays 62 (F9).
-    t.synced.set(1, 62);
+    // 64 arrived and is saved, 63 is missing: the gap is open, so nothing goes out (F9).
+    t.last.set(1, 64);
+    t.gap.open = true;
     t.r.committed([1]);
+    t.advance(DELIVERED_BATCH_MS * 10);
+    expect(t.sent).toEqual([]);
+    // getDifference fills 63: the gap closes, DELIVERED goes up to last_msg_id 64 once.
+    t.gap.open = false;
+    t.r.released();
     t.advance(DELIVERED_BATCH_MS);
-    expect(t.sent).toEqual([{ type: 'delivered', items: [{ convId: 1, upTo: 62 }] }]);
-    // getDifference fills 63: the commit moves synced_id to 64.
-    t.synced.set(1, 64);
-    t.r.committed([1]);
+    expect(t.sent).toEqual([{ type: 'delivered', items: [{ convId: 1, upTo: 64 }] }]);
+    t.r.released();
     t.advance(DELIVERED_BATCH_MS);
-    expect(t.sent).toEqual([
-      { type: 'delivered', items: [{ convId: 1, upTo: 62 }] },
-      { type: 'delivered', items: [{ convId: 1, upTo: 64 }] },
-    ]);
+    expect(t.sent).toHaveLength(1);
   });
 
-  it('a commit that did not raise synced_id sends nothing', () => {
+  it('a commit that did not raise last_msg_id sends nothing', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     t.r.committed([1]);
     t.advance(DELIVERED_BATCH_MS);
     t.r.committed([1]);
@@ -76,7 +79,7 @@ describe('receipts module: DELIVERED', () => {
   it('one DELIVERED frame for many chats (<= 50, the rest in the next frame)', () => {
     const t = setup();
     const convs = Array.from({ length: DELIVERED_MAX_CHATS + 7 }, (_, i) => i + 1);
-    for (const c of convs) t.synced.set(c, c * 10);
+    for (const c of convs) t.last.set(c, c * 10);
     t.r.committed(convs);
     t.advance(DELIVERED_BATCH_MS);
     expect(t.sent).toHaveLength(2);
@@ -88,10 +91,10 @@ describe('receipts module: DELIVERED', () => {
 
   it('a burst of commits inside the batch window is one frame', () => {
     const t = setup();
-    t.synced.set(1, 5); t.synced.set(2, 8);
+    t.last.set(1, 5); t.last.set(2, 8);
     t.r.committed([1]);
     t.advance(50);
-    t.synced.set(1, 6);
+    t.last.set(1, 6);
     t.r.committed([1, 2]);
     t.advance(DELIVERED_BATCH_MS);
     expect(t.sent).toEqual([{ type: 'delivered', items: [{ convId: 1, upTo: 6 }, { convId: 2, upTo: 8 }] }]);
@@ -99,7 +102,7 @@ describe('receipts module: DELIVERED', () => {
 
   it('DELIVERED for all chats after catch-up, now, without the batch timer', () => {
     const t = setup([row(1, 'me', 4, 4), row(2, 'me', 0, 0)]);
-    t.synced.set(1, 4); t.synced.set(2, 9); t.synced.set(3, 3);
+    t.last.set(1, 4); t.last.set(2, 9); t.last.set(3, 3);
     t.r.committed([3]);
     t.r.caughtUp();
     expect(t.sent).toEqual([{ type: 'delivered', items: [{ convId: 2, upTo: 9 }, { convId: 3, upTo: 3 }] }]);
@@ -109,7 +112,7 @@ describe('receipts module: DELIVERED', () => {
 
   it('DELIVERED owed while offline goes once on online', () => {
     const t = setup([], false);
-    t.synced.set(1, 7);
+    t.last.set(1, 7);
     t.r.committed([1]);
     t.advance(1000);
     expect(t.sent).toEqual([]);
@@ -126,7 +129,7 @@ describe('receipts module: DELIVERED', () => {
 describe('receipts module: READ', () => {
   it('READ debounced 300 ms: 5 markRead -> 1 READ', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     for (let i = 0; i < 5; i++) { t.r.markRead(1); t.advance(10); }
     expect(t.sent).toEqual([]);
     t.advance(READ_DEBOUNCE_MS);
@@ -135,7 +138,7 @@ describe('receipts module: READ', () => {
 
   it('markRead raises my read id at once and returns it; nothing is sent twice for the same id', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     expect(t.r.markRead(1)).toBe(62);
     expect(t.changed).toEqual([1]);
     t.advance(READ_DEBOUNCE_MS);
@@ -145,9 +148,9 @@ describe('receipts module: READ', () => {
     expect(t.saved.flat().filter((x) => x.userId === 'me')).toEqual([row(1, 'me', 62, 62)]);
   });
 
-  it('READ never past synced_id', () => {
+  it('READ never past last_msg_id', () => {
     const t = setup();
-    t.synced.set(1, 62); // 64 is drawn above a hole
+    t.last.set(1, 62);
     t.r.markRead(1);
     t.advance(READ_DEBOUNCE_MS);
     expect(t.sent).toEqual([{ type: 'read', convId: 1, upTo: 62 }]);
@@ -156,9 +159,24 @@ describe('receipts module: READ', () => {
     expect(t.sent).toHaveLength(1);
   });
 
+  it('markRead is held while a gap is open, then READ goes once the gap closes', () => {
+    const t = setup();
+    t.last.set(1, 64); // 64 is saved above a hole at 63
+    t.gap.open = true;
+    expect(t.r.markRead(1)).toBe(0);
+    t.advance(READ_DEBOUNCE_MS * 10);
+    expect(t.sent).toEqual([]);
+    expect(t.saved).toEqual([]);
+    t.gap.open = false;
+    expect(t.r.released()).toEqual([1]);
+    t.advance(READ_DEBOUNCE_MS);
+    expect(t.sent).toEqual([{ type: 'read', convId: 1, upTo: 64 }]);
+    expect(t.r.released()).toEqual([]);
+  });
+
   it('READ offline is owed and sent once on online', () => {
     const t = setup([], false);
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     t.r.markRead(1);
     t.advance(READ_DEBOUNCE_MS * 3);
     expect(t.sent).toEqual([]);
@@ -174,7 +192,7 @@ describe('receipts module: READ', () => {
 
   it('a read implies delivered: no DELIVERED goes for what a READ covered', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     t.r.markRead(1);
     t.r.committed([1]);
     t.advance(DELIVERED_BATCH_MS + READ_DEBOUNCE_MS);
@@ -184,7 +202,7 @@ describe('receipts module: READ', () => {
 
   it('my read from another device: no READ sent, unread 0', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     t.r.myRead(1, 62);
     expect(t.r.markRead(1)).toBe(62);
     t.advance(READ_DEBOUNCE_MS * 2);
@@ -195,7 +213,7 @@ describe('receipts module: READ', () => {
 
   it('my read from another device cancels a READ that was waiting for the debounce', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     t.r.markRead(1);
     t.r.myRead(1, 70);
     t.advance(READ_DEBOUNCE_MS);
@@ -204,7 +222,7 @@ describe('receipts module: READ', () => {
 
   it('READ_ACK keeps the owed READ from being sent again after a reconnect', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     t.r.markRead(1);
     t.advance(READ_DEBOUNCE_MS);
     t.r.readAcked(1, 62);
@@ -216,7 +234,7 @@ describe('receipts module: READ', () => {
 
   it('a READ that was sent but never acked is sent again on reconnect', () => {
     const t = setup();
-    t.synced.set(1, 62);
+    t.last.set(1, 62);
     t.r.markRead(1);
     t.advance(READ_DEBOUNCE_MS);
     t.r.offline();

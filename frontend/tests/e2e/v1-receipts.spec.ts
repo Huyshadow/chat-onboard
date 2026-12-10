@@ -6,8 +6,8 @@ import { fakeServer } from '../helpers/fake-cs';
 import { signInWeb, webOptions } from '../helpers/web-accounts';
 import { launchApp, signInDesktop } from './helpers';
 
-// v1/3 receipts (spec §6.4, F2a, F9, G6, G12): DELIVERED goes up to the committed synced_id in one frame for all chats,
-// READ is debounced 300 ms, never past synced_id, and is also my own `read` update (so my other devices set read_id and
+// v1/3 receipts (spec §6.4, F2a, F9, G6, G12): DELIVERED goes up to the chat's last_msg_id in one frame for all chats,
+// READ is debounced 300 ms, never past last_msg_id; both are held while a pts gap is open. READ is also my own `read` update (so my other devices set read_id and
 // unread 0 without opening the chat). Others' receipts are RECEIPT watermarks saved to conv_receipts and shown per member.
 // Every flow runs on the desktop (Electron chat process + SQLite) and on the web (the page's Worker + IndexedDB).
 //
@@ -154,7 +154,7 @@ for (const platform of ['desktop', 'web'] as const) {
       }
     });
 
-    test('a message is missing at B → no Delivered or Seen on it until it is filled, then one DELIVERED up to the head', async () => {
+    test('a message is missing at B → no Delivered or Seen on it until it is filled, then one DELIVERED or READ up to the head', async () => {
       test.setTimeout(120_000);
       const s = await stack(new Map([[1, range(1, 2, (n) => `msg ${n}`, 'alice')]]));
       try {
@@ -176,20 +176,57 @@ for (const platform of ['desktop', 'web'] as const) {
         // 4 shows at once; 3 is a hole until getDifference fetches it.
         await expect(message(bob.page, 'after')).toHaveCount(1);
         await expect(message(bob.page, 'lost')).toHaveCount(0);
-        // synced_id is held at 2 by the hole: alice's last message says Sent, not Delivered.
+        // The gap is open at bob: alice's last message says Sent, not Delivered.
         await expect(tick(alice.page, 'after')).toHaveAttribute('data-receipt', 'Sent');
+        // Held, not capped: while the gap is open bob sends no DELIVERED or READ at all.
+        const framesAtPush = s.fake.received.length;
+        await wait(300);
+        expect(s.fake.received.slice(framesAtPush).filter((f) => f.user === 'bob' && (f.type === FrameType.Delivered || f.type === FrameType.Read))).toEqual([]);
 
         await expect(message(bob.page, 'lost')).toHaveCount(1, { timeout: 10_000 });
-        // The fill commits 3–4: one DELIVERED up to 4 (the frame carries every owed chat), and alice sees it.
-        await expect.poll(() => delivered(s, 'bob', 1).filter((n) => n === 4).length, { timeout: 5_000 }).toBe(1);
+        // The fill closes the gap: one receipt up to 4, and alice sees it. Bob's chat is open, so his held READ goes and
+        // covers DELIVERED (a read implies delivered); with the chat closed it would be one DELIVERED.
+        const upTo4 = () => [...delivered(s, 'bob', 1), ...reads(s, 'bob')].filter((n) => n === 4).length;
+        await expect.poll(upTo4, { timeout: 5_000 }).toBe(1);
         await expect(tick(alice.page, 'after')).toHaveAttribute('data-receipt', /^(Delivered|Seen)$/, { timeout: 5_000 });
         await wait(1_000);
-        expect(delivered(s, 'bob', 1).filter((n) => n === 4)).toHaveLength(1);
+        expect(upTo4()).toBe(1);
         // Ordered on the wire: bob said nothing about 3 or 4 (DELIVERED or READ) until his getDifference had brought 3.
         const pastTheHole = s.fake.received.filter((f) => f.user === 'bob' && (f.type === FrameType.Delivered || f.type === FrameType.Read)
           && ((f.payload.items as { up_to: number }[] | undefined) ?? [f.payload as { up_to: number }]).some((i) => i.up_to >= 3));
         expect(pastTheHole.length).toBeGreaterThan(0);
         for (const f of pastTheHole) expect(f.asks, 'a getDifference came before it').toBeGreaterThan(asksAtPush);
+      } finally {
+        await s.dispose();
+      }
+    });
+
+    test('B has the chat open across a gap → READ is held, then one READ up to the head and A sees Seen', async () => {
+      test.setTimeout(120_000);
+      const s = await stack(new Map([[1, range(1, 2, (n) => `open ${n}`, 'alice')]]));
+      try {
+        const alice = await s.open(platform, 'alice', true);
+        const bob = await s.open(platform, 'bob', true);
+        await expect(message(bob.page, 'open 2')).toHaveCount(1);
+        await expect.poll(() => reads(s, 'bob').at(-1) ?? 0, { timeout: 10_000 }).toBe(2);
+        await wait(1_000);
+
+        s.fake.failNext.add('difference');
+        s.fake.dropNextBatch('bob');
+        s.fake.push(1, 3, 'gap lost');
+        s.fake.push(1, 4, 'gap after');
+        // 4 is drawn in bob's open chat above the hole; nothing is read past 2 while 3 is missing.
+        await expect(message(bob.page, 'gap after')).toHaveCount(1);
+        await expect(message(bob.page, 'gap lost')).toHaveCount(0);
+        expect(reads(s, 'bob').filter((n) => n > 2)).toEqual([]);
+        await expect(tick(alice.page, 'gap after')).not.toHaveAttribute('data-receipt', 'Seen');
+
+        // The fill closes the gap: the held READ goes once, up to 4, and alice sees Seen.
+        await expect(message(bob.page, 'gap lost')).toHaveCount(1, { timeout: 10_000 });
+        await expect.poll(() => reads(s, 'bob').filter((n) => n > 2), { timeout: 5_000 }).toEqual([4]);
+        await expect(tick(alice.page, 'gap after')).toHaveAttribute('data-receipt', 'Seen', { timeout: 5_000 });
+        await wait(1_000);
+        expect(reads(s, 'bob').filter((n) => n > 2)).toEqual([4]);
       } finally {
         await s.dispose();
       }

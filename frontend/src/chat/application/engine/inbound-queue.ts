@@ -18,10 +18,10 @@ export type Check = 'dup' | 'next' | 'gap';
 
 export interface InboundQueueDeps {
   /**
-   * Draws and saves `updates` with `newPts` and the raised `synced_id`s in ONE transaction. False (or a rejection) means
-   * the save failed and none of it is stored.
+   * Draws and saves `updates` with `newPts` in ONE transaction. An update above `newPts` sits above a hole. False (or a
+   * rejection) means the save failed and none of it is stored.
    */
-  apply(updates: Update[], newPts: number, syncedIds: Map<number, number>): Promise<boolean>;
+  apply(updates: Update[], newPts: number): Promise<boolean>;
   /** One fetch per call; the caller hands the page to difference() or calls differenceFailed(). The queue follows `more` itself. */
   getDifference(pts: number): void;
   schedule(fn: () => void, ms: number): () => void;
@@ -29,11 +29,15 @@ export interface InboundQueueDeps {
   random?: () => number;
   /** A getDifference loop ended with `more: false`, no open hole and no follow-up owed (spec D3 catch-up gate). */
   onCaughtUp?(): void;
+  /** Every saved update is at or below pts again: the rows saved above a hole have nothing missing below them now. */
+  onGapClosed?(): void;
 }
 
 export interface InboundQueue {
   /** The committed pts: the last one whose save succeeded. */
   readonly pts: number;
+  /** A saved update sits above a hole (pts held): DELIVERED and READ wait (F9). */
+  readonly gapOpen: boolean;
   /** Resolves true once the updates are saved (or were already), false when their save failed (a retry is scheduled). */
   push(updates: Update[]): Promise<boolean>;
   difference(page: { updates: Update[]; pts: number; more: boolean }): Promise<void>;
@@ -50,9 +54,6 @@ type RetryReason = 'network' | 'server' | 'save';
 /** A second failure during a wait keeps the stricter reason. */
 const RETRY_RANK: Record<RetryReason, number> = { network: 0, server: 1, save: 2 };
 
-/** Kinds that add a row to the conversation, so their server_id counts towards `synced_id`. */
-const ROW_KINDS = new Set(['message', 'recall']);
-
 /** Already have it, next in line, or a hole before it (spec §6.3). */
 export function check(pts: number, update: Update): Check {
   const start = update.pts - update.ptsCount;
@@ -62,7 +63,7 @@ export function check(pts: number, update: Update): Check {
 /**
  * The client's inbound pts state machine (spec §6.3, F4). Pages are applied one at a time, in arrival order.
  *
- * - A gap update is applied (drawn and saved) at once, but pts and `synced_id` stay below the hole. It waits in
+ * - A gap update is applied (drawn and saved) at once, but pts stays below the hole and `gapOpen` holds until it fills. It waits in
  *   `ahead`, keyed by the pts it starts after, and is passed once the hole fills.
  * - Each hole gets its own 500 ms timer from the moment it was first seen, so the timer follows the lowest open hole.
  * - On a failed save pts rewinds to `committedPts`, `ahead` is dropped and getDifference runs again with backoff.
@@ -71,6 +72,8 @@ export function check(pts: number, update: Update): Check {
  */
 export function createInboundQueue(deps: InboundQueueDeps, pts: number): InboundQueue {
   let committedPts = pts;
+  // The highest pts saved, ahead or not. Above committedPts: rows sit above a hole, even once `ahead` is dropped.
+  let savedTop = pts;
   const ahead = new Map<number, Update>();
   // Keyed by the start of the ahead update that revealed the hole below it; it fires only if pts is still below that.
   const holeTimers = new Map<number, () => void>();
@@ -144,12 +147,6 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
     }, GAP_MS));
   }
 
-  function raise(syncedIds: Map<number, number>, update: Update) {
-    const serverId = update.message?.serverId ?? update.serverId;
-    if (!ROW_KINDS.has(update.kind) || serverId === undefined) return;
-    syncedIds.set(update.convId, Math.max(syncedIds.get(update.convId) ?? 0, serverId));
-  }
-
   /** Saves the new updates of one page. `floor` is a getDifference page's pts: nothing below it is missing. */
   async function take(updates: Update[], floor: number): Promise<boolean> {
     const pending = new Map(ahead);
@@ -168,21 +165,17 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
       knownTop = Math.max(knownTop, update.pts);
     }
 
-    // pts only moves across contiguous updates, so `synced_id` never passes a hole (F9).
+    // pts only moves across contiguous updates, so it never passes a hole (F9).
     let pendingPts = Math.max(committedPts, floor);
-    const syncedIds = new Map<number, number>();
-    for (const [start, update] of pending) {
-      if (update.pts <= pendingPts) { raise(syncedIds, update); pending.delete(start); }
-    }
+    for (const [start, update] of pending) if (update.pts <= pendingPts) pending.delete(start);
     for (let next = pending.get(pendingPts); next; next = pending.get(pendingPts)) {
       pending.delete(pendingPts);
-      raise(syncedIds, next);
       pendingPts = next.pts;
     }
-    if (fresh.length === 0 && pendingPts === committedPts && syncedIds.size === 0) return true;
+    if (fresh.length === 0 && pendingPts === committedPts) return true;
 
     let saved = false;
-    try { saved = await deps.apply(fresh, pendingPts, syncedIds); }
+    try { saved = await deps.apply(fresh, pendingPts); }
     catch { /* A rejected save is a failed save. */ }
     ahead.clear();
     if (!saved) {
@@ -191,7 +184,11 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
       return false;
     }
     attempt = 0;
+    const wasOpen = savedTop > committedPts;
     committedPts = pendingPts;
+    for (const update of fresh) savedTop = Math.max(savedTop, update.pts);
+    savedTop = Math.max(savedTop, committedPts);
+    if (wasOpen && savedTop === committedPts) deps.onGapClosed?.();
     for (const [start, update] of pending) ahead.set(start, update);
     for (const [start, cancel] of holeTimers) {
       if (start <= committedPts) { cancel(); holeTimers.delete(start); }
@@ -221,6 +218,7 @@ export function createInboundQueue(deps: InboundQueueDeps, pts: number): Inbound
 
   return {
     get pts() { return committedPts; },
+    get gapOpen() { return savedTop > committedPts; },
 
     push(updates) {
       return serial(async () => {

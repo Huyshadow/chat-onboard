@@ -132,12 +132,12 @@ describe('chat database queries', () => {
     const page = db.messages('me', { convId: 1, limit: 10 });
     expect(page.messages.map((m) => m.seq ?? m.clientMsgId)).toEqual([1, 2, '99', '1700000000100', '1700000000200', '1700000000300']);
     // Sent later: it moves up among the sent rows by its server_id (an attachment sent after the texts gets a later one, G4).
-    db.applyUpdates({ messages: [msg(1, 3, { sender: '', senderDeviceId: '', clientMsgId: '1700000000100', body: '1700000000100' })], syncedIds: new Map([[1, 3]]), pts: 3 });
+    db.applyUpdates({ messages: [msg(1, 3, { sender: '', senderDeviceId: '', clientMsgId: '1700000000100', body: '1700000000100' })], pts: 3 });
     expect(db.messages('me', { convId: 1, limit: 10 }).messages.map((m) => m.seq ?? m.clientMsgId)).toEqual([1, 2, 3, '99', '1700000000200', '1700000000300']);
   });
 
   it('a stored page says more is older on the server until history reaches the start (G7)', () => {
-    db.applyUpdates({ messages: [msg(1, 40), msg(1, 41)], syncedIds: new Map([[1, 41]]), pts: 2 });
+    db.applyUpdates({ messages: [msg(1, 40), msg(1, 41)], pts: 2 });
     expect(db.messages('me', { convId: 1, limit: 50 }).hasMore).toBe(true);
     db.saveHistory(1, [msg(1, 39)], 0);
     expect(db.messages('me', { convId: 1, limit: 50 })).toMatchObject({ hasMore: false });

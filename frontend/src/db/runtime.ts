@@ -95,13 +95,13 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         database.saveState(req as ChatSnapshot);
         return { saved: true };
       case 'dal:applyUpdates': {
-        const { messages, syncedIds, pts, snapshot, readIds, recalls, heads } = req as {
-          messages: StoredMessage[]; syncedIds: [number, number][]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
-          heads?: SyncPage['heads'];
+        const { messages, pts, snapshot, readIds, recalls, heads, cleared } = req as {
+          messages: StoredMessage[]; pts: number; snapshot?: boolean; readIds?: [number, number][]; recalls?: { convId: number; serverId: number }[];
+          heads?: SyncPage['heads']; cleared?: number[];
         };
         const page: SyncPage = {
-          messages, syncedIds: new Map(syncedIds), pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }),
-          ...(heads && { heads }),
+          messages, pts, ...(snapshot ? { snapshot } : {}), ...(readIds && { readIds: new Map(readIds) }), ...(recalls && { recalls }),
+          ...(heads && { heads }), ...(cleared && { cleared }),
         };
         try {
           database.applyUpdates(page);
@@ -112,7 +112,7 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         }
         return { saved: true };
       }
-      case 'dal:syncState': return { pts: database.loadPts(), serverOffset: database.loadServerOffset(), syncedIds: [...database.loadSyncedIds()] };
+      case 'dal:syncState': return { pts: database.loadPts(), serverOffset: database.loadServerOffset() };
       case 'dal:saveServerOffset':
         database.saveServerOffset((req as { offsetMs: number }).offsetMs);
         return { saved: true };

@@ -24,7 +24,8 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
   };
   const state = () => ({
     messages: peek<{ conv_id: number; server_id: number }>('SELECT conv_id, server_id FROM messages ORDER BY conv_id, server_id').map((r) => [r.conv_id, r.server_id]),
-    synced: peek<{ conv_id: number; synced_id: number }>('SELECT conv_id, synced_id FROM conv_state ORDER BY conv_id').map((r) => [r.conv_id, r.synced_id]),
+    // The chat's last_msg_id (the view head): DELIVERED and READ go up to it once no pts gap is open.
+    head: peek<{ conv_id: number; last_seq: number }>('SELECT conv_id, last_seq FROM conv_state ORDER BY conv_id').map((r) => [r.conv_id, r.last_seq]),
     pts: peek<{ pts: number }>('SELECT pts FROM account_store').map((r) => r.pts),
   });
 
@@ -34,46 +35,46 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('a new file starts at pts 0, server offset 0 and no synced ids', () => {
+  it('a new file starts at pts 0, server offset 0, no chats and no synced_id column', () => {
     const db = open();
     try {
       expect(db.loadPts()).toBe(0);
       expect(db.loadServerOffset()).toBe(0);
-      expect(db.loadSyncedIds()).toEqual(new Map());
+      expect(state().head).toEqual([]);
+      expect(peek<{ name: string }>("SELECT name FROM pragma_table_info('conv_state')").map((r) => r.name)).not.toContain('synced_id');
     } finally { db.close(); }
   });
 
-  it('applyUpdates writes msgs, synced_id and pts in one tx', () => {
+  it('applyUpdates writes msgs, the view head and pts in one tx', () => {
     const db = open();
     try {
-      db.applyUpdates({ messages: [msg(1, 1), msg(1, 2), msg(2, 1)], syncedIds: new Map([[1, 2], [2, 1]]), pts: 7 });
+      db.applyUpdates({ messages: [msg(1, 1), msg(1, 2), msg(2, 1)], pts: 7 });
       expect(db.loadPts()).toBe(7);
-      expect(db.loadSyncedIds()).toEqual(new Map([[1, 2], [2, 1]]));
+      expect(state().head).toEqual([[1, 2], [2, 1]]);
       expect(state().messages).toEqual([[1, 1], [1, 2], [2, 1]]);
       expect(peek('SELECT user_id, device_id FROM account_store')).toEqual([{ user_id: 'alice', device_id: 'dev-1' }]);
     } finally { db.close(); }
     const again = open();
     try {
       expect(again.loadPts()).toBe(7);
-      expect(again.loadSyncedIds()).toEqual(new Map([[1, 2], [2, 1]]));
+      expect(again.load().convs.map((c) => [c.convId, c.lastSeq])).toEqual([[1, 2], [2, 1]]);
     } finally { again.close(); }
   });
 
-  it('applyUpdates: a throw inside the tx leaves messages, synced_id and pts as they were', () => {
+  it('applyUpdates: a throw inside the tx leaves messages, the view head and pts as they were', () => {
     const db = open();
     try {
-      db.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 3 });
+      db.applyUpdates({ messages: [msg(1, 1)], pts: 3 });
       const before = state();
       // The last message cannot be sealed, so the throw comes after every other write of the page.
       const poisoned = { ...msg(1, 3), body: Symbol('not a string') } as unknown as StoredMessage;
-      expect(() => db.applyUpdates({ messages: [msg(1, 2), poisoned], syncedIds: new Map([[1, 2], [2, 9]]), pts: 9 })).toThrow();
+      expect(() => db.applyUpdates({ messages: [msg(1, 2), poisoned], pts: 9 })).toThrow();
       expect(state()).toEqual(before);
-      expect(before).toEqual({ messages: [[1, 1]], synced: [[1, 1]], pts: [3] });
+      expect(before).toEqual({ messages: [[1, 1]], head: [[1, 1]], pts: [3] });
       expect(db.loadPts()).toBe(3);
-      expect(db.loadSyncedIds()).toEqual(new Map([[1, 1]]));
       // The database is still usable and the same page applies once the bad row is gone.
-      db.applyUpdates({ messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 9 });
-      expect(state()).toEqual({ messages: [[1, 1], [1, 2]], synced: [[1, 2]], pts: [9] });
+      db.applyUpdates({ messages: [msg(1, 2)], pts: 9 });
+      expect(state()).toEqual({ messages: [[1, 1], [1, 2]], head: [[1, 2]], pts: [9] });
     } finally { db.close(); }
   });
 
@@ -81,7 +82,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
     const db = open();
     try {
       const row = (seq: number, m: number, user: string, amount: unknown = 1) => ({ seq, msg: m, user, key: 'heart', op: 'add' as const, amount: amount as number, at: '2026-12-03T10:00:00Z' });
-      db.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 3 });
+      db.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], pts: 3 });
       db.reactions.applyReactLog(1, [row(1, 1, 'alice')], 1);
       // The first row is valid; the second cannot be stored. Rows are checked before anything is written.
       expect(() => db.reactions.applyReactLog(1, [row(2, 1, 'alice'), row(3, 2, 'bob', Symbol('x'))], 3)).toThrow();
@@ -93,13 +94,13 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
     } finally { db.close(); }
   });
 
-  it('pts and synced_id never go backwards, and a message that is already stored is kept as it was', () => {
+  it('pts and the view head never go backwards, and a message that is already stored is kept as it was', () => {
     const db = open();
     try {
-      db.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 5]]), pts: 10 });
-      db.applyUpdates({ messages: [{ ...msg(1, 1), body: 'second copy' }], syncedIds: new Map([[1, 2]]), pts: 4 });
+      db.applyUpdates({ messages: [msg(1, 1)], pts: 10 });
+      db.applyUpdates({ messages: [{ ...msg(1, 1), body: 'second copy' }], pts: 4 });
       expect(db.loadPts()).toBe(10);
-      expect(db.loadSyncedIds()).toEqual(new Map([[1, 5]]));
+      expect(state().head).toEqual([[1, 1]]);
       expect(db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } })).toBe(0);
     } finally { db.close(); }
   });
@@ -108,9 +109,9 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
     const db = open();
     try {
       db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 4, readSeq: 2 } });
-      db.applyUpdates({ messages: [], syncedIds: new Map([[1, 4]]), pts: 1 });
+      db.applyUpdates({ messages: [], pts: 1 });
       expect(db.load().convs).toEqual([{ convId: 1, cursor: 1, lastSeq: 4, readSeq: 2 }]);
-      expect(db.loadSyncedIds()).toEqual(new Map([[1, 4]]));
+      expect(state().head).toEqual([[1, 4]]);
     } finally { db.close(); }
   });
 
@@ -119,7 +120,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
     try {
       db.saveServerOffset(-1250);
       expect(db.loadServerOffset()).toBe(-1250);
-      db.applyUpdates({ messages: [], syncedIds: new Map(), pts: 5 });
+      db.applyUpdates({ messages: [], pts: 5 });
       expect(db.loadServerOffset()).toBe(-1250);
       expect(db.loadPts()).toBe(5);
       db.saveServerOffset(40);
@@ -147,7 +148,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
     const db = open();
     try {
       db.appendPage({ convId: 1, messages: [msg(1, 1)], meta: { convId: 1, cursor: 1, lastSeq: 1, readSeq: 0 } });
-      db.applyUpdates({ messages: [msg(1, 2), msg(2, 1)], syncedIds: new Map([[1, 2], [2, 1]]), pts: 12 });
+      db.applyUpdates({ messages: [msg(1, 2), msg(2, 1)], pts: 12 });
       db.saveReceipts([{ convId: 1, userId: 'bob', deliveredId: 2, readId: 1, readAt: 5 }]);
       db.saveServerOffset(77);
       db.saveDraft(1, 'keep me');
@@ -156,7 +157,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
       expect(peek("SELECT COUNT(*) AS n FROM messages WHERE status = 'sent'")).toEqual([{ n: 0 }]);
       expect(peek('SELECT COUNT(*) AS n FROM conv_state')).toEqual([{ n: 0 }]);
       expect(peek('SELECT COUNT(*) AS n FROM conv_receipts')).toEqual([{ n: 0 }]);
-      expect(db.loadSyncedIds()).toEqual(new Map());
+      expect(state().head).toEqual([]);
       expect(db.loadUnsent()).toEqual([{ clientMsgId: '101', convId: 1, body: 'unsent', ts: 1, status: 'pending', attempts: 0 }]);
       expect(db.maxClientMsgId()).toBe('101');
       expect(db.loadDraft(1)).toEqual({ text: 'keep me' });
@@ -170,7 +171,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
   it('a clear is one tx: when it fails nothing is deleted', () => {
     const db = open();
     try {
-      db.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 2 });
+      db.applyUpdates({ messages: [msg(1, 1)], pts: 2 });
     } finally { db.close(); }
     const raw = new DatabaseSync(file);
     // conv_receipts cannot be deleted from, so the clear fails after messages and conv_state were emptied.
@@ -181,7 +182,7 @@ describe('client DB v7 sync state (account_store, conv_state, conv_receipts)', (
     try {
       expect(() => again.clearCacheKeepUnsent()).toThrow();
       expect(state().messages).toEqual([[1, 1]]);
-      expect(state().synced).toEqual([[1, 1]]);
+      expect(state().head).toEqual([[1, 1]]);
     } finally { again.close(); }
   });
 });

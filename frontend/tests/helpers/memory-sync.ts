@@ -7,10 +7,9 @@ import type { ReceiptRow, StoredMessage, SyncPage } from '../../src/shared/domai
 export function memorySync(initial: { pts?: number } = {}) {
   let pts = initial.pts ?? 0;
   let offset = 0;
-  const synced = new Map<number, number>();
   const receipts: ReceiptRow[] = [];
   const pages: SyncPage[] = [];
-  // history_from per conversation and every history page saved (G7: only these, never pts or synced_id).
+  // history_from per conversation and every history page saved (G7: only these, never pts).
   const history = new Map<number, number | null>();
   const historyPages: { convId: number; messages: StoredMessage[]; historyFrom: number }[] = [];
   const sync: SyncStorage & { pages: SyncPage[]; history: Map<number, number | null>; historyPages: typeof historyPages } = {
@@ -20,12 +19,7 @@ export function memorySync(initial: { pts?: number } = {}) {
     async applyUpdates(page) {
       pages.push(page);
       pts = page.snapshot ? page.pts : Math.max(pts, page.pts);
-      for (const [c, s] of page.syncedIds) synced.set(c, Math.max(synced.get(c) ?? 0, s));
-      for (const h of page.heads ?? []) {
-        if (h.lastServerId <= (synced.get(h.convId) ?? 0)) continue;
-        synced.set(h.convId, h.lastServerId);
-        history.set(h.convId, null);
-      }
+      for (const convId of page.cleared ?? []) history.set(convId, null);
     },
     loadHistoryFrom: async (convId) => history.get(convId) ?? null,
     async saveHistory(convId, messages, historyFrom) {
@@ -36,10 +30,9 @@ export function memorySync(initial: { pts?: number } = {}) {
     loadPts: async () => pts,
     loadServerOffset: async () => offset,
     saveServerOffset: async (ms) => { offset = ms; },
-    loadSyncedIds: async () => new Map(synced),
     saveReceipts: async (rows) => { receipts.push(...rows); },
     loadReceipts: async () => [...receipts],
-    clearCacheKeepUnsent: async () => { synced.clear(); },
+    clearCacheKeepUnsent: async () => { history.clear(); },
   };
   return sync;
 }

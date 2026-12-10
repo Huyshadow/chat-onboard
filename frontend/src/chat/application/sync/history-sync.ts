@@ -51,7 +51,7 @@ export const PREFETCH_PARALLEL = 2;
 
 /**
  * History paging (spec G7, F8, §11 D2). Pages of 50 come from the server and are saved with their history_from (the
- * oldest server_id loaded, or 0 once a short page shows nothing older is left). History never moves synced_id or pts:
+ * oldest server_id loaded, or 0 once a short page shows nothing older is left). History never moves pts:
  * those belong to getDifference. One request per conversation at a time.
  */
 export function createHistorySync(deps: HistorySyncDeps): HistorySync {

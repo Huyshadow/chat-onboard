@@ -37,18 +37,17 @@ export interface ChatDatabase {
   saveDraft(convId: number, text: string): { saved: true };
   clearDrafts(): void;
   /**
-   * v1 ERD: messages, `synced_id` and `pts` in ONE transaction; none changes if any write throws. Reactions are not in it:
+   * v1 ERD: messages and `pts` in ONE transaction; none changes if any write throws. Reactions are not in it:
    * they come from the react log (`reactions.applyReactLog`).
    */
   applyUpdates(page: SyncPage): void;
   /** conv_state.history_from: null when no history was loaded, 0 when nothing older is left on the server. */
   loadHistoryFrom(convId: number): number | null;
-  /** One history page (G7): rows, history_from, the view head and unread in one transaction; never synced_id or pts. */
+  /** One history page (G7): rows, history_from, the view head and unread in one transaction; never pts. */
   saveHistory(convId: number, messages: StoredMessage[], historyFrom: number): void;
   loadPts(): number;
   loadServerOffset(): number;
   saveServerOffset(offsetMs: number): void;
-  loadSyncedIds(): Map<number, number>;
   saveReceipts(rows: ReceiptRow[]): void;
   loadReceipts(): ReceiptRow[];
   /** F9: deletes every sent row, conv_state, conv_receipts and the reaction rows; keeps my unsent rows, drafts and the account row. */
@@ -201,20 +200,19 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   );
   // My read id is my own conv_receipts row (v9): there is no read_seq column any more.
   const selectMyRead = db.prepare('SELECT read_id FROM conv_receipts WHERE conv_id = ? AND user_id = ?');
-  // too_far (D2): a conversation whose head moved past my synced_id loses its sent rows and their reactions.
-  const selectSyncedOf = db.prepare('SELECT synced_id FROM conv_state WHERE conv_id = ?');
+  // too_far (D2): a conversation the engine names in `cleared` loses its sent rows and their reactions.
   // A head with no messages (a chat made, nothing said yet) is still a chat of mine, so its row exists whatever its head.
   const ensureConv = db.prepare('INSERT OR IGNORE INTO conv_state (conv_id) VALUES (?)');
   const deleteMessagesOf = db.prepare("DELETE FROM messages WHERE conv_id = ? AND status = 'sent'");
   const deleteReactsOf = db.prepare('DELETE FROM message_reacts WHERE conv_id = ?');
   const resetToHead = db.prepare(
-    `INSERT INTO conv_state (conv_id, synced_id, history_from, cursor, last_seq) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
-       synced_id = MAX(synced_id, excluded.synced_id), history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq,
+    `INSERT INTO conv_state (conv_id, history_from, cursor, last_seq) VALUES (?, NULL, ?, ?) ON CONFLICT (conv_id) DO UPDATE SET
+       history_from = NULL, cursor = excluded.cursor, last_seq = excluded.last_seq,
        react_last_seq = 0`,
   );
   // The log wrote who rows (other members' taps) for a message before it was stored; only my own messages keep them.
   const dropWho = db.prepare("DELETE FROM message_reacts WHERE conv_id = ? AND server_id = ? AND user_id NOT IN ('', ?)");
-  // History (G7) only lowers history_from (0: nothing older is left); it never touches synced_id or pts.
+  // History (G7) only lowers history_from (0: nothing older is left); it never touches pts.
   const lowerHistoryFrom = db.prepare(
     `INSERT INTO conv_state (conv_id, history_from) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET
        history_from = CASE WHEN history_from IS NULL THEN excluded.history_from ELSE MIN(history_from, excluded.history_from) END`,
@@ -241,10 +239,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     'INSERT INTO account_store (user_id, device_id, pts, writer_epoch) VALUES (?, ?, 0, 1) ON CONFLICT (user_id) DO UPDATE SET writer_epoch = writer_epoch + 1 RETURNING writer_epoch',
   );
   let writerEpoch: number | undefined;
-  const raiseSynced = db.prepare(
-    'INSERT INTO conv_state (conv_id, synced_id) VALUES (?, ?) ON CONFLICT (conv_id) DO UPDATE SET synced_id = MAX(synced_id, excluded.synced_id)',
-  );
-  const selectSynced = db.prepare('SELECT conv_id, synced_id FROM conv_state WHERE synced_id > 0 ORDER BY conv_id LIMIT ?');
   const upsertReceipt = db.prepare(
     `INSERT INTO conv_receipts (conv_id, user_id, delivered_id, read_id, read_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (conv_id, user_id) DO UPDATE SET
@@ -377,15 +371,14 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
     upsertReceipt.run(r.convId, r.userId, Math.max(r.deliveredId, r.readId), r.readId, r.readAt);
   }
 
-  /** too_far (D2): clears only the conversations whose head moved past my synced_id; my read id for all of them. */
-  function takeHeads(heads: NonNullable<SyncPage['heads']>, touched: Set<number>): void {
+  /** too_far (D2): clears only the conversations in `cleared` (the engine's call); my read id for all of them. */
+  function takeHeads(heads: NonNullable<SyncPage['heads']>, cleared: ReadonlySet<number>, touched: Set<number>): void {
     for (const h of heads) {
       ensureConv.run(h.convId);
-      const synced = (selectSyncedOf.get(h.convId) as { synced_id: number } | undefined)?.synced_id ?? 0;
-      if (h.lastServerId > synced) {
+      if (cleared.has(h.convId)) {
         deleteMessagesOf.run(h.convId);
         deleteReactsOf.run(h.convId);
-        resetToHead.run(h.convId, h.lastServerId, h.lastServerId, h.lastServerId);
+        resetToHead.run(h.convId, h.lastServerId, h.lastServerId);
       }
       putReceipt({ convId: h.convId, userId: account.userId, deliveredId: h.readId, readId: h.readId, readAt: null });
       touched.add(h.convId);
@@ -393,12 +386,11 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   }
 
   function applyUpdates(page: SyncPage): void {
-    // pts and synced_id go first: a throw from any later write must roll all of it back, and the tests rely on that order.
+    // pts goes first: a throw from any later write must roll all of it back, and the tests rely on that order.
     return transaction(() => {
       (page.snapshot ? setPts : upsertPts).run(account.userId, account.deviceId, page.pts);
       const touched = new Set<number>();
-      if (page.snapshot && page.heads) takeHeads(page.heads, touched);
-      for (const [convId, syncedId] of page.syncedIds) raiseSynced.run(convId, syncedId);
+      if (page.snapshot && page.heads) takeHeads(page.heads, new Set(page.cleared ?? []), touched);
       for (const m of page.messages) {
         storeMessage(m);
         raiseHead.run(m.convId, m.serverId, m.serverId);
@@ -435,7 +427,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
         top = Math.max(top, m.serverId);
       }
       lowerHistoryFrom.run(convId, historyFrom);
-      // The view head covers what history brought, so the rows are listed; synced_id stays where getDifference left it.
+      // The view head covers what history brought, so the rows are listed; pts stays where getDifference left it.
       if (top > 0) raiseHead.run(convId, top, top);
       recount(convId);
     });
@@ -500,10 +492,6 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
 
     saveServerOffset(offsetMs) {
       transaction(() => upsertOffset.run(account.userId, account.deviceId, offsetMs));
-    },
-
-    loadSyncedIds() {
-      return new Map((selectSynced.all(MAX_DAL_CONVS) as { conv_id: number; synced_id: number }[]).map((r) => [r.conv_id, r.synced_id]));
     },
 
     saveReceipts(rows) {

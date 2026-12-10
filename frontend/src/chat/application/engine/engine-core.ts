@@ -32,8 +32,8 @@ export function createEngineCore(deps: ChatEngineDeps, initial?: ChatEngineState
   };
   const convs = copyConvs(initial?.convs ?? new Map());
   const outbox = copyOutbox(initial?.outbox ?? new Map());
-  // Committed synced_id per conversation: DELIVERED and READ never pass it (§6.4, F9).
-  const syncedIds = new Map(initial?.syncedIds ?? []);
+  // Chats that got a row above a pts hole since the gap opened: a too_far snapshot clears them (D2). Emptied when it closes.
+  const aboveGap = new Set<number>();
   // Crash-recovered unsent rows (D3): they wait until a getDifference loop ends caught up.
   const recovered = new Set([...outbox.values()].filter((e) => e.state !== 'failed').map((e) => e.clientMsgId));
   // ACKed rows whose own update is on its way through the inbound queue: they stay in the outbox (so the bubble does
@@ -49,8 +49,8 @@ export function createEngineCore(deps: ChatEngineDeps, initial?: ChatEngineState
   // Text messages whose outbox save failed (proposal cases 1 and 3): kept in memory and still sent, until a later
   // save that succeeds writes them (every save writes the whole outbox) or the ACK takes them out.
   const undurable = new Set<string>();
-  // ACKed rows with their server_id: one whose own save failed leaves the outbox once synced_id passes it (a too_far
-  // snapshot jumps past it, so no later update brings it back).
+  // ACKed rows with their server_id: one whose own save failed leaves the outbox once the chat's last_msg_id passes it
+  // with no gap open (a too_far snapshot jumps past it, so no later update brings it back).
   const ackedAt = new Map<string, { convId: number; serverId: number }>();
   const hashSaves = new Map<string, { sha256: string; promise: Promise<boolean> }>();
   const unstampedAcks = new Map<string, Update>();
@@ -66,14 +66,14 @@ export function createEngineCore(deps: ChatEngineDeps, initial?: ChatEngineState
   // Receipts (§6.4): DELIVERED, READ and the others' receipts. The module owns the rules; the engine feeds it commits.
   const receipts = createReceipts({
     send: (f) => { if (f.type === 'delivered') deps.send({ type: 'delivered', items: f.items }); else deps.send({ type: 'read', convId: f.convId, upTo: f.upTo }); },
-    synced: (convId) => syncedIds.get(convId) ?? 0,
+    limit: (convId) => held() ? null : convs.get(convId)?.lastSeq ?? 0,
     save: (rows) => { void deps.saveReceipts?.(rows).catch(() => undefined); },
     changed: (convId) => { if (isCurrent()) deps.changed(convId); },
     schedule,
   }, deps.user, initial?.receipts ?? []);
-  // Chats where a stored message from someone else sits above synced_id (a hole below it): DELIVERED waits for the fill.
-  const waitingDelivered = new Map<number, number>();
   const isCurrent = () => deps.isCurrent?.() ?? true;
+  // §6.4, F9: DELIVERED and READ wait while a pts gap is open.
+  const held = () => live.queue.gapOpen;
 
   function phase(p: EnginePhase) {
     if (isCurrent()) deps.phase(p);
@@ -173,19 +173,20 @@ export function createEngineCore(deps: ChatEngineDeps, initial?: ChatEngineState
     live.ackTimer = undefined;
   }
 
-  /** ACKed rows that synced_id has passed (their own save failed, then a too_far snapshot moved past them) leave the outbox. */
+  /** ACKed rows that the chat's last_msg_id has passed with no gap open (their own save failed, then a too_far snapshot moved past them) leave the outbox. */
   function settleAcked(): boolean {
     let retired = false;
+    if (live.queue.gapOpen) return retired;
     for (const [id, at] of ackedAt) {
       if (!outbox.has(id)) ackedAt.delete(id);
-      else if ((syncedIds.get(at.convId) ?? 0) >= at.serverId && retireConfirmed(id, at.convId)) retired = true;
+      else if ((convs.get(at.convId)?.lastSeq ?? 0) >= at.serverId && retireConfirmed(id, at.convId)) retired = true;
     }
     return retired;
   }
 
   return {
-    deps, schedule, now, convs, outbox, syncedIds, recovered, acked, confirmed, unsaved, undurable, ackedAt, hashSaves,
-    unstampedAcks, sendStates, rejectionCodes, waitingDelivered, receipts, sendQueue, isCurrent, phase, view, sendStatus,
+    deps, schedule, now, convs, outbox, aboveGap, recovered, acked, confirmed, unsaved, undurable, ackedAt, hashSaves,
+    unstampedAcks, sendStates, rejectionCodes, receipts, sendQueue, isCurrent, phase, view, sendStatus,
     sendStatusChanged, syncSendRow, retireConfirmed, settleAcked, cancelAckTimer, stop, live,
   };
 }

@@ -7,13 +7,13 @@ import { createReceive } from './engine-receive';
 
 /**
  * The chat engine (spec §6.3). It receives only through the pts inbound queue: MSG_BATCH pushes, getDifference pages and
- * ACKs. Each page is saved in one transaction (messages, synced_id, pts, the view columns and my read id) before
+ * ACKs. Each page is saved in one transaction (messages, pts, the view columns and my read id) before
  * anything is announced. It sends per conversation in outbox order; crash-recovered rows wait for the first catch-up,
  * new ones go at once (§11 D3).
  */
 export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState): ChatEngine {
   const core = createEngineCore(deps, initial);
-  const { live, convs, outbox, syncedIds, now, receipts, sendQueue, isCurrent, phase, view, sendStatus, cancelAckTimer } = core;
+  const { live, convs, outbox, now, receipts, sendQueue, isCurrent, phase, view, sendStatus, cancelAckTimer } = core;
   const { apply } = createReceive(core, initial?.pts ?? 0);
   const { takeBatchAck, takeReadAck, takeReactAck, scheduleAckRefresh } = createAcks(core, apply);
 
@@ -22,7 +22,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
     get outbox() { return copyOutbox(outbox); },
     get pts() { return live.queue.pts; },
     snapshot() {
-      return { convs: copyConvs(convs), outbox: copyOutbox(outbox), pts: live.queue.pts, syncedIds: new Map(syncedIds) };
+      return { convs: copyConvs(convs), outbox: copyOutbox(outbox), pts: live.queue.pts };
     },
 
     onConnected(hello) {
@@ -99,7 +99,7 @@ export function createChatEngine(deps: ChatEngineDeps, initial?: ChatEngineState
       return true;
     },
 
-    /** READ never goes past the committed synced_id (§6.4): a row above a hole is not read yet. */
+    /** READ never goes past the chat's last_msg_id and waits while a gap is open (§6.4): a row above a hole is not read yet. */
     markRead(convId) {
       const c = view(convId);
       c.readSeq = Math.max(c.readSeq, receipts.markRead(convId));

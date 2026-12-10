@@ -10,7 +10,7 @@ export interface SyncStorage {
   /** The writer queue's depth and the oldest write's wait, read once a second by the harness (`perf.sample.dal_q`). A store with no queue may omit it. */
   writeQueueStats?(): { depth: number; oldest_ms: number };
   /**
-   * One transaction: messages (first copy kept), synced_id and pts (raised), the view head (cursor, last_seq) of every
+   * One transaction: messages (first copy kept), pts (raised), the view head (cursor, last_seq) of every
    * conversation a message lands in, my read id (`readIds`) and recalls. Idempotent: the queue re-applies after a rewind.
    * Rejects when nothing was written; a full disk rejects with a QuotaExceededError / E_STORAGE_FULL.
    * Unread (G6: the others' messages above my read id, recalled ones not counted) is recounted in the same transaction.
@@ -22,7 +22,7 @@ export interface SyncStorage {
   loadHistoryFrom(convId: number): Promise<number | null>;
   /**
    * One history page (G7) in one transaction: the rows (first copy kept), history_from (lowered to `historyFrom`, never raised),
-   * the view head and unread. Never synced_id or pts. A new row starts at the chat's react cursor (the counts its
+   * the view head and unread. Never pts. A new row starts at the chat's react cursor (the counts its
    * reactions made are in message_reacts already: the log folds unknown messages), and drops the who rows unless it is mine.
    */
   saveHistory(convId: number, messages: StoredMessage[], historyFrom: number): Promise<void>;
@@ -31,8 +31,6 @@ export interface SyncStorage {
   /** The server clock minus the device clock, in ms, from HELLO_OK; 0 until saved. */
   loadServerOffset(): Promise<number>;
   saveServerOffset(offsetMs: number): Promise<void>;
-  /** conv_id -> synced_id for every conversation that has one. */
-  loadSyncedIds(): Promise<Map<number, number>>;
   saveReceipts(rows: ReceiptRow[]): Promise<void>;
   loadReceipts(): Promise<ReceiptRow[]>;
   /**

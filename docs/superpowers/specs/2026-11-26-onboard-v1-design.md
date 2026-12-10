@@ -38,7 +38,7 @@ v1 names (`pts`, `getDifference`, `SYNC_NEEDED`, `MSG_BATCH`, `SEND_BATCH`, `ACK
   `INBOX`, `DELIVER`, `EVENT_SYNC`, `REACT_ADD`/`REACT_CLEAR` single ops) are removed, not kept
   alongside the new ones.
 - Renaming to look aligned while keeping per-chat cursors (approach C below).
-- Showing "sent" before ACK, sending READ past `synced_id`, or letting `synced_id` skip a gap.
+- Showing "sent" before ACK, sending READ past `last_msg_id`, or sending DELIVERED/READ while a pts gap is open.
 - Weakening tests to get green.
 
 ## 3. Constraints
@@ -97,7 +97,7 @@ Each PR edits the DDL in place and bumps the client schema version (wipe on mism
 ### 6.2 Client DB (ERD v1, exactly)
 
 Tables: `account_store(user_id, device_id, pts)` (file scope), `conversations`,
-`conv_state(conv_id, synced_id, history_from)`, `conv_receipts(conv_id, user_id, delivered_id, read_id, read_at)`,
+`conv_state(conv_id, history_from)`, `conv_receipts(conv_id, user_id, delivered_id, read_id, read_at)`,
 `members`, `drafts`, `messages`, `message_reacts(conv_id, server_id, user_id, react_key, count)`,
 `reacts(react_key, static_path, animation_path, owner_id, name, rev, deleted)` with an index on owner_id,
 and `react_uploads(...)`.
@@ -125,8 +125,8 @@ Reaction-play bookkeeping that main already needs and the ERD doesn't list
   - Gap → apply now and keep pts. Still missing after 500 ms → getDifference.
   - Missing ≥ 20 (`pts − pts_count − my pts`) → getDifference now.
   - Only one getDifference at a time.
-  - 1 tx saves msgs + `synced_id` + pts.
-  - `synced_id` never skips a gap; remove the hole-skip in engine.ts:360-377.
+  - 1 tx saves msgs + pts.
+  - pts never skips a gap; remove the hole-skip in engine.ts:360-377.
 - **getDifference triggers**: login, reconnect, idle 15 min, app back to front, a gap still open
   after 500 ms, `SYNC_NEEDED`. If a save fails, pts stays and getDifference retries with backoff,
   not in a tight loop.
@@ -154,8 +154,8 @@ Reaction-play bookkeeping that main already needs and the ERD doesn't list
 
 ### 6.4 Receipts
 
-- DELIVERED goes up to `synced_id`, which is committed, not in memory. One call covers all chats.
-- READ is debounced 300 ms and never goes past `synced_id`. The server sends it to my other devices
+- Gap open (pts held) → hold DELIVERED/READ. Gap closed → send up to `last_msg_id` (committed, not in memory). One call covers all chats.
+- READ (markRead) is debounced 300 ms, never goes past `last_msg_id` and is held while a gap is open. The server sends it to my other devices
   and returns a pts.
 - Other members' receipts are saved to `conv_receipts`. `delivered_id` and `read_id` only go up.
   They are grouped and saved in the next flush.
@@ -335,7 +335,7 @@ These override the earlier sections where they conflict. Diagram rules are uncha
 
 **F9.**
 - When v1/2 removes `outbox`, `clearCacheKeepUnsent` becomes `DELETE … WHERE status = 'sent'`.
-- A pts gap of any kind holds `synced_id` for every conversation. That is safe; it can delay DELIVERED by up to the gap fill.
+- A pts gap of any kind holds DELIVERED/READ for every conversation. That is safe; it can delay them by up to the gap fill.
 
 **Gaps filled (mine):**
 - **G1. Conversation and membership updates:** update kinds `conv`, `member_add`, `member_remove`. A new member's history starts at the join server_id. Kicked → the device stops receiving and the chat shows read-only.
@@ -344,7 +344,7 @@ These override the earlier sections where they conflict. Diagram rules are uncha
 - **G4. Attachments:** text batches skip `uploading` rows. The attachment is sent when its upload finishes, so it gets a later server_id (Zalo-like). An upload that fails 5 times → `failed`.
 - **G5. Recall:** recall is a new row (kind `recall`) pointing at its target (Zalo 26.11.10). Applying it marks the target recalled and lowers unread if the target was unread.
 - **G6. Unread:** unread = count of others' messages with server_id > my `read_id`. It is recomputed in the same tx as every apply.
-- **G7. History paging:** writes only `history_from`, never `synced_id` or pts.
+- **G7. History paging:** writes only `history_from`, never pts.
 - **G8. A core killed between COMMIT and fan-out:** the sweeper redelivers, and the F1 reorder buffer plus pts dedupe handle it. Test it.
 - **G9. Web device_id:** stable per browser profile (stored in IDB), not per tab.
 - **G10. Storage full on receive:** stop retrying and show "Storage full".
@@ -355,7 +355,7 @@ These override the earlier sections where they conflict. Diagram rules are uncha
 ## 11. Diagram changes the user decided (26 Nov)
 
 - **D1. +1 overlay:** the +1 is removed when the saved `reaction_rev` ≥ the rev my tap got (from the ACK), or when an event with my `client_react_id` is saved. The server stores `client_react_id → rev`, so a resend that hits "seen id → skip" returns the original rev.
-- **D2. Too far:** clear only the chats whose head moved past my `synced_id`: reset their `history_from`, delete their sent rows, and reload 50 per page. Keep the other chats, the search index and the seen/played state.
+- **D2. Too far:** clear only the chats whose head moved past my last saved `server_id`: reset their `history_from`, delete their sent rows, and reload 50 per page. Keep the other chats, the search index and the seen/played state.
 - **D3. Catch-up gate:** only unsent rows recovered after a crash wait for catch-up. New messages are sent right away; dedupe and server_id keep them safe and ordered.
 - **D4 (my call):** keep the 500 ms gap timer and lower server redelivery to 200 ms (F1).
 - **D5 (my call):** "≥ 20 behind" means ≥ 20 updates the server could not write to the socket within 1 s (F5).

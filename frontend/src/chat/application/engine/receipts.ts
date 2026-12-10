@@ -5,8 +5,8 @@ export { DELIVERED_BATCH_MS, DELIVERED_MAX_CHATS, READ_DEBOUNCE_MS };
 
 export interface ReceiptsDeps {
   send(f: { type: 'delivered'; items: { convId: number; upTo: number }[] } | { type: 'read'; convId: number; upTo: number }): void;
-  /** The COMMITTED synced_id of a chat (a gap of any kind holds it, F9). */
-  synced(convId: number): number;
+  /** How far DELIVERED and READ may go in a chat: its committed last_msg_id, or null while they are held (a pts gap of any kind, F9). */
+  limit(convId: number): number | null;
   /** Rows for conv_receipts: the write queue, next flush. */
   save(rows: ReceiptRow[]): void;
   changed(convId: number): void;
@@ -14,12 +14,17 @@ export interface ReceiptsDeps {
 }
 
 export interface Receipts {
-  /** After a pts tx: owe DELIVERED for these chats (sent up to their committed synced_id, batched). */
+  /** After a pts tx: owe DELIVERED for these chats (sent up to their last_msg_id, batched). */
   committed(convIds: number[]): void;
   /** The getDifference loop is done: DELIVERED for every chat now. */
   caughtUp(): void;
-  /** The user has read this chat: my read id goes to the committed synced_id at once, READ follows after 300 ms. Returns my read id. */
+  /**
+   * The user has read this chat: my read id goes to its last_msg_id at once, READ follows after 300 ms. While held, it waits
+   * for `released`. Returns my read id.
+   */
   markRead(convId: number): number;
+  /** The hold is over (the gap closed): owed DELIVERED goes out and held reads are taken. Returns the chats whose read id rose. */
+  released(): number[];
   /** READ_ACK: the server wrote my READ, nothing is owed for it any more. */
   readAcked(convId: number, upTo: number): void;
   /** A `read` update from my other device: my read id rises, no READ is sent. */
@@ -39,7 +44,7 @@ const key = (convId: number, userId: string) => `${convId}:${userId}`;
 /**
  * The receipts rule, pure: what to tell the server (DELIVERED, READ) and what to keep of the others' receipts.
  * Everything only goes up: delivered, read and read_at, in memory and in the rows it hands to `save`. A read implies
- * delivered. DELIVERED and READ never pass the committed synced_id. Others' receipts are best-effort (F2a): nothing
+ * delivered. DELIVERED and READ never pass the chat's committed last_msg_id and wait while a gap is open. Others' receipts are best-effort (F2a): nothing
  * here is retried except a READ that was not acked, which is sent again when the link is back.
  */
 export function createReceipts(deps: ReceiptsDeps, me: string, initial: ReceiptRow[]): Receipts {
@@ -54,6 +59,8 @@ export function createReceipts(deps: ReceiptsDeps, me: string, initial: ReceiptR
   // What was told: DELIVERED up to this id (a READ covers it too).
   const told = new Map<number, number>([...mine].map(([c, r]) => [c, r.deliveredId]));
   const owedDelivered = new Set<number>();
+  // markRead while held: taken on `released`.
+  const heldRead = new Set<number>();
   // A READ is owed until READ_ACK: sent after the debounce, and again after a reconnect.
   const owedRead = new Map<number, number>();
   const readTimers = new Map<number, () => void>();
@@ -93,15 +100,18 @@ export function createReceipts(deps: ReceiptsDeps, me: string, initial: ReceiptR
     deliveredTimer = undefined;
     if (!connected) return;
     const items: { convId: number; upTo: number }[] = [];
+    const held: number[] = [];
     for (const convId of [...(all ? known : owedDelivered)].sort((a, b) => a - b)) {
-      // Up to the committed synced_id only: a row above a hole, or one whose save is in flight, is not "delivered".
-      const upTo = deps.synced(convId);
+      // Up to the committed last_msg_id only, and nothing while a gap is open: a row above a hole is not "delivered".
+      const upTo = deps.limit(convId);
+      if (upTo === null) { held.push(convId); continue; }
       if (upTo > (told.get(convId) ?? 0)) {
         told.set(convId, upTo);
         items.push({ convId, upTo });
       }
     }
     owedDelivered.clear();
+    for (const convId of held) owedDelivered.add(convId);
     for (let i = 0; i < items.length; i += DELIVERED_MAX_CHATS) deps.send({ type: 'delivered', items: items.slice(i, i + DELIVERED_MAX_CHATS) });
   }
 
@@ -124,7 +134,7 @@ export function createReceipts(deps: ReceiptsDeps, me: string, initial: ReceiptR
     return true;
   }
 
-  return {
+  const receipts: Receipts = {
     committed(convIds) {
       for (const convId of convIds) {
         known.add(convId);
@@ -136,13 +146,27 @@ export function createReceipts(deps: ReceiptsDeps, me: string, initial: ReceiptR
       flushDelivered(true);
     },
     markRead(convId) {
-      const upTo = deps.synced(convId);
+      const upTo = deps.limit(convId);
+      if (upTo === null) {
+        heldRead.add(convId);
+        return mine.get(convId)?.readId ?? 0;
+      }
+      heldRead.delete(convId);
       if (raiseMine(convId, upTo)) {
         owedRead.set(convId, upTo);
         if (connected && !readTimers.has(convId)) readTimers.set(convId, deps.schedule(() => sendRead(convId), READ_DEBOUNCE_MS));
         deps.changed(convId);
       }
       return mine.get(convId)?.readId ?? 0;
+    },
+    released() {
+      const rose: number[] = [];
+      for (const convId of [...heldRead].sort((a, b) => a - b)) {
+        const before = mine.get(convId)?.readId ?? 0;
+        if (receipts.markRead(convId) > before) rose.push(convId);
+      }
+      if (connected && owedDelivered.size > 0) deliveredTimer ??= deps.schedule(() => flushDelivered(false), DELIVERED_BATCH_MS);
+      return rose;
     },
     readAcked(convId, upTo) {
       if ((owedRead.get(convId) ?? Infinity) <= upTo) {
@@ -192,4 +216,5 @@ export function createReceipts(deps: ReceiptsDeps, me: string, initial: ReceiptR
     },
     flush,
   };
+  return receipts;
 }

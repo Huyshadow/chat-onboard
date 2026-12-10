@@ -123,7 +123,7 @@ describe('dal store: attachments', () => {
       store.outbox.set('p', entry);
       store.convs.set(1, { cursor: 1, lastSeq: 1, readSeq: 0 });
       const line: StoredMessage = { convId: 1, serverId: 1, serverMsgId: 's', sender: 'alice', body: '', ts: 2, attachment: { mediaId: MEDIA, name: 'a.png', size: 5, mime: 'image/png', sha256: SHA } };
-      await store.applyUpdates({ messages: [line], syncedIds: new Map([[1, 1]]), pts: 1 });
+      await store.applyUpdates({ messages: [line], pts: 1 });
       void store.saveState();
       await store.flush();
       const reopened = await openDalStore(link.client, createLogger([]));

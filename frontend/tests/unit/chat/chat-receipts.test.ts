@@ -48,7 +48,7 @@ function setup(pages: DifferencePageIn[] = []) {
 }
 
 describe('DELIVERED', () => {
-  it('a burst of the others\' messages sends one DELIVERED per conversation, up to synced_id, after the batch pause', async () => {
+  it('a burst of the others\' messages sends one DELIVERED per conversation, up to last_msg_id, after the batch pause', async () => {
     const t = setup();
     await t.online();
     for (const seq of [1, 2, 3]) t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, seq)));
@@ -59,7 +59,7 @@ describe('DELIVERED', () => {
     expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 3 }] }]);
   });
 
-  it('waits out a gap: the update that fills it ends with one DELIVERED past it', async () => {
+  it('holds DELIVERED while a gap is open: the update that fills it ends with one DELIVERED past it', async () => {
     const t = setup();
     await t.online();
     t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 1)));
@@ -67,11 +67,12 @@ describe('DELIVERED', () => {
     await flush();
     for (const x of t.timers) if (x.ms !== DELIVERED_BATCH_MS) x.cancelled = true; // the gap timer is the queue's
     t.fire();
-    expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 1 }] }]);
+    // 3 is saved above the hole at 2: nothing is delivered while the gap is open.
+    expect(t.delivered()).toEqual([]);
     t.engine.handle(FrameType.MsgBatch, pushOf(msg(1, 2)));
     await flush();
     t.fire();
-    expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 1 }] }, { items: [{ conv_id: 1, up_to: 3 }] }]);
+    expect(t.delivered()).toEqual([{ items: [{ conv_id: 1, up_to: 3 }] }]);
   });
 
   it('my own messages (from my other device) owe nothing', async () => {

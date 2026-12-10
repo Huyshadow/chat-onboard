@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createHistorySync, HISTORY_PAGE, type HistoryPageIn } from '../../../src/chat/application/sync/history-sync';
 import type { StoredMessage } from '../../../src/shared/domain/chat-domain';
 
-// v1/1 history paging (spec G7, F8, §11 D2): 50 per page, from history_from; never synced_id or pts.
+// v1/1 history paging (spec G7, F8, §11 D2): 50 per page, from history_from; never pts.
 
 function msg(convId: number, serverId: number, extra: Partial<StoredMessage> = {}): StoredMessage {
   return { convId, serverId, serverMsgId: `s${convId}-${serverId}`, sender: 'alice', body: `m${serverId}`, ts: 1_000 + serverId, ...extra };
@@ -77,7 +77,7 @@ describe('history paging', () => {
     expect(t.saved.at(-1)?.historyFrom).toBe(51);
   });
 
-  it('history only writes through saveHistory: synced_id and pts are not touched (G7)', async () => {
+  it('history only writes through saveHistory: pts is not touched (G7)', async () => {
     const t = setup();
     t.answers.push(pageOf(range(1, 1, 3)));
     await t.sync.open(1);

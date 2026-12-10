@@ -85,10 +85,9 @@ export interface AccountRow {
   serverOffset: number;
 }
 
-/** v5 `conv_state`: `syncedId` is the highest server_id with no gap below it; `historyFrom` is the oldest server_id loaded (null: none yet). */
+/** v5 `conv_state`: `historyFrom` is the oldest server_id loaded (null: none yet). */
 export interface ConvStateRow {
   convId: number;
-  syncedId: number;
   historyFrom: number | null;
   /** v10: when the last reaction catch-up of this chat completed (ms, this device's clock); absent: never synced. */
   lastReactSyncAt?: number;
@@ -118,6 +117,16 @@ export type MetaRow =
  * ones. IDB has no partial index: `unsent` indexes every row by [status, clientMsgId] and is read for the three unsent
  * statuses (Ruling R9).
  */
+/**
+ * Rows written before synced_id was dropped still carry `syncedId`; nothing reads it, and it is left out of every rewrite.
+ * No version bump: a bump wipes the database, unsent rows included.
+ */
+export function withoutSynced<T extends object>(row: T | undefined): Omit<T, 'syncedId'> | undefined {
+  if (!row) return row;
+  const { syncedId: _syncedId, ...rest } = row as T & { syncedId?: unknown };
+  return rest;
+}
+
 export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   if (oldVersion > 0) for (const name of Array.from(db.objectStoreNames)) db.deleteObjectStore(name);
   const messages = db.createObjectStore('messages', { keyPath: ['sender', 'senderDeviceId', 'clientMsgId'] });

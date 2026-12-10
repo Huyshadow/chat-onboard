@@ -60,8 +60,6 @@ export interface ChatEngineState {
   outbox?: Map<string, OutboxEntry>;
   /** The committed pts (account_store). */
   pts?: number;
-  /** conv_id -> committed synced_id. */
-  syncedIds?: Map<number, number>;
   /** The stored conv_receipts rows. */
   receipts?: ReceiptRow[];
 }
@@ -124,7 +122,7 @@ export interface ChatEngineDeps {
   schedule?(fn: () => void, ms: number): () => void;
   random?: () => number;
   now?(): number;
-  /** One inbound page in ONE transaction: messages, synced_id, pts, the view columns and my read id. Must be idempotent. */
+  /** One inbound page in ONE transaction: messages, pts, the view columns and my read id. Must be idempotent. */
   applyUpdates(page: SyncPage): Promise<void>;
   /** The getDifference client of the current connection; null while no HELLO_OK has named the HTTP base. */
   difference(): DifferencePort | null;

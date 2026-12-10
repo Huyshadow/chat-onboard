@@ -8,7 +8,7 @@ export interface ConvMeta {
 
 /**
  * The window's view of a conversation (the pre-v1 `conv_state` columns the list and history queries read): `cursor` and
- * `lastSeq` are the highest stored server_id, `readSeq` my read id. Sync progress is `synced_id` (SyncPage), not this.
+ * `lastSeq` are the highest stored server_id (the chat's last_msg_id), `readSeq` my read id.
  */
 export type ConvState = Omit<ConvMeta, 'convId'>;
 
@@ -48,23 +48,23 @@ export interface ConvHead {
 }
 
 /**
- * What one inbound page (a push, a getDifference page or an ACK) writes. Messages, `synced_id` per conversation and
- * `pts` are saved in ONE transaction: if any write fails none of the three changes (spec F4).
+ * What one inbound page (a push, a getDifference page or an ACK) writes. Messages and `pts` are saved in ONE
+ * transaction: if any write fails neither changes (spec F4).
  */
 export interface SyncPage {
   messages: StoredMessage[];
-  /** conv_id -> synced_id: the highest server_id with no gap below it. Never lowered by the store. */
-  syncedIds: Map<number, number>;
   /** The stored pts is max(stored, page.pts), unless `snapshot` is set. */
   pts: number;
-  /** A too_far snapshot after a server wipe: `pts` is written exactly as given, even lower. `synced_id` stays monotonic. */
+  /** A too_far snapshot after a server wipe: `pts` is written exactly as given, even lower. */
   snapshot?: boolean;
   /**
-   * too_far (spec D2), with `snapshot`: every conversation the server lists. One whose head is past my synced_id loses its
-   * sent rows (and their reactions); its history_from goes back to NULL, its synced_id and view head become the head.
-   * Every listed conversation gets my read id and its unread count. Others, the outbox and drafts are kept.
+   * too_far (spec D2), with `snapshot`: every conversation the server lists. One named in `cleared` loses its sent rows
+   * (and their reactions); its history_from goes back to NULL and its view head becomes the head. Every listed
+   * conversation gets my read id and its unread count. Others, the outbox and drafts are kept.
    */
   heads?: ConvHead[];
+  /** With `heads`: the chats the engine clears (head past my last_msg_id, or a row saved above a pts hole). */
+  cleared?: number[];
   /** conv_id -> my read id, raised (never lowered) in the same transaction: my own message is read (spec G6). */
   readIds?: Map<number, number>;
   /** Messages recalled (G5): their stored copy loses its body and attachment in the same transaction. */

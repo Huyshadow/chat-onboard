@@ -236,12 +236,12 @@ describe('chat IndexedDB schema', () => {
     const factory = new IDBFactory();
     const deps = { idb: factory, keyRange: IDBKeyRange, dbName: 'chat-keep', sources: createBlobSourceRegistry(), log: createLogger([]) };
     const first = await openIndexedDbStore(deps);
-    await first.applyUpdates({ messages: [{ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'alice', body: 'kept', ts: 1 }], syncedIds: new Map([[1, 1]]), pts: 4 });
+    await first.applyUpdates({ messages: [{ convId: 1, serverId: 1, serverMsgId: 's1', sender: 'alice', body: 'kept', ts: 1 }], pts: 4 });
     first.close();
     const again = await openIndexedDbStore(deps);
     try {
       expect(await again.loadPts()).toBe(4);
-      expect([...(await again.loadSyncedIds())]).toEqual([[1, 1]]);
+      expect((await again.load()).convs.get(1)?.lastSeq).toBe(1);
     } finally { again.close(); }
   });
 });

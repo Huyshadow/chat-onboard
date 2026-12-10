@@ -129,15 +129,14 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     async flush() { await writeQueue.flush(); await writes; },
     writeQueueStats: () => writeQueue.stats(),
     applyUpdates: (page) => afterBatch(async () => void (await ask(dalApplyUpdates, {
-      messages: page.messages, syncedIds: [...page.syncedIds], pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}),
-      ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }), ...(page.heads && { heads: page.heads }),
+      messages: page.messages, pts: page.pts, ...(page.snapshot ? { snapshot: true } : {}),
+      ...(page.readIds && { readIds: [...page.readIds] }), ...(page.recalls && { recalls: page.recalls }), ...(page.heads && { heads: page.heads }), ...(page.cleared && { cleared: page.cleared }),
     }))),
     loadHistoryFrom: (convId) => serialize(async () => (await ask(dalHistoryFrom, { convId })).historyFrom),
     saveHistory: (convId, messages, historyFrom) => serialize(async () => void (await ask(dalSaveHistory, { convId, messages, historyFrom }))),
     loadPts: () => serialize(async () => (await ask(dalSyncState, undefined)).pts),
     loadServerOffset: () => serialize(async () => (await ask(dalSyncState, undefined)).serverOffset),
     saveServerOffset: (offsetMs) => serialize(async () => void (await ask(dalSaveServerOffset, { offsetMs }))),
-    loadSyncedIds: () => serialize(async () => new Map((await ask(dalSyncState, undefined)).syncedIds)),
     // Receipt rows ride the write queue with the other ops (one transaction per flush).
     saveReceipts: (rows) => writeQueue.push({ op: 'receipts', rows }),
     loadReceipts: () => afterBatch(() => ask(dalReceipts, undefined)),

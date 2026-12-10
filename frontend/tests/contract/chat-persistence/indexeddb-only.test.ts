@@ -228,16 +228,21 @@ describe('indexeddb only', () => {
     expect([...(await again.load()).outbox.keys()]).toEqual(['401']);
     again.close();
   });
-  it('applyUpdates: a throw inside the transaction leaves messages, synced_id and pts as they were', async () => {
+  it('applyUpdates: a throw inside the transaction leaves messages, the view head and pts as they were', async () => {
     const idb = new IDBFactory();
     const store = await openIndexedDbStore(deps(idb, 'chat-apply-atomic'));
-    await store.applyUpdates({ messages: [msg(1, 1)], syncedIds: new Map([[1, 1]]), pts: 3 });
+    await store.applyUpdates({ messages: [msg(1, 1)], pts: 3 });
     // A function cannot be cloned into the store, so this put throws after every other write of the page was queued.
     const poisoned = { ...msg(1, 3), body: () => 'x' } as unknown as ReturnType<typeof msg>;
-    await expect(store.applyUpdates({ messages: [msg(1, 2), poisoned], syncedIds: new Map([[1, 2], [2, 9]]), pts: 9 })).rejects.toBeDefined();
+    await expect(store.applyUpdates({ messages: [msg(1, 2), poisoned], pts: 9 })).rejects.toBeDefined();
     expect(await store.loadPts()).toBe(3);
-    expect([...(await store.loadSyncedIds())]).toEqual([[1, 1]]);
     const raw = await openRaw(idb, 'chat-apply-atomic', CHAT_DB_VERSION);
+    const convs = await new Promise<{ convId: number; lastSeq: number }[]>((resolve, reject) => {
+      const req = raw.transaction('convs').objectStore('convs').getAll();
+      req.onsuccess = () => resolve(req.result as { convId: number; lastSeq: number }[]);
+      req.onerror = () => reject(req.error);
+    });
+    expect(convs.map((c) => [c.convId, c.lastSeq])).toEqual([[1, 1]]);
     const rows = await new Promise<{ serverId: number }[]>((resolve, reject) => {
       const req = raw.transaction('messages').objectStore('messages').getAll();
       req.onsuccess = () => resolve(req.result as { serverId: number }[]);
@@ -246,16 +251,43 @@ describe('indexeddb only', () => {
     expect(rows.map((r) => r.serverId)).toEqual([1]);
     raw.close();
     // The store still works.
-    await store.applyUpdates({ messages: [msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 9 });
+    await store.applyUpdates({ messages: [msg(1, 2)], pts: 9 });
     expect(await store.loadPts()).toBe(9);
     store.close();
+  });
+
+  it('a conv_state row written before synced_id was dropped keeps working, and loses the old field on its next rewrite', async () => {
+    const idb = new IDBFactory();
+    const first = await openIndexedDbStore(deps(idb, 'chat-legacy-synced'));
+    await first.applyUpdates({ messages: [msg(1, 1)], pts: 1 });
+    first.close();
+    const raw = await openRaw(idb, 'chat-legacy-synced', CHAT_DB_VERSION);
+    await new Promise<void>((resolve, reject) => {
+      const tx = raw.transaction('convState', 'readwrite');
+      tx.objectStore('convState').put({ convId: 1, syncedId: 1, historyFrom: null });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    raw.close();
+    const store = await openIndexedDbStore(deps(idb, 'chat-legacy-synced'));
+    await store.saveHistory(1, [msg(1, 1)], 1);
+    expect(await store.loadHistoryFrom(1)).toBe(1);
+    store.close();
+    const after = await openRaw(idb, 'chat-legacy-synced', CHAT_DB_VERSION);
+    const row = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const req = after.transaction('convState').objectStore('convState').get(1);
+      req.onsuccess = () => resolve(req.result as Record<string, unknown>);
+      req.onerror = () => reject(req.error);
+    });
+    after.close();
+    expect(row).toEqual({ convId: 1, historyFrom: 1 });
   });
 
   it('applyReactLog: a row that throws leaves the earlier rows of the page, the cursor and the stored counts unwritten', async () => {
     const idb = new IDBFactory();
     const store = await openIndexedDbStore(deps(idb, 'chat-apply-react-atomic'));
     const row = (seq: number, m: number, user: string, key = 'heart'): LogRow => ({ seq, msg: m, user, key, op: 'add', amount: 1, at: '2026-12-03T10:00:00Z' });
-    await store.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 3 });
+    await store.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], pts: 3 });
     await store.applyReactLog(1, [row(1, 1, 'alice')], 1);
     // An empty react key is refused by the store's own check before anything is queued: the first row's write never happens.
     const poisoned = { ...row(3, 2, 'bob'), key: '' };
@@ -270,7 +302,7 @@ describe('indexeddb only', () => {
     const idb = new IDBFactory();
     const store = await openIndexedDbStore({ ...deps(idb, 'chat-account'), account: { userId: 'alice', deviceId: 'web-1' } });
     await store.saveServerOffset(-30);
-    await store.applyUpdates({ messages: [], syncedIds: new Map(), pts: 2 });
+    await store.applyUpdates({ messages: [], pts: 2 });
     const raw = await openRaw(idb, 'chat-account', CHAT_DB_VERSION);
     const rows = await new Promise<unknown[]>((resolve, reject) => {
       const req = raw.transaction('accountStore').objectStore('accountStore').getAll();

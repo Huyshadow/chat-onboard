@@ -137,7 +137,7 @@ describe('dal store', () => {
     const l = link();
     const store = await openDalStore(l.client, logs().log);
     store.convs.set(1, { cursor: 2, lastSeq: 2, readSeq: 1 });
-    await store.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], syncedIds: new Map([[1, 2]]), pts: 2 });
+    await store.applyUpdates({ messages: [msg(1, 1), msg(1, 2)], pts: 2 });
     store.outbox.set('1700000000007', { clientMsgId: '1700000000007', convId: 1, body: 'queued', ts: 3, state: 'uploading', attachment: { source: store.sources.register('/a.png'), name: 'a.png', size: 5, mime: 'image/png' } });
     store.ids.last = 1_700_000_000_007;
     store.ids.recent.set(REQ, '1700000000007');

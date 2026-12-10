@@ -2,7 +2,7 @@ import { CHAT_PAGE } from '@shared/limits';
 import type { HistoryPage } from '@chat/application/sync/history';
 import type { ConvHead, MessageReacts } from '@shared/domain/chat-domain';
 import { reactViewRows } from '@shared/domain/react-state';
-import type { AccountRow, ConvRow, ConvStateRow, MessageReactRow, MessageRow } from '../indexeddb-schema';
+import { withoutSynced, type AccountRow, type ConvRow, type ConvStateRow, type MessageReactRow, type MessageRow } from '../indexeddb-schema';
 import type { IndexedDbStore } from '../indexeddb-store';
 import type { StoreContext } from './context';
 import { storedOf, storeMessages } from './message-rows';
@@ -65,15 +65,16 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
     async applyUpdates(page) {
       await writeQueue.flush().catch(() => undefined);
       await writeTx(['messages', 'messageReacts', 'accountStore', 'convState', 'convs', 'convReceipts'], (tx) => {
-        // Messages, synced_id, pts, the view and unread are one transaction: if any request throws or fails, none is kept.
+        // Messages, pts, the view and unread are one transaction: if any request throws or fails, none is kept.
         // Requests run in the order they are placed; the view rows (and their unread counts) are placed last.
         const messages = tx.objectStore('messages');
         const states = tx.objectStore('convState');
         const touched = new Set<number>();
-        // too_far (D2): a conversation whose head moved past my synced_id loses its sent rows and their reactions. A
+        // too_far (D2): a conversation the engine names in `cleared` loses its sent rows and their reactions. A
         // snapshot page carries no messages, so nothing added below can be deleted here.
         const heads = new Map<number, ConvHead>();
         const cleared = new Set<number>();
+        const clear = new Set(page.cleared ?? []);
         if (page.snapshot) {
           for (const h of page.heads ?? []) {
             heads.set(h.convId, h);
@@ -81,8 +82,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
             const request = states.get(h.convId) as IDBRequest<ConvStateRow | undefined>;
             request.onsuccess = () => {
               const row = request.result;
-              const synced = row?.syncedId ?? 0;
-              if (h.lastServerId <= synced) return;
+              if (!clear.has(h.convId)) return;
               cleared.add(h.convId);
               // Only sent rows are in byServer: my unsent rows of this chat stay (D2).
               const sent = messages.index('byServer').openCursor(keyRange.bound([h.convId], [h.convId, []]));
@@ -94,7 +94,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
               };
               tx.objectStore('messageReacts').delete(keyRange.bound([h.convId], [h.convId, []]));
               // The messages are gone, so the react cursor goes back to the start of the log too.
-              states.put({ ...row, convId: h.convId, syncedId: h.lastServerId, historyFrom: null, reactLastSeq: 0 } satisfies ConvStateRow);
+              states.put({ ...withoutSynced(row), convId: h.convId, historyFrom: null, reactLastSeq: 0 } satisfies ConvStateRow);
             };
             putReceipt(scopeOf(tx), { convId: h.convId, userId: account.userId, deliveredId: h.readId, readId: h.readId, readAt: null }, () => undefined);
           }
@@ -120,13 +120,6 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
             if (!row) return;
             const { attachment: _attachment, ...rest } = row;
             messages.put({ ...rest, body: '', recalled: true } satisfies MessageRow);
-          };
-        }
-        for (const [convId, syncedId] of page.syncedIds) {
-          const request = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
-          request.onsuccess = () => {
-            const row = request.result;
-            states.put({ ...row, convId, syncedId: Math.max(row?.syncedId ?? 0, syncedId), historyFrom: row?.historyFrom ?? null } satisfies ConvStateRow);
           };
         }
         const accounts = tx.objectStore('accountStore');
@@ -168,7 +161,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
     async saveHistory(convId, page, historyFrom) {
       const rows = page.filter((m) => m.convId === convId);
       await writeTx(['messages', 'messageReacts', 'convState', 'convs', 'convReceipts'], (tx) => {
-        // G7: rows, history_from, the view head and unread; never synced_id or pts.
+        // G7: rows, history_from, the view head and unread; never pts.
         const messages = tx.objectStore('messages');
         storeMessages(tx, keyRange, rows, account);
         // G5: a row the server already recalled. A new one was added marked; a stored one loses its body now. Placed
@@ -188,7 +181,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
         request.onsuccess = () => {
           const row = request.result;
           const from = row?.historyFrom ?? null;
-          states.put({ ...row, convId, syncedId: row?.syncedId ?? 0, historyFrom: from === null ? historyFrom : Math.min(from, historyFrom) } satisfies ConvStateRow);
+          states.put({ ...withoutSynced(row), convId, historyFrom: from === null ? historyFrom : Math.min(from, historyFrom) } satisfies ConvStateRow);
         };
         const top = rows.reduce((n, m) => Math.max(n, m.serverId), 0);
         // After every request placed above (a barrier request): the rows added from callbacks are in, and the unread count sees them.
