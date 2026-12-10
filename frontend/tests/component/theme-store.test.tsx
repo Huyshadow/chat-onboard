@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyTheme, THEME_KEY, themeStore } from '../../src/renderer/web/themeStore';
+import { applyTheme, THEME_KEY, themeStore } from '../../src/renderer/web/theme/themeStore';
 
 afterEach(() => {
   vi.restoreAllMocks();

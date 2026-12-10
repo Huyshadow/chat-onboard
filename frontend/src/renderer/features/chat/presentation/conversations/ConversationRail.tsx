@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { avatarInitial, hueOf, listTime } from '../shared/model';
 import { filterRows, unreadText, type RailHit, type RailRow, type RailTab } from './rail-rows';
 import { useChatListObserve } from './useChatListObserve';
-import { LoadingState } from '../shell/LoadingState';
+import { LoadingState } from '../shell/screens/LoadingState';
 import { ReactIcon } from '../reactions/components/ReactIcon';
 
 export type { RailHit };

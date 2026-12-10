@@ -1,14 +1,14 @@
 import { memo, useEffect, useState } from 'react';
-import { AttachmentView } from '../attachments/AttachmentView';
-import { FramePicker } from '../reactions/components/FramePicker';
-import { ReactChip, type ReactFlash } from '../reactions/components/ReactChip';
-import type { UploadProgress } from '../shared/attachment-display';
+import { AttachmentView } from '../../attachments/AttachmentView';
+import { FramePicker } from '../../reactions/components/FramePicker';
+import { ReactChip, type ReactFlash } from '../../reactions/components/ReactChip';
+import type { UploadProgress } from '../../shared/attachment-display';
 import type { MessageRef } from '@renderer/features/chat/application/reactions/page-reacts';
 import type { ThreadMessage } from './thread-message';
-import { avatarInitial, clockTime, hueOf } from '../shared/model';
-import { bubbleStatus } from './send-status';
-import { usePageProbe } from '../shared/page-probe-context';
-import type { ReceiptLabel } from './send-status';
+import { avatarInitial, clockTime, hueOf } from '../../shared/model';
+import { bubbleStatus } from '../status/send-status';
+import { usePageProbe } from '../../shared/page-probe-context';
+import type { ReceiptLabel } from '../status/send-status';
 import { pointerMotion } from './pointer-motion';
 
 export interface RowActions {

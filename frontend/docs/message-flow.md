@@ -39,7 +39,7 @@ A reply to a `send` action means the Worker queued the send in its durable outbo
 not that the chat server's ACK arrived. The page later sees a delta in which the
 message changed from `pending` to `sent`. One tab per identity holds a Web Lock and
 the only writer epoch for that identity's database. Another tab shows a themed screen in
-the chat's frame (`web/TabNotice.tsx`): "Chat is open in another tab" if it never ran the
+the chat's frame (`web/tab/TabNotice.tsx`): "Chat is open in another tab" if it never ran the
 chat, or "Chat moved to another tab" if it did and was displaced. The page tells the two
 apart itself, so the Worker protocol is unchanged. Its "Use here" button takes the lock
 over. Writes from the old holder are fenced by the epoch, so a takeover mid-save loses no

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatViewMessage, ChatViewReacts, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
-import { BrowserThread } from '../../src/renderer/web/BrowserThread';
+import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
 import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
 

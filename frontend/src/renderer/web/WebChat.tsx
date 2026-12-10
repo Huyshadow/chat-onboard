@@ -4,12 +4,12 @@ import type { BrowserChatAccess } from '../features/chat/application/access/chat
 import type { BrowserAction } from '../features/chat/application/access/browser-chat';
 import type { DirectoryPort } from '../features/chat/application/directory/directory-port';
 import { ChatShell } from '../features/chat/presentation/shell/ChatShell';
-import { useBrowserChat } from '../features/chat/presentation/shell/useBrowserChat';
-import { useWebSession } from '../features/chat/presentation/shell/useWebSession';
+import { useBrowserChat } from '../features/chat/presentation/shell/state/useBrowserChat';
+import { useWebSession } from '../features/chat/presentation/shell/state/useWebSession';
 import { statusTone } from '../features/chat/presentation/shared/model';
-import { themeStore, type ThemeStore } from './themeStore';
+import { themeStore, type ThemeStore } from './theme/themeStore';
 import { ChatLayout } from './ChatLayout';
-import { useThemeChoice } from './useThemeChoice';
+import { useThemeChoice } from './theme/useThemeChoice';
 
 export interface WebChatProps {
   access: BrowserChatAccess;

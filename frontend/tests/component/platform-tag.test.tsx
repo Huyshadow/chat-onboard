@@ -1,6 +1,6 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PlatformTag } from '../../src/renderer/features/chat/presentation/shell/PlatformTag';
+import { PlatformTag } from '../../src/renderer/features/chat/presentation/shell/rail/PlatformTag';
 
 afterEach(cleanup);
 

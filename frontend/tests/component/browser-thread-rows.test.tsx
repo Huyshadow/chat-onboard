@@ -1,13 +1,13 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { BrowserThread } from '../../src/renderer/web/BrowserThread';
+import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 // Counts each row's renders and mounts, keyed by seq, around the real MessageRow.
 const rowsSeen = vi.hoisted(() => ({ renders: new Map<number, number>(), mounts: new Map<number, number>() }));
-vi.mock('../../src/renderer/features/chat/presentation/thread/MessageRow', async (orig) => {
+vi.mock('../../src/renderer/features/chat/presentation/thread/messages/MessageRow', async (orig) => {
   const React = await import('react');
-  const mod = await orig<typeof import('../../src/renderer/features/chat/presentation/thread/MessageRow')>();
+  const mod = await orig<typeof import('../../src/renderer/features/chat/presentation/thread/messages/MessageRow')>();
   type Props = Parameters<typeof mod.MessageRow>[0];
   const Inner = (mod.MessageRow as unknown as { type: (p: Props) => React.ReactNode }).type;
   const Counted = React.memo(function Counted(p: Props) {

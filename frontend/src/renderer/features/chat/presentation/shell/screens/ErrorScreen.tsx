@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { ErrorIcon, ErrorTone } from '../shared/ui-copy';
+import type { ErrorIcon, ErrorTone } from '../../shared/ui-copy';
 
 /** One full-pane error: an icon in the tone's tint, a heading, the plain-words sentence, the actions, and the state code
  *  for support. Any state that stops chat from opening uses it; the caller picks the copy and wires the buttons. */

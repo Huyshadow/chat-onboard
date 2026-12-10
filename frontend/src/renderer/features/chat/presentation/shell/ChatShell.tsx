@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import { avatarInitial, type statusTone } from '../shared/model';
-import { LoadingState } from './LoadingState';
-import { LoginForm } from './LoginForm';
-import { AppRail } from './AppRail';
-import type { Platform } from './PlatformTag';
-import type { ThemeChoice } from './ThemeMenu';
+import { LoadingState } from './screens/LoadingState';
+import { LoginForm } from './screens/LoginForm';
+import { AppRail } from './rail/AppRail';
+import type { Platform } from './rail/PlatformTag';
+import type { ThemeChoice } from './rail/ThemeMenu';
 
 type Tone = ReturnType<typeof statusTone>;
 

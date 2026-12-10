@@ -1,7 +1,7 @@
 import '../styles.css';
 import { createRoot } from 'react-dom/client';
 import { WebChat } from './WebChat';
-import { WorkerGate } from './WorkerGate';
+import { WorkerGate } from './tab/WorkerGate';
 import { createPageProbe } from '../observe/probe';
 import { createPageServices, PageServicesProvider } from '../features/chat/presentation/shared/page-services';
 import { createBrowserChatAccess } from '../features/chat/adapters/web/chat-access';

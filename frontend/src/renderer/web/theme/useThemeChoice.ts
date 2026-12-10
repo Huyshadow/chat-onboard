@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ThemeChoice } from '../features/chat/presentation/shell/ThemeMenu';
+import type { ThemeChoice } from '../../features/chat/presentation/shell/rail/ThemeMenu';
 import { applyTheme, type ThemeStore } from './themeStore';
 
 /** The browser's theme choice: read from the store once, and a change is stored, applied to the page and shown. */

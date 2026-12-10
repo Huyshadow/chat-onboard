@@ -4,7 +4,7 @@ import { fakeDesktop, ok as desktopOk } from '../helpers/fake-desktop';
 import { api, conv, desktopAccess, flush, signedIn } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 import { ConversationRail } from '../../src/renderer/features/chat/presentation/conversations/ConversationRail';
-import { PresenceLabel } from '../../src/renderer/features/chat/presentation/thread/PresenceLabel';
+import { PresenceLabel } from '../../src/renderer/features/chat/presentation/thread/header/PresenceLabel';
 import type { RailRow } from '../../src/renderer/features/chat/presentation/conversations/rail-rows';
 import { WebChat } from '../../src/renderer/web/WebChat';
 import { createBrowserChatAccess } from '../../src/renderer/features/chat/adapters/web/chat-access';
