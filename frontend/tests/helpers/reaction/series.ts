@@ -8,7 +8,7 @@ import { join } from 'node:path';
 //   .run/okr-runs/<run_id>/series/<name>.ndjson          the rows (this file), one JSON object per line
 // With KR1_DIR set (a scratch run), the series folder sits beside it: <KR1_DIR>/../series.
 
-function seriesDir(): string {
+export function seriesDir(): string {
   if (process.env.KR1_DIR) return join(process.env.KR1_DIR, '..', 'series');
   // No run id from the runner: make one and keep it for the process, so report.ts and this file land in the same run folder.
   const id = (process.env.OKR_RUN_ID ??= `${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}-${randomBytes(2).toString('hex')}`);

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
 import { okrReactFormat, svgIconProblem } from '../../helpers/reaction/svg-icons';
 import { recordSeries } from '../../helpers/reaction/series';
+import { machineDuring } from '../../helpers/reaction/machine';
 import {
   KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, liveEnv, messageRows, openBar, pageNow,
   pause, probeControl, readPlays, readReactIcons, readWindow, runId, runNoise, saveLiveSeries, startCsProxy, startLiveWeb, openLiveDevice, clientMode,
@@ -74,6 +75,7 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       await pause(1_500);
 
       // The window: noise and taps run for NOISE_SECONDS together.
+      const startWall = Date.now();
       const start = await pageNow(page);
       const began = Date.now();
       // The chip only shows (a click opens the dialog), so every tap goes through the bar: a click or a long press.
@@ -105,6 +107,8 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       const [noise] = await Promise.all([runNoise(wires, conv, NOISE_HZ, NOISE_SECONDS, `noise-${run}`), taps]);
       const end = await pageNow(page);
       const measured = await readWindow(page, start, end);
+      // A slow second on a saturated machine is the machine's (its cores were taken), not the app's: see helpers/reaction/machine.ts.
+      const machine = machineDuring(startWall, measured.fps, FPS_MIN);
       const plays = await readPlays(page);
       const rows = await messageRows(page).count();
       const control = await probeControl(page);
@@ -136,14 +140,14 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       const fpsOk = measured.fps.length >= NOISE_SECONDS - 1 && measured.minFps >= FPS_MIN;
       recordCheck({
         row: 'animation', name: 'fps-noise', tier: 'playwright',
-        measured: `${mode}; min ${measured.minFps} / p5 ${measured.p5Fps} fps over ${measured.fps.length} x 1 s [${measured.fps.join(', ')}]; ${scenario}${valid ? '' : `; NOT VALID: ${why}`}`,
+        measured: `${mode}; min ${measured.minFps} / p5 ${measured.p5Fps} fps over ${measured.fps.length} x 1 s [${measured.fps.join(', ')}]; ${scenario}; ${machine.text}${valid ? (fpsOk || !machine.busy ? '' : '; NOT VALID: machine busy on every slow second') : `; NOT VALID: ${why}`}`,
         threshold: `every 1 s rAF window >= ${FPS_MIN} fps with >= ${NOISE_MIN_PER_SEC} msg/s of noise for ${NOISE_SECONDS} s`,
         value: measured.minFps, unit: 'fps', samples: measured.fps.length,
-        status: svgProblem ? 'fail' : !valid ? 'deferred' : fpsOk ? 'pass' : 'fail',
+        status: svgProblem ? 'fail' : !valid ? 'deferred' : fpsOk ? 'pass' : machine.busy ? 'deferred' : 'fail',
       });
       recordCheck({
         row: 'animation', name: 'longtasks-noise', tier: 'playwright',
-        measured: `${mode}; ${measured.longTasks} long tasks > ${LONG_TASK_MS} ms, worst task ${Math.round(measured.worstTaskMs)} ms in the window; ${scenario}${valid ? '' : `; NOT VALID: ${why}`}`,
+        measured: `${mode}; ${measured.longTasks} long tasks > ${LONG_TASK_MS} ms, worst task ${Math.round(measured.worstTaskMs)} ms in the window; ${scenario}; ${machine.text}${valid ? '' : `; NOT VALID: ${why}`}`,
         threshold: `0 long tasks > ${LONG_TASK_MS} ms with >= ${NOISE_MIN_PER_SEC} msg/s of noise for ${NOISE_SECONDS} s`,
         value: measured.longTasks, unit: 'long tasks', samples: measured.fps.length,
         status: svgProblem ? 'fail' : !valid ? 'deferred' : measured.longTasks === 0 ? 'pass' : 'fail',
@@ -201,10 +205,13 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       await pause(1_500);
 
       // The window: the storm alone, the viewer watching.
+      const startWall = Date.now();
       const start = await pageNow(page);
       const storm = await stormReacts(wires, conv, targets, STORM_HZ, STORM_SECONDS);
       const end = await pageNow(page);
       const measured = await readWindow(page, start, end);
+      // A slow second on a saturated machine is the machine's (its cores were taken), not the app's: see helpers/reaction/machine.ts.
+      const machine = machineDuring(startWall, measured.fps, FPS_MIN);
       const plays = await readPlays(page);
       const receive = await page.evaluate(() => (window as unknown as { __reactionBench?: { receive?(): unknown } }).__reactionBench?.receive?.() ?? null) as
         { played: number; dropped: number; late: number; peak: { small: number; big: number } } | null;
@@ -229,14 +236,14 @@ test.describe('live OKR 1: reaction animation under noise', () => {
       const fpsOk = measured.fps.length >= STORM_SECONDS - 1 && measured.minFps >= FPS_MIN;
       recordCheck({
         row: 'animation', name: 'fps-storm', tier: 'playwright',
-        measured: `${mode}; min ${measured.minFps} / p5 ${measured.p5Fps} fps over ${measured.fps.length} x 1 s [${measured.fps.join(', ')}]; ${scenario}${valid ? '' : `; NOT VALID: ${why}`}`,
+        measured: `${mode}; min ${measured.minFps} / p5 ${measured.p5Fps} fps over ${measured.fps.length} x 1 s [${measured.fps.join(', ')}]; ${scenario}; ${machine.text}${valid ? (fpsOk || !machine.busy ? '' : '; NOT VALID: machine busy on every slow second') : `; NOT VALID: ${why}`}`,
         threshold: `every 1 s rAF window >= ${FPS_MIN} fps with >= ${STORM_MIN_PER_SEC} reactions/s on my messages for ${STORM_SECONDS} s`,
         value: measured.minFps, unit: 'fps', samples: measured.fps.length,
-        status: !valid ? 'deferred' : fpsOk ? 'pass' : 'fail',
+        status: !valid ? 'deferred' : fpsOk ? 'pass' : machine.busy ? 'deferred' : 'fail',
       });
       recordCheck({
         row: 'animation', name: 'longtasks-storm', tier: 'playwright',
-        measured: `${mode}; ${measured.longTasks} long tasks > ${LONG_TASK_MS} ms, worst task ${Math.round(measured.worstTaskMs)} ms in the window; ${scenario}${valid ? '' : `; NOT VALID: ${why}`}`,
+        measured: `${mode}; ${measured.longTasks} long tasks > ${LONG_TASK_MS} ms, worst task ${Math.round(measured.worstTaskMs)} ms in the window; ${scenario}; ${machine.text}${valid ? '' : `; NOT VALID: ${why}`}`,
         threshold: `0 long tasks > ${LONG_TASK_MS} ms with >= ${STORM_MIN_PER_SEC} reactions/s on my messages for ${STORM_SECONDS} s`,
         value: measured.longTasks, unit: 'long tasks', samples: measured.fps.length,
         status: !valid ? 'deferred' : measured.longTasks === 0 ? 'pass' : 'fail',

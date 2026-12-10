@@ -190,6 +190,7 @@ details.how > summary .bar { font-size: 13px; color: var(--ink-3); }
       <li id="note-run"></li>
       <li>Every live check has a control: an injected 120 ms block the long-task probe must see, and live plays the no-replay check must see, so a broken probe can't pass.</li>
       <li>fps is <code>requestAnimationFrame</code> counted per 1 s window; long tasks come from a <code>PerformanceObserver</code> (tasks ≥ 50 ms).</li>
+      <li>The machine's CPU, load and busiest processes are sampled every second. A KR1 fps check that misses 50 fps only in seconds when the machine was saturated (all cores ≥ 85% busy, or load ≥ 1.5 × cores, which counts threads waiting for the disk) is <i>Not valid: machine busy</i>, not a fail: the app's frames waited for a core, which its own probes cannot see. Long tasks are always counted.</li>
       <li>KR4 cuts the client's link with a TCP gate, makes changes from other devices, then opens the link and times the catch-up.</li>
     </ul>
   </details>
