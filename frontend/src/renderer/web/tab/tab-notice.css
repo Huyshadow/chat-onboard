@@ -1,4 +1,4 @@
-/* Other-tab screens: the shell's frame with a card in the middle. Drawn by web/TabNotice. */
+/* Other-tab screens: the shell's frame with a card in the middle. Drawn by web/tab/TabNotice. */
 
 /* The shell's frame with a card in the middle: a top bar (name, tag, theme menu) and the same tokens. */
 .chat.tab-notice {

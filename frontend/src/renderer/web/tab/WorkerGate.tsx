@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { WorkerChatApi } from '../features/chat/ports/web-chat-api';
+import type { WorkerChatApi } from '../../features/chat/ports/web-chat-api';
 import { TabNotice } from './TabNotice';
 
 type Held = { kind: 'elsewhere' | 'displaced' } | { kind: 'error'; message: string } | null;

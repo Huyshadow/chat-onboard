@@ -4,7 +4,7 @@ import type { PageMessage } from '@renderer/features/chat/application/send/messa
 import { composerHint } from '../shared/attachment-display';
 import type { LocalSends } from '@renderer/features/chat/application/history/conversation';
 import { chatMessageFor } from '../shared/ui-copy';
-import { toastFor, type Toast } from '../thread/send-status';
+import { toastFor, type Toast } from '../thread/status/send-status';
 import { useDraft } from './useDraft';
 import { ComposerView } from './ComposerView';
 

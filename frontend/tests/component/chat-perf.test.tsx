@@ -5,13 +5,13 @@ import { fakeDesktop } from '../helpers/fake-desktop';
 import { api, composer, flush, msg, ONLINE, openConversation, page, range, signedIn, desktopAccess } from './chat-fixtures';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 import type { ChatBodyProps } from '../../src/renderer/features/chat/presentation/shell/ChatBody';
-import type { MessageRowProps } from '../../src/renderer/features/chat/presentation/thread/MessageRow';
+import type { MessageRowProps } from '../../src/renderer/features/chat/presentation/thread/messages/MessageRow';
 
 const renders = vi.hoisted(() => ({ rows: new Map<string, number>(), body: 0 }));
 
 
-vi.mock('../../src/renderer/features/chat/presentation/thread/MessageRow', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/presentation/thread/MessageRow')>();
+vi.mock('../../src/renderer/features/chat/presentation/thread/messages/MessageRow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features/chat/presentation/thread/messages/MessageRow')>();
   const Counted = memo(function Counted(props: MessageRowProps) {
     const key = props.message.key;
     renders.rows.set(key, (renders.rows.get(key) ?? 0) + 1);

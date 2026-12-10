@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { dayKey, dayLabel, threadItems, type ThreadItem } from '../../src/renderer/features/chat/presentation/thread/thread-items';
-import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/thread/thread-message';
+import { dayKey, dayLabel, threadItems, type ThreadItem } from '../../src/renderer/features/chat/presentation/thread/messages/thread-items';
+import type { ThreadMessage } from '../../src/renderer/features/chat/presentation/thread/messages/thread-message';
 
 // Set before any Date is built, so the local calendar day is the UTC day on every machine.
 process.env.TZ = 'UTC';

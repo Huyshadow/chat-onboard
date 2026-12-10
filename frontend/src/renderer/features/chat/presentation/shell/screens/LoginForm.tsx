@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
-import { PlatformTag, type Platform } from './PlatformTag';
+import { PlatformTag, type Platform } from '../rail/PlatformTag';
 
 /** Account name and password. The caller owns the request: this form only gathers the two values and shows its outcome. */
 export function LoginForm({ platform, device = null, busy, error, notice, onSubmit }: {

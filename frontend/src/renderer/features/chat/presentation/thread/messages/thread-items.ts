@@ -1,4 +1,4 @@
-import { continuesGroup, formatDate } from '../shared/model';
+import { continuesGroup, formatDate } from '../../shared/model';
 import type { ThreadMessage } from './thread-message';
 
 const DAY_MS = 86_400_000;

@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useThemeChoice } from '@renderer/web/useThemeChoice';
-import type { ThemeStore } from '@renderer/web/themeStore';
+import { useThemeChoice } from '@renderer/web/theme/useThemeChoice';
+import type { ThemeStore } from '@renderer/web/theme/themeStore';
 
 afterEach(() => {
   cleanup();

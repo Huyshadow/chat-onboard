@@ -6,9 +6,9 @@ import { ConversationRail } from '../features/chat/presentation/conversations/Co
 import { NewConversationDialog } from '../features/chat/presentation/conversations/NewConversationDialog';
 import { useDirectoryConversations } from '../features/chat/presentation/conversations/useDirectoryConversations';
 import { totalUnread } from '../features/chat/presentation/conversations/rail-rows';
-import { useOpenConvObserve } from '../features/chat/presentation/shell/useOpenConvObserve';
+import { useOpenConvObserve } from '../features/chat/presentation/shell/state/useOpenConvObserve';
 import { searchLoaded } from '../features/chat/presentation/conversations/loaded-search';
-import { BrowserThread, type ThreadControls } from './BrowserThread';
+import { BrowserThread, type ThreadControls } from './thread/BrowserThread';
 
 interface ChatLayoutProps {
   user: string;

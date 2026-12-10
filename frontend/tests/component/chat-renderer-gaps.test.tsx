@@ -5,7 +5,7 @@ import { api, bodies, composer, conv, convList, fakeDrafts, flush, msg, ONLINE, 
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
 import { AttachmentView } from '../../src/renderer/features/chat/presentation/attachments/AttachmentView';
 import { useDraft } from '../../src/renderer/features/chat/presentation/composer/useDraft';
-import { useScrollAnchor } from '../../src/renderer/features/chat/presentation/thread/useScrollAnchor';
+import { useScrollAnchor } from '../../src/renderer/features/chat/presentation/thread/scroll/useScrollAnchor';
 
 beforeEach(() => {
   fakeDesktop.reset();
