@@ -11,29 +11,19 @@ in the working tree on 2026-10-26. The source is a snapshot, not a Git submodule
 
 ## Run
 
-Use Node 24 (the copied database uses built-in `node:sqlite`) and pnpm 10.33:
+Use Node 24 (the desktop database uses built-in `node:sqlite`) and pnpm 10.33. The simplest start is `./run.sh` at the repository
+root: it starts the Go backend (`../backend`) and both apps. To run the frontend on its own while the backend runs:
 
 ```sh
-cd chat-learning
+cd frontend
 pnpm install --frozen-lockfile
-pnpm web   # browser UI + relay at http://127.0.0.1:4173 (open that exact URL); CHAT_SERVER and CHAT_AUTH_URL override the local defaults
+pnpm web     # browser UI + relay at http://127.0.0.1:4173 (open that exact URL)
+pnpm start   # the Electron desktop app (pnpm start:cpu: no GPU, CPU raster, to test weak machines)
 ```
 
-Instead of passing the variable inline, copy `.env.example` to `.env` (git-ignored); `pnpm web` loads it.
-
-In another terminal, from this same directory:
-
-```sh
-pnpm start               # macOS Electron chat application
-```
-
-Both need the existing **backend** backend, which is a separate repository and
-is not included here. Use the same running local server, normally
-`127.0.0.1:7001`. Sign in as `alice` in the browser and `bob` in the app (the password is `CHAT_DEMO_PASSWORD` in `backend/.env`), then
-select Conversation 1. That conversation must exist and contain both users.
-If your backend is the sibling of the original DeskFlow repository, start it
-from that repository with `scripts/demo.sh up` when needed. Moving this copy
-changes relative paths; it does not move the backend.
+`CHAT_SERVER` and `CHAT_AUTH_URL` override the local defaults; copy `.env.example` to `.env` (git-ignored) instead of
+passing them inline. Sign in as `alice` in the browser and `bob` in the app (the password is `CHAT_DEMO_PASSWORD` in
+`backend/.env`), then open Conversation 1.
 
 Sign-in uses the backend's account service; the bridge and the allowed chat-server addresses are limited to loopback, and there is no TLS.
 
@@ -63,7 +53,7 @@ ID differ from DeskFlow so normal launches use a separate application profile.
 | `src/chat` | Chat worker: `application/` rules; `adapters/` for TCP framing/client, engine, MessagePort, storage and HTTP media |
 | `src/db`, `src/main/adapters/db` | SQLite schema, transactions, encryption (`src/db/adapters/{sqlite,crypto,control}`) and key lifecycle |
 | `src/shared`, `src/platform` | Contracts and supporting utilities reached by the copied paths |
-| `tests` | Related unit, component, stress and packaged integration tests |
+| `tests` | Unit, component, contract, e2e (`tests/e2e/reaction` holds the live OKR specs) and packaged integration tests |
 
 The browser and desktop load `src/renderer/styles.css`, which shares `src/renderer/app/theme.css` and
 the per-area stylesheets under `src/renderer/features/chat/presentation/<area>/` (shell, conversations, thread, composer, attachments, reactions, shared) plus `src/renderer/web/tab/tab-notice.css` (imported by `styles.css`): sign-in, conversation sidebar (a compact strip on small screens),
@@ -104,9 +94,10 @@ Use [CodeGraph](docs/codegraph.md) for a local symbol and dependency index.
 ```sh
 pnpm lint && pnpm typecheck && pnpm test
 pnpm test:transport      # real loopback TCP/HTTP; separate from injected unit tests
-pnpm stress
+pnpm test:reaction       # reaction unit tests + reaction storage contract
+pnpm test:idb-browser    # IndexedDB store cases in Chromium
 pnpm exec playwright install chromium  # once, if not already installed
-pnpm e2e > /tmp/chat-learning-e2e.log 2>&1 &
+pnpm e2e > /tmp/chat-e2e.log 2>&1 &
 ```
 
 For the packaged binary, run tests after packaging with `DESKFLOW_E2E_PACKAGED=1 pnpm e2e:quick`.
@@ -118,14 +109,14 @@ already-running real backend, use
 
 ## Reaction renderer benchmark
 
-Seven ways of drawing a reaction (`thorvg-main`, `thorvg-worker` (default), `cached-blit-shared`, `lottie-svg`,
-`lottie-canvas`, `tlottie`, `js-sprite`) are measured on FPS, CPU, GPU, memory and interaction **in the real chat app**,
+Ten ways of drawing a reaction (`thorvg-main`, `thorvg-worker` (default), `cached-blit-shared`, `lottie-svg`,
+`lottie-canvas`, `lottie-worker`, `raw-worker`, `raw-main`, `tlottie`, `js-sprite`) are measured on FPS, CPU, GPU, memory and interaction **in the real chat app**,
 web and desktop. Design: `docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md`.
 
 The renderer is picked at startup from `frontend/.env` (or the process env, which wins); a restart picks up a change:
 
 ```sh
-REACTION_RENDERER=thorvg-worker   # any of the seven, or static
+REACTION_RENDERER=thorvg-worker   # any of the ten, or static
 REACTION_WORKERS=2                # 0..16; 0 = the same engine on the main thread
 REACTION_INTERACT_STOP=0          # 1 = scroll pauses plays, off-screen and tapped plays stop
 ```
@@ -146,3 +137,30 @@ pnpm bench:bytes                          # bytes per renderer (code + clips, ra
 One run by hand: `BENCH_KIND=lottie-svg REACTION_RENDERER=lottie-svg BENCH_SCENARIO=load bash scripts/test-live.sh ui
 tests/e2e/reaction/renderer-bench.spec.ts` (add `OKR_CLIENT=desktop` for the app). Do not run it next to demos, chaos
 suites or other live e2e: they share containers.
+
+## Reaction OKRs
+
+Five key results for reactions (smooth animation under load, bounded spam, fast multi-device agreement, offline catch-up,
+non-blocking storage), measured on the live stack through the real web client or desktop app:
+
+```sh
+pnpm test:okr            # KR1..KR5 on web; report at .run/okr-report.html
+pnpm test:okr:desktop    # the same on the packaged desktop app
+pnpm test:okr:3          # one KR
+```
+
+How to run and read them: [docs/verification-reaction.md](docs/verification-reaction.md). Live events, Grafana and the OKR
+board: [docs/observability.md](../docs/observability.md).
+
+## Reaction storm benchmark
+
+What happens when many other people's reactions land on your messages at once: 12 devices send 180 reactions a second
+onto 24 of the viewer's own messages, in the real chat on the live stack. "before" is the old receive behaviour, "after" the
+default (a pill finishes, then plays its newest tap; at most 32 small + 1 big received plays; taps older than 10 s never
+play). Each run records fps, long tasks and plays started, dropped and at most at once, under `.run/bench/storm/`.
+
+```sh
+pnpm bench:storm:quick   # a short run
+pnpm bench:storm         # 3 runs a side, sides alternate; bench:storm:rules / :messages / :both are variants
+pnpm bench:storm:report  # open the latest report
+```
