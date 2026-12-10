@@ -115,6 +115,7 @@ details.how > summary .bar { font-size: 13px; color: var(--ink-3); }
 .how-body { display: grid; gap: 14px; margin-top: 12px; font-size: 14px; }
 .how-body h4 { margin: 0 0 4px; font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
 .how-body ul, .how-body ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 80ch; }
+.how-body p.problem { background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; max-width: none; }
 .how-clients { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
 .how-clients > div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 4px; }
 .how-clients .who { font: 600 11px/14px var(--f-body); letter-spacing: .06em; text-transform: uppercase; }
@@ -145,7 +146,7 @@ details.how > summary .bar { font-size: 13px; color: var(--ink-3); }
 
   <section id="how" aria-labelledby="how-h">
     <h2 id="how-h">Each KR: precondition and how we solve it</h2>
-    <p class="muted">What has to be true before a KR is measured, the steps the client takes to meet the bar, and where web and desktop differ. Web runs in Chromium against the web bridge; desktop is the packaged Electron app. Both use the same live stack (core, CS, account service, Postgres, Redis).</p>
+    <p class="muted">Open a KR to see the problem, what we set up before measuring, and how we solve it. Web and desktop use the same server.</p>
     <div id="how-list" style="display: grid; gap: 14px;"></div>
   </section>
 
@@ -215,102 +216,101 @@ const LABELS = {
   'offline-taps-committed-once': 'Offline taps saved exactly once', 'offline-taps-survive-reload': 'Offline taps survive a reload', 'closed-chat-react-line': 'Closed chat shows who reacted',
   'conformance': 'Storage contract and IndexedDB cases', 'no-longtask-during-writes': 'No long task while writing',
 };
-// Per KR: what must hold before it is measured, how the client meets the bar, and what differs between web and desktop.
+// Per KR, in plain words: the problem, what is set up before measuring, the fix step by step ([short title, one sentence]),
+// and what differs between web and desktop.
 const HOW = {
   animation: {
-    bar: 'every 1 s window ≥ 50 fps, 0 long tasks > 50 ms',
+    bar: '≥ 50 fps every second, no freeze > 50 ms',
+    problem: 'Many messages arrive while reactions animate. If the animations and the new messages share the UI thread, the chat stutters.',
     pre: [
-      'The viewer has a group chat open with one reacted message near the top and 40 filler messages under it, scrolled up so the message stays tappable while new ones arrive.',
-      'The reaction files (Lottie set) are imported and the client is a clean build, so real animations play (no glyph fallback).',
-      'Warm-up: the picker bar is opened once so the clips are loaded; the window measures steady tapping, not the first import.',
-      'Noise: 12 other devices send 4.5 msg/s each (54 msg/s, at least 40 msg/s required) into the same chat for 20 s while the viewer taps and long-presses reactions through the real UI.',
-      'Control: an injected 120 ms block must be seen by the long-task probe, so a broken probe cannot pass.',
+      ['Chat', 'a group chat is open, the reacted message is near the top, 40 messages under it.'],
+      ['Load', '12 other devices send 54 messages a second for 20 s.'],
+      ['User', 'taps and long-presses reactions the whole time.'],
+      ['Ready', 'real animations are installed and loaded once before measuring.'],
     ],
     how: [
-      'Animations are drawn off the UI thread: the default renderer is ThorVG in a pool of 2 workers drawing on OffscreenCanvas; the UI thread only places the canvas.',
-      'One shared play book caps the plays: at most 40 small plays and one big group at a time; play() never throws, a failed play is counted, not retried.',
-      'Received taps get their own share (32 small, 1 big) so a flood of other people\'s taps never takes the slots my own taps need. When the share is full the play is not queued; each pill keeps only its latest tap and plays it when a slot frees.',
-      'Receive rules: no new play while scrolling fast; a pill must be half on screen for a short dwell; plays start staggered; a play fully off screen stops; a pill rests after a play (longer when workers are busy).',
-      'Worker clock is the worker\'s own requestAnimationFrame, and the worker clears its canvas when a play ends.',
-      'Incoming messages are applied in batches by the store, so 54 msg/s becomes a few renders a second, not 54.',
+      ['Draw off the UI thread', 'animations are drawn by 2 background workers (ThorVG), the UI thread only shows the result.'],
+      ['Cap the plays', 'at most 40 small animations and 1 big one at the same time.'],
+      ['Keep room for my taps', 'other people\'s taps may use only 32 of the 40, so my own tap always plays.'],
+      ['Drop, don\'t queue', 'when full, a reaction keeps only its newest tap and plays it when a slot frees.'],
+      ['Play only what is seen', 'no new animation while scrolling fast; it must stay on screen briefly; off-screen ones stop.'],
+      ['Batch new messages', '54 messages a second become a few screen updates a second, not 54.'],
     ],
-    web: 'Chromium page. Messages arrive in the page\'s chat Worker (via the web bridge) and only the snapshot is posted to the UI thread.',
-    desktop: 'Packaged Electron app. Messages arrive in the chat utility process and reach the renderer over IPC; the same ThorVG worker renderer draws. CHAT_GPU=off can force CPU raster to test weak machines.',
+    web: 'Messages are handled in a background Worker; the page only draws.',
+    desktop: 'Messages are handled in a separate chat process; the window only draws.',
   },
   spam: {
-    bar: '≤ 2 REACT frames/s at 20 taps/s; every tap counted once; ≥ 50 fps; RATE_LIMITED honoured',
+    bar: '≤ 2 requests a second, every tap counted once',
+    problem: 'A user taps very fast. Sending one request per tap floods the server, and resends can count a tap twice.',
     pre: [
-      'One message on screen; the viewer taps it 20 times a second for 10 s (200 real pointer clicks, mixed emoji across the bar\'s six reacts).',
-      'REACT frames are counted at the chat server\'s door by a TCP proxy, resends included.',
-      'Rate-limit part: 240 taps at 60/s on one message, three times the device budget (20/s, burst 40; account 60/s).',
-      'A ledger of what the person intended, tap by tap, is what the server and the screen must equal afterwards.',
+      ['Spam', '200 taps on one message, 20 a second, mixed emoji.'],
+      ['Over limit', '240 taps at 60 a second (the limit is 20 a second).'],
+      ['Counted at', 'the server\'s door, so every request and resend is seen.'],
     ],
     how: [
-      'A tap is drawn at once (+1 overlay) and saved to pending_reacts; nothing waits for the network.',
-      'Ops on the same message are merged before sending (add then remove cancels out), then one REACT batch per chat goes out every 500 ms: 20 taps/s becomes ≤ 2 frames/s.',
-      'One batch in flight per chat with a 5 s ACK timer. The server answers each op with its log seq (REACT_ACK_BATCH).',
-      'On RATE_LIMITED the client waits the retry_after_ms the server asked for and resends the SAME batch (same op ids), never re-merged, so the server can deduplicate.',
-      'Every op has a client_react_id: a resend that the server already applied is not counted twice.',
-      'The overlay stays until the store has pulled the log row at the ACK\'s seq, so the count on screen never flickers back.',
+      ['Show at once', 'a tap updates the screen right away and is saved on the device.'],
+      ['Merge', 'taps on the same message are combined (add then remove cancels out).'],
+      ['Send every 500 ms', 'one request per chat, so 20 taps a second become at most 2 requests.'],
+      ['One at a time', 'only one request per chat waits for an answer.'],
+      ['Respect the limit', 'if the server says "too fast", wait the time it asks, then resend the same request.'],
+      ['Unique tap ids', 'every tap has an id, so a resend is never counted twice.'],
     ],
-    web: 'The lane runs in the page; frames go through the web bridge to the CS. The proxy sits in front of the bridge\'s CS connection.',
-    desktop: 'The lane runs in the renderer and hands batches to the chat utility process, which holds the TCP socket to the CS.',
+    web: 'Requests go through the web bridge to the chat server.',
+    desktop: 'Requests go through the chat process, which holds the connection.',
   },
   sync: {
-    bar: 'all screens equal the server once quiet; p95 ≤ 1,000 ms over ≥ 60 samples',
+    bar: 'all devices show the same counts; 95% within 1 s',
+    problem: 'Several people react at the same time on different devices. Every screen must end with the same, correct counts, quickly.',
     pre: [
-      'Four devices, four different people in one group, all with the chat open.',
-      'Simulation: for 10 s all four tap three shared messages at once (mostly one more of a random react, sometimes "remove my reactions").',
-      'Latency: the people take turns tapping a fourth message, 24 taps × 3 receiving devices = 72 samples; a sample times out at 6 s.',
-      'A ledger of each person\'s intended reactions is the truth the server\'s react log and every screen are compared with.',
+      ['Devices', '4 people in one group, chat open on each.'],
+      ['Race', 'all 4 tap 3 shared messages at once for 10 s.'],
+      ['Timing', 'they take turns tapping a 4th message; 72 measurements.'],
     ],
     how: [
-      'The server keeps one react log per chat; every op is a row with a seq. A message\'s counts are the sum of its rows (the fold).',
-      'After applying a batch the server pushes REACT_SIGNAL to the other devices: only message ids, no counts.',
-      'An open chat collects the signalled ids and does ONE pull in the next microtask (GET /reacts/log after its cursor). One pull in flight per chat, at least 100 ms apart; what arrives meanwhile goes in the next pull.',
-      'A pulled page is folded in memory and drawn at once, while the store writes rows + reaction_rev + cursor in one transaction. A failed write leaves the cursor, so the retry takes the same page and seq ≤ reaction_rev stops double counting.',
-      'Screen messages are verified against the log; a mismatch not repaired in time is logged as react.diverged.',
-      'A closed chat only marks messages stale and queues one background catch-up, so the chat list can say "X reacted".',
+      ['One log on the server', 'every reaction is a numbered row; the count is the sum of the rows.'],
+      ['Small ping', 'the server tells other devices only which messages changed, no counts.'],
+      ['One pull', 'the device fetches the new rows once for all pings that arrived together.'],
+      ['Show, then save', 'the new counts are drawn at once while they are saved in one step.'],
+      ['No double count', 'rows already applied are skipped if a pull is repeated.'],
+      ['Closed chats', 'only marked; fetched in the background so the chat list says "X reacted".'],
     ],
-    web: 'Each device is a Chromium page; the pull goes from the page\'s Worker through the web bridge to the core.',
-    desktop: 'The chat process pulls straight from the core and writes through the DB process; the renderer gets the folded counts.',
+    web: 'Each device is a browser tab; the Worker fetches the rows.',
+    desktop: 'The chat process fetches the rows and saves them.',
   },
   o2o: {
-    bar: 'chips equal the server within 5 s of the link returning; no replayed animation; offline taps saved exactly once',
+    bar: 'up to date within 5 s, nothing replays, offline taps saved once',
+    problem: 'A device goes offline and misses reactions. When it comes back it must catch up fast, not replay old animations, and not lose or double its own offline taps.',
     pre: [
-      'Device C is the author of 12 messages (only the author plays other people\'s reactions), opened in C\'s chat.',
-      '"Offline" = the TCP gate in front of C\'s chat socket is cut and the core\'s HTTP calls fail (Chromium offline mode would keep the WebSocket up).',
-      'Round 1: while C is away, A and B add 24 reactions. Round 2: 100 more while C is away again.',
-      'Offline taps: C taps while offline; in one case the first REACT\'s answer is dropped on the way back; in another C reloads while still offline.',
-      'Controls: live reactions must play before the outage and after the catch-up, so "0 plays" is real.',
+      ['Offline', 'device C loses its connection.'],
+      ['Missed', 'others add 24 reactions, then 100 more in a second outage.'],
+      ['Own taps', 'C taps while offline; once the server\'s answer is lost, once C reloads while offline.'],
     ],
     how: [
-      'On reconnect the client first pulls every open chat from its cursor (priority queue), and only then resends and flushes pending taps.',
-      'The pull brings everything missed in log pages of 500 rows; if the server pruned rows (RESYNC_REQUIRED) the cursor jumps to the log start and messages are refetched.',
-      'No replay: the page remembers the newest rev it played per message. A pull that jumps rev 5 → 7 plays 7 once and never 6; untouched messages play nothing; a reload plays nothing (played state is live only, the count already shows).',
-      'Offline taps stay in pending_reacts in local storage, so they survive a reload; nothing is sent while offline.',
-      'When the link returns, the same batch with the same op ids is sent. If the answer was lost, the resend is deduplicated by client_react_id, so each tap is saved once.',
-      'Closed chats get a background catch-up so the chat list row names who reacted.',
+      ['Catch up first', 'on reconnect, fetch everything missed, then send my waiting taps.'],
+      ['No replay', 'each message remembers the last reaction it animated; older ones never play again.'],
+      ['Taps kept on the device', 'offline taps are saved, so a reload keeps them.'],
+      ['Same ids on resend', 'if an answer is lost, the resent taps are recognised and saved only once.'],
+      ['Chat list', 'closed chats catch up in the background and show "X reacted".'],
     ],
-    web: 'Pending ops and the cursor live in IndexedDB (owned by the page\'s Worker), so a reload keeps them.',
-    desktop: 'Pending ops and the cursor live in SQLite in the DB utility process; the chat process resends after its reconnect.',
+    web: 'Waiting taps are saved in the browser database (IndexedDB).',
+    desktop: 'Waiting taps are saved in the app database (SQLite).',
   },
   dal: {
-    bar: 'contract and IndexedDB cases pass; 0 long tasks > 50 ms on the UI thread while writing',
+    bar: 'storage tests pass, no freeze > 50 ms while saving',
+    problem: 'Saving many reactions to the local database can freeze the screen if it runs on the UI thread.',
     pre: [
-      'Conformance: the vitest storage contract and the IndexedDB cases in Chromium, no server.',
-      'W1: another member reacts to 200 messages in one REACT; the signal names all 200; the page pulls once and applies a 200-row page.',
-      'W2: a burst of 100 REACT frames of 2 ops, 10 ms apart, from ten other accounts (inside the rate limit, every ACK must be OK).',
-      'Real accounts, real group, real SEND/REACT frames on the live stack; a 120 ms control block proves the probe works.',
+      ['Big page', 'another member reacts to 200 messages at once.'],
+      ['Burst', '100 small reaction requests, 10 ms apart, from 10 accounts.'],
+      ['Tests', 'the storage test suite runs on its own first.'],
     ],
     how: [
-      'The database never runs on the UI thread: all reads and writes go through a data-access layer (DAL) that lives in another thread or process.',
-      'A log page is folded once in memory and written in one transaction (rows, reaction_rev, cursor), not one write per row.',
-      'Signals in one tick share one pull; one pull in flight per chat, so a burst becomes a few pulls, not 100.',
-      'The UI thread only receives the posted, already-folded state and renders it.',
+      ['Database off the UI thread', 'all reads and writes happen in another thread or process.'],
+      ['One write per page', 'a page of rows is saved in one step, not row by row.'],
+      ['Fewer fetches', 'pings that arrive together share one fetch.'],
+      ['UI only draws', 'the screen gets the final counts and just shows them.'],
     ],
-    web: 'IndexedDB inside the page\'s Worker. The UI thread gets postMessage snapshots.',
-    desktop: 'SQLite inside the "DeskFlow DB" utility process; the chat process writes through it. The renderer only sees IPC and render work.',
+    web: 'IndexedDB runs in a background Worker.',
+    desktop: 'SQLite runs in a separate database process.',
   },
 };
 const NAMES = { web: 'Web', desktop: 'Desktop' };
@@ -382,10 +382,12 @@ const value = (client, key) => { const [row, name] = key.split('/'); return chec
   document.getElementById('lede').innerHTML = parts.join('');
 }
 
+const li = ([t, d]) => `<li><b>${esc(t)}</b> — ${esc(d)}</li>`;
 document.getElementById('how-list').innerHTML = KRS.map((k) => { const h = HOW[k.row];
-  return `<details class="panel how" id="how-${k.row}"><summary><span class="tag">${k.n}</span><h3>${esc(k.title)}</h3><span class="bar">bar: ${esc(h.bar)}</span></summary><div class="how-body">`
-    + `<div><h4>Precondition</h4><ul>${h.pre.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>`
-    + `<div><h4>How we solve it</h4><ol>${h.how.map((p) => `<li>${esc(p)}</li>`).join('')}</ol></div>`
+  return `<details class="panel how" id="how-${k.row}"><summary><span class="tag">${k.n}</span><h3>${esc(k.title)}</h3><span class="bar">${esc(h.bar)}</span></summary><div class="how-body">`
+    + `<p class="problem"><b>Problem.</b> ${esc(h.problem)}</p>`
+    + `<div><h4>Before we measure</h4><ul>${h.pre.map(li).join('')}</ul></div>`
+    + `<div><h4>How we solve it</h4><ol>${h.how.map(li).join('')}</ol></div>`
     + `<div class="how-clients"><div><span class="who web">Web</span><span>${esc(h.web)}</span></div><div><span class="who desktop">Desktop</span><span>${esc(h.desktop)}</span></div></div>`
     + '</div></details>'; }).join('');
 
