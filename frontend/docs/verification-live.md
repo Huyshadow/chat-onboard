@@ -1,5 +1,7 @@
 # Chat live verification — 2026-10-27
 
+> **Historical record.** The results below are from the date in the title and are not rerun. Some commands have since gone (`pnpm stress`, `pnpm kr1`). Current checks: `pnpm lint && pnpm typecheck && pnpm test`, `pnpm test:transport`, `pnpm e2e`, and the reaction OKRs in [verification-reaction.md](verification-reaction.md).
+
 Tested chat-learning `main` at `ec0d13a` and the external backend `main`
 at `c768ae6`, both with existing uncommitted changes. No remote fetch, commit
 or push was performed. Runtime: macOS arm64, Node 24.14.1, pnpm 10.33.0.

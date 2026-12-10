@@ -55,7 +55,6 @@ An existing healthy backend is reused; a partially running backend must be stopp
 before starting again. Logs are in `backend/.run/` and the frontend terminal.
 
 To start Electron on its own, run `cd frontend && pnpm start` while the backend runs (it signs in the same way).
-The default launcher runs in direct mode; Kafka is optional and has its own backend demos.
 
 ## Demo for an audience
 
@@ -77,7 +76,7 @@ pnpm web:build
 ```
 
 Backend checks: `cd backend && go vet ./... && go test -p 1 ./...`.
-Tests requiring PostgreSQL/Redis/Kafka need the test environment documented in
+Tests requiring PostgreSQL/Redis need the test environment documented in
 [backend/CLAUDE.md](backend/CLAUDE.md); tests may skip if it is absent. Never run
 integration tests against the demo database.
 
@@ -120,6 +119,21 @@ pnpm test:live down    # stop the test containers
 `SKIP` lines before calling a run green. `DEMO_PAUSE_MS=0 DEMO_SLOWMO_MS=0 ./run.sh demo` is a quick end-to-end check of
 sign-in, sessions and the operator commands. What is automated and what is not is listed in
 [docs/testing/login-and-new-chat.md](docs/testing/login-and-new-chat.md).
+
+## Reactions
+
+Messages carry multi-emoji reactions with Lottie animations, synced through a per-chat react log on the server
+(REACT batches up, REACT_SIGNAL down, the client pulls the log). Five key results are checked on the live stack:
+
+```sh
+cd frontend
+pnpm test:okr            # web; the HTML report is frontend/.run/okr-report.html
+pnpm test:okr:desktop    # desktop app
+```
+
+See [frontend/docs/verification-reaction.md](frontend/docs/verification-reaction.md) for the checks,
+[docs/observability.md](docs/observability.md) for logs, metrics and the live OKR board, and the renderer and storm
+benchmarks in [frontend/README.md](frontend/README.md).
 
 ## Repository
 

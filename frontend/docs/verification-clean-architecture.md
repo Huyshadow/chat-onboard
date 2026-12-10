@@ -1,5 +1,7 @@
 # Clean architecture verification — 2026-11-04
 
+> **Historical record.** The results below are from the date in the title and are not rerun. Some commands have since gone (`pnpm stress`, `pnpm kr1`). Current checks: `pnpm lint && pnpm typecheck && pnpm test`, `pnpm test:transport`, `pnpm e2e`, and the reaction OKRs in [verification-reaction.md](verification-reaction.md).
+
 Worktree: `/Users/lap15231/.codex/worktrees/b735/chat-onboard/frontend`
 Branch: `refactor/frontend-clean-architecture`
 Base: `ebb46e17ac484aedb84955dcfb60838fb0f5f119`

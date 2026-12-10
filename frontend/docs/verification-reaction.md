@@ -1,98 +1,70 @@
-# Reaction KR1 harness
+# Reaction OKR checks
 
-This harness measures the five KR1 lines for message reactions against the web client
-and against a reference simulation. Design: [spec](superpowers/specs/2026-11-05-reaction-kr1-harness-design.md).
-The web client does not yet expose the test seam, so the Playwright half reports
-`missing` until the web refactor adds it.
+Five key results (KRs) for message reactions, each measured on the **live stack** (Go core, CS, account service,
+Postgres and Redis in Docker, started by `scripts/test-live.sh`) through the real web client or the real desktop app.
+The scripts are in `scripts/okr/`, the specs in `tests/e2e/reaction/live-*.spec.ts`.
+
+| KR | What it proves | Script | Specs |
+| --- | --- | --- | --- |
+| KR1 | Smooth animation under load: every 1 s window ≥ 50 fps, 0 long tasks > 50 ms while 54 msg/s arrive | `kr1-animation.sh` | `live-animation-noise` |
+| KR2 | Spam taps stay bounded: ≤ 2 REACT frames/s at 20 taps/s, every tap counted once, RATE_LIMITED honoured | `kr2-spam.sh` | `live-spam`, `live-ratelimit` |
+| KR3 | Devices agree fast: every screen equals the server, p95 ≤ 1,000 ms | `kr3-sync.sh` | `live-sync` |
+| KR4 | Offline to online: caught up within 5 s, nothing replays, offline taps saved exactly once | `kr4-o2o.sh` | `live-o2o-catchup`, `live-o2o-offline-taps` |
+| KR5 | Local storage never blocks: storage contract passes, 0 long tasks while the store writes | `kr5-dal.sh` | vitest `tests/contract`, `test:idb-browser`, `live-dal-longtask` |
+
+What each KR sets up and how the client meets it, in plain words, is in the run's HTML report (section
+"Each KR: precondition and how we solve it").
 
 ## Running it
 
 | Command | What it runs |
 | --- | --- |
-| `pnpm test:reaction` | Unit tests in `tests/unit/reaction` and the stress/mutant tests in `tests/stress/reaction`. No browser. |
-| `pnpm e2e:reaction` | `pnpm web:build`, then the Playwright specs in `tests/e2e/reaction` against the built web client. Set `REACTION_TARGET_URL` to test an already running app instead. |
-| `pnpm kr1` | Clears `.run/kr1`, runs both of the above (the second still runs if the first fails), prints the KR1 table and writes `.run/kr1-report.json` and `.run/kr1-report.md`. Exits non-zero unless every row is `pass` or `deferred`. |
+| `pnpm test:okr` | KR1 to KR5 on the web client, one after another, then the KR table, the tap ledger and the HTML report |
+| `pnpm test:okr:desktop` | The same on the packaged Electron app (`OKR_CLIENT=desktop`) |
+| `pnpm test:okr:svg`, `pnpm test:okr:desktop:svg` | With still SVG icons instead of Lottie (KR1 then checks that nothing animates) |
+| `pnpm test:okr:1` … `pnpm test:okr:5` | One KR |
+| `OKR_KRS="kr1-animation kr3-sync" pnpm test:okr` | Only those KRs (the others show as "Not run") |
+| `pnpm test:okr:demo` | A visible run for an audience (`scripts/okr/demo.sh`) |
+| `pnpm test:reaction` | Unit tests in `tests/unit/reaction` and the reaction storage contract. No browser, no server. |
 
-Each check writes a small JSON file to `.run/kr1/` (`KR1_DIR` overrides the directory).
-The report reads those files and compares them with the list in
-`tests/helpers/reaction/kr1-checks.json`.
+A KR that fails does not stop the run: every KR runs and the script exits non-zero at the end, naming the failed KRs.
+Only one live runner at a time: the stack, its database and Redis DB 4 are shared.
 
-## Reading the table
+Options (environment): `OKR_CLIENT=web|desktop`, `OKR_REACT_FORMAT=lottie|svg|sprite`, `OKR_RENDERER` /
+`OKR_WORKERS` / `OKR_INTERACT_STOP` (renderer benchmark), `OKR_OBSERVE=0` (no observe collector),
+`OKR_KEEP_STACK=1` (leave the stack up between KRs).
+
+## Where the results go
+
+- `.run/okr-runs/<run id>/checks/*.json`: one file per check (`row`, `name`, `status`, `value`, `threshold`, `measured`).
+  `.run/kr1` is a link to the latest run's checks.
+- `.run/okr-runs/<run id>/backend/`: the CS and core logs of each KR; `scripts/okr/ledger.mjs` follows every tap from the
+  click to the server row and to every device's screen.
+- `.run/okr-runs/<run id>/report.html`, latest at **`.run/okr-report.html`**: status per KR and client, headline numbers
+  against the run before, fps and latency charts, every check, the tap ledger. Rebuild it by hand with
+  `node scripts/okr/report-html.mjs [run id]`.
+- While a run is going, the OKR board at `$CHAT_OBSERVE_URL/okr` (default `http://127.0.0.1:7090/okr`) shows live state.
+  See [observability](../../docs/observability.md).
+
+## Reading the status
 
 | Status | Meaning |
 | --- | --- |
-| `pass` | Every expected check ran and met its threshold. |
-| `fail` | At least one check ran and missed its threshold. The details column gives the measured value and the limit. |
-| `deferred` | Every check ran, but at least one is deliberately postponed. Counts as success. |
-| `missing` | At least one expected check never ran, for example the app has no harness seam or the spec crashed first. It is not a measurement, and it fails the run. The details column lists the absent checks. |
+| Pass | The check ran and met its threshold. |
+| Fail | The check ran and missed its threshold. Its details give the measured value and the limit. |
+| Not valid (`deferred`) | The check ran, but the measurement does not count, for example "no animation played" because the reaction files were missing. |
+| Missing | The check never ran (the spec died first). Read `backend/*-electron-direct-e2e.log` in the run folder. |
+| Not run | The KR was left out of this run (`OKR_KRS`). |
 
-`fail` outranks `missing`, and `missing` outranks `deferred`.
+A KR passes only when all of its checks pass.
 
-The `dal` row stays `missing` until piece 2 (the IndexedDB adapter and its conformance
-suite) exists. `sync` and `o2o` also stay `missing` until the client is plugged in, even though
-their simulation checks (`sim-convergence`, `sim-catchup`) already pass.
+## Probe controls
 
-## Plugging the web client in
+Every live check proves its probe works, so a broken probe cannot pass: the long-task observer must see an injected
+120 ms block, and the no-replay check must see live reactions play before the outage and after the catch-up.
 
-The seam has two parts, both typed in `tests/helpers/reaction/contract.ts`.
+## Numbers depend on the machine
 
-**In.** Before the app loads, the specs set `window.__REACTION_E2E__` with `serverUrl`
-(WebSocket URL of the bridge), `assetBaseUrl` (frames are `<assetBaseUrl><frameId>.svg`),
-`userId`, `deviceId` and `conversations`. When it is present the app must talk to that server as that
-user and device.
-
-`conversations` lists the conversation ids the app syncs, and exactly those. The wire protocol has no frame
-that tells a client which conversations exist, so a client that connects after seeding and goes offline
-straight away (the DAL spec's device B) could never learn them from the server. `ready()` resolves only after
-the app has caught up on all of them, and `stats().eventCursor` is the minimum cursor over them.
-
-**Out.** The app must expose `window.__reactionHarness` with these methods:
-
-| Method | Behavior |
-| --- | --- |
-| `ready()` | Resolves once the socket is connected and the app has caught up on every conversation in `conversations` (cursor at the server high-water mark). |
-| `select(convId, messageSeq, frameId)` | The user picks a frame for a message. |
-| `remove(convId, messageSeq)` | The user removes the frame. |
-| `frameOf(convId, messageSeq)` | Current `{ frameId, revision, status }` (`pending`, `confirmed` or `failed`), or `null`. |
-| `onFrameChange(listener)` | Calls back on every change; returns an unsubscribe function. |
-| `setOnline(online)` | Takes the app's own connection down or up. |
-| `reload()` | An in-app reload: drop all in-memory state and rebuild it from browser storage. Do not navigate. A real navigation cannot load while the browser context is offline. |
-| `quiesce()` | Resolves when nothing is in flight and the outbox is empty. |
-| `stats()` | `{ wireFrames, playCalls, outboxSize, eventCursor }`. `eventCursor` is the minimum over the synced conversations, so a spec that compares it with one conversation's high water gives the device only that conversation. |
-
-`playCalls` counts animation plays started for frames this device did not just select locally:
-received live, caught up after being offline, or loaded from history. It must stay 0. A play for the
-user's own click is not counted.
-
-Frame operations are counted at the server, not in the page, so a socket owned by a Worker is fine.
-
-## Wire protocol
-
-Messages are JSON over one WebSocket, opened at `serverUrl?user=<userId>&device=<deviceId>`.
-Sequence numbers and ids are decimal strings.
-
-| Direction | Frame | Notes |
-| --- | --- | --- |
-| client to server | `FRAME_SELECT` | `op_id`, `conversation_id`, `message_seq`, `frame_asset_id`, `base_revision`. |
-| client to server | `FRAME_REMOVE` | Same without `frame_asset_id`. |
-| client to server | `FETCH_EVENTS` | `req_id`, `conversation_id`, `after`, `through`, `limit`. Answered by `FETCH_EVENTS_OK` (`events`, `high_water`). |
-| client to server | `FETCH_MESSAGE` | `req_id`, `conversation_id`, `message_seq`. Answered by `FETCH_MESSAGE_OK` (`frame_asset_id`, `frame_revision`). |
-| server to client | `ACK` | `op_id`, `outcome` (`APPLIED` or `NOOP`), `event_seq`, `frame_asset_id`, `frame_revision`. |
-| server to client | `REJECT` | `op_id`, `code` (`CONFLICT`, `ID_REUSE`, `FORBIDDEN`, `UNKNOWN_MESSAGE`, `UNKNOWN_FRAME`), optionally `current`. |
-| server to client | `EVENT` | `kind` (`message_created`, `frame_selected`, `frame_removed`), `event_seq`, `message_seq`, actor ids, `op_id`, `frame_asset_id`, `frame_revision`, `is_noop`. Events carry the message's new revision. |
-| server to client | `FETCH_FAILED` | `req_id`; the client retries. |
-
-`MESSAGE_SEND` is not modeled: messages are seeded and arrive as `message_created` events.
-Ordering never uses timestamps.
-
-## Spam throttle
-
-The spam check taps 20 times a second for 10 seconds and allows at most 2 frame operations in any
-rolling second, with the last tap winning. The client must therefore coalesce taps per message and
-send at most one frame operation per message every 600 ms.
-
-## Where these numbers came from
-
-The numbers recorded with this change come from a Linux cloud container (Node 22.23, headless
-Chromium), not from the Mac. Frame rates and long tasks depend on the machine, so run `pnpm kr1`
-on the Mac (Node 24) before treating the animation and spam rows as the KR1 result.
+fps and long tasks depend on the machine and on what else runs. Compare a run only with earlier runs on the same
+machine and client (the report's "was" values do that), and never run the OKRs next to a demo, a benchmark or another
+live e2e suite.

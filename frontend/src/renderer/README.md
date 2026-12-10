@@ -39,4 +39,4 @@ messages the page holds and the login/logout/send/retry actions, so the browser 
 Both platforms give the conversation list and the New chat dialog a `DirectoryPort` (IPC on desktop, the bridge's
 `/api/directory/*` routes in the browser).
 
-For the browser flow, start with `web/WebChat.tsx`, then the hooks `presentation/shell/useBrowserChat.ts`, `shell/useWebSession.ts` and `conversations/useDirectoryConversations.ts`, then `application/access/browser-chat.ts`, `application/directory/known-conversations.ts` and `web/api.ts`.
+For the browser flow, start with `web/WebChat.tsx`, then the hooks `presentation/shell/useBrowserChat.ts`, `shell/useWebSession.ts` and `conversations/useDirectoryConversations.ts`, then `application/access/browser-chat.ts`, `application/directory/known-conversations.ts` and `adapters/web/worker-api.ts`.

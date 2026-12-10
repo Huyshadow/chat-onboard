@@ -1,5 +1,7 @@
 # Verification record
 
+> **Historical record.** The results below are from the date in the title and are not rerun. Some commands have since gone (`pnpm stress`, `pnpm kr1`). Current checks: `pnpm lint && pnpm typecheck && pnpm test`, `pnpm test:transport`, `pnpm e2e`, and the reaction OKRs in [verification-reaction.md](verification-reaction.md).
+
 ## Legacy cleanup follow-up — 2026-11-04
 
 Verified on macOS arm64, Node 24.22.2, pnpm 10.33.0. Applied the supplied

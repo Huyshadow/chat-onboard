@@ -203,7 +203,7 @@ them. The browser demo only shows attachment names.
   the ACK case and the peer's DELIVER case in the debugger.
 - Disconnect/reconnect the backend and follow INBOX/SYNC before resend.
 - Run `pnpm test:transport` for real loopback TCP and HTTP tests.
-- Read `tests/stress/chat-dal.stress.ts` for refused writes, restart and catch-up.
+- Read `tests/unit/chat/chat-dal-store.test.ts` and `tests/unit/chat/chat-host-restart.test.ts` for refused writes, restart and catch-up.
 - Quit/relaunch the desktop and check history/outbox recovery. For a fresh test
   profile, use `pnpm start -- --user-data-dir=/tmp/chat-learning-profile`.
 

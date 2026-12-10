@@ -110,7 +110,7 @@ cd frontend && pnpm test:okr:svg        # = OKR_REACT_FORMAT=svg bash scripts/ok
 - **KR2 to KR5** are about counts, sync and the DAL and do not change. KR4's replay check counts play *requests* (the wrapper the app
   mounts when it decides to play), which do not depend on the files.
 - **Reading the result.** The KR table printed at the end of the run has a `React format: svg` line under it, and
-  `kr1-report.json` has `reactFormat`. An svg run measures still icons: do not compare its KR1 numbers with a Lottie run's.
+  the run's HTML report names the format in its eyebrow line. An svg run measures still icons: do not compare its KR1 numbers with a Lottie run's.
 
 ### Troubleshooting
 
@@ -147,7 +147,7 @@ deps.observe?.emit('react.picker_opened', { conv_id: convId, msg_id: msgId, sour
 
 **2. If the module has no observer yet,** add `observe?: ReactObserver` to its deps and pass it from the
 composition root that builds it. The three roots: `src/renderer/features/chat/adapters/page-observer.ts` (page),
-`src/chat/application/react-observe.ts` (chat process), `src/main/compose/observe.ts` (main process).
+`src/chat/application/reactions/react-observe.ts` (chat process), `src/main/compose/observe.ts` (main process).
 
 **3. Privacy.** Ids, emoji keys, counts and times only. Never message text, file names, or a raw user id (the
 envelope hashes the user). An error carries `stack_hash`, never the stack.

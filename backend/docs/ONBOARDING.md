@@ -79,8 +79,8 @@ ACK means committed in Postgres.
 | A frame or error | `proto` and its compatibility fixtures; the CS speaks v5 only, frame numbers are append-only |
 | SEND, SYNC, recall or receipts | Matching README demo, `router`, `sequencer`, `store` and package tests |
 | Ownership or recovery | `sequencer`, `store.Append` or `relay`; preserve fencing and outbox guarantees |
-| Files | `media`, `store/media.go`, `store/jobs.go`, `cli/upload.go` |
-| Security | `auth`, `keys`, `cli/crypto.go`, `e2ee/doc.go`; server code treats ciphertext as opaque |
+| Files | `media`, `internal/core/adapters/postgres/media.go`, `jobs.go`, `internal/client/adapters/http/upload.go` |
+| Security | `auth`, `keys`, `internal/client/adapters/cryptosession/session.go`, `internal/client/adapters/e2ee/doc.go`; server code treats ciphertext as opaque |
 | Startup or shutdown | The role file in `cmd/chat`, `ops.go`, role and drain tests |
 | A milestone | Matching spec in `docs/superpowers/specs`; plans/QA reports are historical evidence |
 
