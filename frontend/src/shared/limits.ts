@@ -66,6 +66,11 @@ export const RECEIVE_PLAYS_SMALL = 32;
 export const RECEIVE_PLAYS_BIG = 1;
 /** A received tap not played within this long of arriving never plays: scrolling back to it later shows only its count. */
 export const RECEIVE_PLAY_TTL_MS = 10_000;
+/**
+ * A received play still running this long is stopped and its slot freed: its renderer never answered (a worker that hangs without an
+ * error). Twice the longest clip (effect.json / activate.json, 3 s); clip time follows the clock, so a slow machine drops frames, not time.
+ */
+export const RECEIVE_PLAY_MAX_MS = 6_000;
 /** Minimum time between consecutive pull requests for one chat. */
 export const REACT_PULL_MIN_INTERVAL_MS = 100;
 /** A failed pull of a chat on screen is asked again after this long, then twice as long each time (up to REACT_BACKOFF_MAX_MS). */
