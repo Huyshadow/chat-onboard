@@ -13,7 +13,7 @@ export const FRAME_REACTS = SEEDED_REACTS;
 /** How many builtins the bar shows (the first by id); the chevron's panel lists every one. */
 export const BAR_REACTS = 6;
 /** The panel's grid columns; matches `grid-template-columns` of `.chat-frame-menu[data-wide]` in thread.css. */
-const PANEL_COLUMNS = 6;
+const PANEL_COLUMNS = 8;
 const seededLabel = new Map<string, string>(SEEDED_REACTS.map((r) => [r.key, r.label]));
 
 interface FrameReact { id: string; key: string; label: string; custom?: boolean }
@@ -326,21 +326,26 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
           {!wide && clearButton}
           {custom && (
             // The bar's chevron opens the panel; in the panel it sits in the tab row (All, My reacts) and folds it back.
+            // Telegram's category footer: icon-only tabs, named by aria-label and their tooltip.
             <span className="chat-frame-foot">
               {wide && (
                 <span role="tablist" aria-label="Reaction sets" className="chat-frame-tabs">
-                  <button type="button" role="tab" aria-selected={tab === 'all'} onClick={() => setTab('all')}>
+                  <button type="button" role="tab" aria-label="All" title="All" aria-selected={tab === 'all'} onClick={() => setTab('all')}>
                     <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.5" /><rect x="9" y="2" width="5" height="5" rx="1.5" /><rect x="2" y="9" width="5" height="5" rx="1.5" /><rect x="9" y="9" width="5" height="5" rx="1.5" /></svg>
-                    All
                   </button>
-                  <button type="button" role="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>
+                  <button type="button" role="tab" aria-label="My reacts" title="My reacts" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>
                     <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="3" /><path d="M2.5 14c.5-3 2.8-4.5 5.5-4.5s5 1.5 5.5 4.5z" /></svg>
-                    My reacts
                   </button>
                 </span>
               )}
               <button type="button" className="chat-frame-more" aria-label={wide ? 'Fewer reacts' : 'More reacts'} aria-expanded={wide}
-                onClick={() => { if (wide) setTab('all'); setExpanded(!wide); setManage(false); }}>
+                onClick={() => {
+                  if (wide) setTab('all');
+                  // Opening the panel: every react plays its hover clip once as it appears (Telegram's appear play), not only the bar's six.
+                  else setIntro(new Set(builtins.map((r) => r.id)));
+                  setExpanded(!wide);
+                  setManage(false);
+                }}>
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d={wide ? 'M3 10l5-5 5 5' : 'M3 6l5 5 5-5'} /></svg>
               </button>
             </span>

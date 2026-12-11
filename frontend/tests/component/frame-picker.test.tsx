@@ -402,6 +402,15 @@ describe('sender plays: hover once, click small, long press big', () => {
     expect(act).not.toHaveBeenCalled();
   });
 
+  it('opening the panel plays every react\'s hover clip once, the panel-only ones too', async () => {
+    openPicker();
+    assets.urls.set('whale/hover.json', '/assets/whale/hover.json');
+    await actReact(async () => { renderer.plays[0]!.finish('ended'); });
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    const hovers = renderer.plays.filter((p) => p.req.file === 'hover.json');
+    expect(hovers.map((p) => [p.req.reactKey, p.req.loop])).toEqual([[HEART_KEY, false], [HEART_KEY, false], ['whale', false]]);
+  });
+
   it('hover plays the hover clip once (I2): the opening play is not doubled, and a later hover plays it once, never looped', async () => {
     const { act, heart } = openPicker();
     expect(renderer.plays).toHaveLength(1);
