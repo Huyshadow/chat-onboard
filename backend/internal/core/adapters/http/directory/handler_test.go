@@ -185,13 +185,22 @@ func TestCreateGroupConversationAndListIt(t *testing.T) {
 			Title       *string `json:"title"`
 			Peer        *string `json:"peer"`
 			MemberCount int     `json:"member_count"`
+			Members     []struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name"`
+			} `json:"members"`
 		} `json:"conversations"`
 	}
 	list := decodeJSON[listOut](t, e.call("GET", "/conversations", "", cy), 200)
 	for _, c := range list.Conversations {
 		if c.ConvID == g.ConvID {
-			if c.Title == nil || *c.Title != "Weekend hike" || c.MemberCount != 3 || c.Peer != nil {
+			if c.Title == nil || *c.Title != "Weekend hike" || c.MemberCount != 3 || c.Peer != nil || len(c.Members) != 3 {
 				t.Fatalf("listed = %+v", c)
+			}
+			for _, m := range c.Members {
+				if want := map[string]string{ann: "Ann", ben: "Ben", cy: "Cy"}[m.ID]; m.DisplayName != want {
+					t.Fatalf("member %+v, want named %q", m, want)
+				}
 			}
 			return
 		}

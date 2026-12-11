@@ -4,9 +4,10 @@ import { CHAT_PAGE, ChatMessage, Conversation, type ChatAttachment } from '@shar
 import { OutboxAttachment, StoredAttachment } from '@shared/ipc/dal';
 import { MAX_UNSENT_LISTED, PREVIEW_CHARS } from '@shared/limits';
 import { attachmentKind } from '@shared/media';
-import { reactViewRows } from '@shared/domain/react-state';
+import { reactViewRows, type StoredReactRow } from '@shared/domain/react-state';
 import { open } from '../crypto/crypto';
 import { aad } from '../crypto/aad';
+import { rowsOf, type PackedColumns } from './react-rows';
 
 export interface QueryContext {
   db: DatabaseSync;
@@ -61,12 +62,8 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
        ORDER BY COALESCE(m.ts, 0) DESC, c.conv_id ASC LIMIT ?`,
     )
     .all(user, CHAT_PAGE) as unknown as ConvListRow[];
-  // v12: the newest reaction by someone else on a message of mine, newest `reacted_at` first (the `who` rows of my own messages only).
-  const newestReact = q.db.prepare(
-    `SELECT r.user_id, r.react_key, r.reacted_at FROM message_reacts r JOIN messages s ON s.conv_id = r.conv_id AND s.server_id = r.server_id
-     WHERE r.conv_id = ? AND s.sender = ? AND s.recalled = 0 AND r.user_id NOT IN ('', ?) AND r.reacted_at IS NOT NULL
-     ORDER BY r.reacted_at DESC LIMIT 1`,
-  );
+  // The newest reaction by someone else on a message of mine, kept per chat in conv_last_react (react-rows.ts).
+  const newestReact = q.db.prepare('SELECT user_id, react_key, reacted_at FROM conv_last_react WHERE conv_id = ?');
   let skipped = 0;
   let first: { convId: number; serverId: number } | undefined;
   const items: Conversation[] = [];
@@ -87,7 +84,7 @@ export function listConversations(q: QueryContext, user: string): { items: Conve
         first ??= { convId: r.conv_id, serverId: r.server_id };
       }
     }
-    const react = newestReact.get(r.conv_id, user, user) as { user_id: string; react_key: string; reacted_at: number } | undefined;
+    const react = newestReact.get(r.conv_id) as { user_id: string; react_key: string; reacted_at: number } | undefined;
     const item = Conversation.safeParse({
       convId: r.conv_id,
       lastSeq: r.last_seq,
@@ -113,24 +110,20 @@ const viewAttachment = (a: StoredAttachment): ChatAttachment => ({ mediaId: a.me
  * (what the Page's +1 overlay is measured against, D1). My taps still on their way are not here: the Page adds them as an
  * overlay (§6.5).
  */
-function attachReacts(q: QueryContext, convId: number, messages: ChatMessage[]) {
+function attachReacts(q: QueryContext, user: string, convId: number, messages: ChatMessage[]) {
   const first = messages[0]?.seq;
   const last = messages.at(-1)?.seq;
   if (first == null || last == null) return;
   const rows = q.db
-    .prepare('SELECT server_id, user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND server_id BETWEEN ? AND ? ORDER BY server_id, user_id, react_key')
-    .all(convId, first, last) as unknown as { server_id: number; user_id: string; react_key: string; count: number }[];
+    .prepare('SELECT server_id, reacts, reacted_at FROM message_reacts WHERE conv_id = ? AND server_id BETWEEN ? AND ?')
+    .all(convId, first, last) as unknown as (PackedColumns & { server_id: number })[];
   const revs = new Map(
     (q.db
       .prepare('SELECT server_id, reaction_rev FROM messages WHERE conv_id = ? AND server_id BETWEEN ? AND ? AND reaction_rev > 0')
       .all(convId, first, last) as unknown as { server_id: number; reaction_rev: number }[]).map((r) => [r.server_id, r.reaction_rev]),
   );
-  const stored = new Map<number, { userId: string; reactKey: string; count: number }[]>();
-  for (const r of rows) {
-    const list = stored.get(r.server_id) ?? [];
-    list.push({ userId: r.user_id, reactKey: r.react_key, count: r.count });
-    stored.set(r.server_id, list);
-  }
+  const stored = new Map<number, StoredReactRow[]>();
+  for (const r of rows) stored.set(r.server_id, rowsOf(r));
   for (const m of messages) {
     // The stored rows (an aggregate per emoji, mine, who) become the rows the view draws.
     const list = m.seq !== null ? reactViewRows(stored.get(m.seq) ?? []) : [];
@@ -186,7 +179,7 @@ export function listMessages(
         first ??= { table: 'messages', convId: r.conv_id, seq: r.server_id };
       }
     }
-    attachReacts(q, req.convId, messages);
+    attachReacts(q, user, req.convId, messages);
   }
 
   if (req.beforeSeq === undefined) {

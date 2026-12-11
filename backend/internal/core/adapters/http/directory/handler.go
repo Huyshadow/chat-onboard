@@ -152,14 +152,15 @@ func (s *service) create(w http.ResponseWriter, r *http.Request, user string) {
 }
 
 type listItem struct {
-	ConvID      int64   `json:"conv_id"`
-	Kind        string  `json:"kind"`
-	Title       *string `json:"title"`
-	Peer        *string `json:"peer"`
-	MemberCount int     `json:"member_count"`
+	ConvID      int64     `json:"conv_id"`
+	Kind        string    `json:"kind"`
+	Title       *string   `json:"title"`
+	Peer        *string   `json:"peer"`
+	MemberCount int       `json:"member_count"`
+	Members     []userOut `json:"members"`
 }
 
-// list answers GET /conversations: the caller's conversations with what to call each one.
+// list answers GET /conversations: the caller's conversations with what to call each one and who is in it.
 func (s *service) list(w http.ResponseWriter, r *http.Request, user string) {
 	rows, err := s.cfg.Store.ListConversations(r.Context(), user)
 	if err != nil {
@@ -168,7 +169,11 @@ func (s *service) list(w http.ResponseWriter, r *http.Request, user string) {
 	}
 	out := make([]listItem, len(rows))
 	for i, c := range rows {
-		out[i] = listItem{ConvID: c.ConvID, Kind: c.Kind, Title: c.Title, Peer: c.Peer, MemberCount: c.MemberCount}
+		members := make([]userOut, len(c.Members))
+		for j, m := range c.Members {
+			members[j] = userOut{ID: m.ID, DisplayName: m.DisplayName}
+		}
+		out[i] = listItem{ConvID: c.ConvID, Kind: c.Kind, Title: c.Title, Peer: c.Peer, MemberCount: c.MemberCount, Members: members}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"conversations": out})
 }

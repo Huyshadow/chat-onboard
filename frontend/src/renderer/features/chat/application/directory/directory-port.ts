@@ -13,6 +13,8 @@ export interface ConversationTitle {
   title: string | null;
   peer: string | null;
   memberCount: number;
+  /** Everyone who has been in it, those who left too: the reactions dialog shows their names. */
+  members: { userId: string; name: string }[];
 }
 
 export interface NewConversationRequest {

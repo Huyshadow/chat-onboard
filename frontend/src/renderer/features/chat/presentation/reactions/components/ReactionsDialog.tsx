@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboard
 import { createPortal } from 'react-dom';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
 import { avatarInitial, capCount, hueOf } from '@renderer/features/chat/presentation/shared/model';
+import { useMemberNames } from '../member-names-context';
 import { ReactIcon } from './ReactIcon';
 import { OTHERS, labelOf, totalsOf } from './react-totals';
 
@@ -9,12 +10,14 @@ import { OTHERS, labelOf, totalsOf } from './react-totals';
  * Who reacted, in Zalo PC's "Biểu cảm" modal: tabs along the top ("All" and one per react, each with its taps, the active
  * one underlined in blue) and the people below, each with an avatar, a name and, on the right, each react they used with
  * ×taps, in the message's order (the tabs' order, so a tie never reshuffles a row). My row comes first, on a tinted card.
- * Names only (I am "You"): the view keeps no time per tap, so no time-ago line. On someone else's message the device knows
- * only the totals and mine, so the taps of everyone else are one "Others" row, drawn last. With `onClear`, each react of
+ * Names only (I am "You", others their display name from the chat's members, or their account when the device has none):
+ * the view keeps no time per tap, so no time-ago line. On someone else's message the device knows
+ * the taps of members it cannot name are one "Others" row, drawn last. With `onClear`, each react of
  * mine has its own ✕ that removes that react only. Reads what the device keeps, so it works offline. Closes on ✕, Escape or a press outside it.
  */
 export function ReactionsDialog({ reacts, viewer, onClear, onClose }: { reacts: ChatViewReacts; viewer: string | null; onClear?(reactKey: string): void; onClose(): void }) {
   const [picked, setTab] = useState<string | null>(null);
+  const names = useMemberNames();
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), []);
@@ -67,7 +70,7 @@ export function ReactionsDialog({ reacts, viewer, onClear, onClose }: { reacts: 
             {rows.map(([userId, list]) => {
               const me = userId === viewer;
               const others = userId === OTHERS;
-              const name = me ? 'You' : others ? 'Others' : userId;
+              const name = me ? 'You' : others ? 'Others' : names.get(userId) || userId;
               const taps = sum(list);
               const clearable = me && onClear !== undefined;
               return (
@@ -75,11 +78,11 @@ export function ReactionsDialog({ reacts, viewer, onClear, onClose }: { reacts: 
                   <span className="chat-avatar" aria-hidden="true">
                     {others
                       ? <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor"><circle cx="7.5" cy="7" r="3" /><circle cx="13.5" cy="7.5" r="2.4" /><path d="M2 16c0-3 2.5-5 5.5-5S13 13 13 16z" /><path d="M12.4 11.3c.4-.1.8-.1 1.1-.1 2.6 0 4.5 1.8 4.5 4.8h-3.6c0-1.9-.7-3.5-2-4.7z" /></svg>
-                      : avatarInitial(userId)}
+                      : avatarInitial(names.get(userId) || userId)}
                   </span>
                   <span className="chat-reactions-who">
                     <span className="chat-reactions-id">
-                      <span className="chat-reactions-name">{name}</span>
+                      <span className="chat-reactions-name" title={me || others ? undefined : userId}>{name}</span>
                       <span className="chat-reactions-sub">{clearable ? 'Press ✕ to remove one' : `${taps} ${taps === 1 ? 'reaction' : 'reactions'}`}</span>
                     </span>
                     <span className="chat-reactions-taps">

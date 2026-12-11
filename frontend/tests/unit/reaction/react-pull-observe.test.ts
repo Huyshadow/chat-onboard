@@ -61,7 +61,7 @@ function setup(held: Record<number, number> = { 901: 2, 905: 5 }, opts: Opts = {
         for (const id of new Set(rows.map((r) => r.msg))) {
           const m = state.get(id);
           if (!m) continue;
-          const fold = foldLogRows(m.rows, m.rev, rows.filter((r) => r.msg === id), 'bob', false);
+          const fold = foldLogRows(m.rows, m.rev, rows.filter((r) => r.msg === id), 'bob');
           if (fold.rev <= m.rev) continue;
           m.rows = fold.rows;
           m.rev = fold.rev;

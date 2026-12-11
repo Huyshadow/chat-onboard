@@ -5,8 +5,8 @@ import type { DesktopApi } from '../../src/shared/desktop-api';
 import type { ConversationTitle } from '../../src/shared/ipc/channels/chat';
 
 const titles: ConversationTitle[] = [
-  { convId: 1, kind: 'direct', title: null, peer: 'bob', memberCount: 2 },
-  { convId: 2, kind: 'group', title: 'Team', peer: null, memberCount: 3 },
+  { convId: 1, kind: 'direct', title: null, peer: 'bob', memberCount: 2, members: [{ userId: 'bob', name: 'Bob B' }] },
+  { convId: 2, kind: 'group', title: 'Team', peer: null, memberCount: 3, members: [] },
 ];
 
 type Chat = DesktopApi['chat'];

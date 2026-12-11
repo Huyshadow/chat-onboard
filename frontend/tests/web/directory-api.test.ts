@@ -34,11 +34,16 @@ describe('web directory', () => {
   });
 
   it('conversations returns items', async () => {
-    const items = [{ convId: 7, kind: 'direct', title: null, peer: 'bob', memberCount: 2 }];
+    const items = [{ convId: 7, kind: 'direct', title: null, peer: 'bob', memberCount: 2, members: [{ userId: 'bob', name: 'Bob B' }] }];
     const { directory, calls } = setup(() => Response.json({ conversations: items }));
     expect(await directory.conversations()).toEqual({ ok: true, data: { items } });
     expect(calls[0]!.url).toBe('/api/directory/conversations');
     expect(calls[0]!.init).toMatchObject({ method: 'GET', credentials: 'same-origin' });
+  });
+
+  it('conversations refuses a row whose members are not named', async () => {
+    const items = [{ convId: 7, kind: 'direct', title: null, peer: 'bob', memberCount: 2, members: [{ userId: '', name: 'x' }] }];
+    expect(await setup(() => Response.json({ conversations: items })).directory.conversations()).toEqual({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE' } });
   });
 
   it('every call has a 10 s timeout signal', async () => {

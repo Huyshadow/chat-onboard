@@ -55,7 +55,7 @@ const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}
 const TARGET = { convId: 2, seq: 1, clientMsgId: null, mine: false };
 
 /** `live`: the lane's timers run (on the test's fake timers), so a tap is flushed into a batch in flight. */
-function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false) {
+function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false, members?: { userId: string; name: string }[]) {
   const controlsAct = vi.fn(async () => true);
   const lane = createPageReacts({
     storage: null, transmit: () => undefined, now: () => 0, newId: () => 'r1',
@@ -68,7 +68,7 @@ function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot[
   renderer = new FakeRenderer();
   render(
     <ReactionRendererContext.Provider value={renderer}>
-      <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, presence: undefined }}
+      <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, ...(members && { members }), presence: undefined }}
         busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act: controlsAct, send: async () => undefined, sendFile: async () => undefined }}
         onBack={() => undefined} reacts={lane} />
     </ReactionRendererContext.Provider>,
@@ -246,6 +246,24 @@ describe('reactions dialog', () => {
     expect(rows()).toEqual(['Ttom1 reaction😆×1']);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('names people by the chat\'s members: display name, the account when unnamed, and Others for unnamed taps', () => {
+    renderThread([message({ reacts: reacts([
+      { userId: 'alice', reactKey: 'heart', count: 1 },
+      { userId: 'tom', reactKey: 'heart', count: 3 },
+      { userId: 'zed', reactKey: 'haha', count: 2 },
+      { userId: '', reactKey: 'wow', count: 1 },
+    ]) })], undefined, false, [{ userId: 'alice', name: 'Huy Dang' }, { userId: 'tom', name: 'Tom Tran' }]);
+    openDialog();
+    const dialog = screen.getByRole('dialog', { name: 'Reactions' });
+    const names = within(dialog).getAllByTestId('reaction-row').map((r) => r.querySelector('.chat-reactions-name')!.textContent);
+    expect(names).toEqual(['You', 'Tom Tran', 'zed', 'Others']);
+    // Each avatar, mine too, takes the display name's initial; hovering a name shows the account.
+    const [you, tom] = within(dialog).getAllByTestId('reaction-row') as [HTMLElement, HTMLElement];
+    expect(you.querySelector('.chat-avatar')!.textContent).toBe('H');
+    expect(tom.querySelector('.chat-avatar')!.textContent).toBe('T');
+    expect(tom.querySelector('.chat-reactions-name')!.getAttribute('title')).toBe('tom');
   });
 
   it('is a modal like Zalo PC: Escape or a press on the backdrop closes it and focus goes back to the chip', () => {

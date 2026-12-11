@@ -155,7 +155,7 @@ describe('loopback web server', () => {
     it('GET conversations lists, and POST conversations creates, from the same origin', async () => {
       const cookie = await signIn();
       const list = await fetch(`${base()}/conversations`, { headers: { cookie } });
-      expect(await list.json()).toEqual({ conversations: [{ convId: 7, kind: 'direct', title: null, peer: 'bob', memberCount: 2 }] });
+      expect(await list.json()).toEqual({ conversations: [{ convId: 7, kind: 'direct', title: null, peer: 'bob', memberCount: 2, members: [] }] });
       const made = await create({ cookie, origin: server.url });
       expect(made.status).toBe(200);
       expect(await made.json()).toEqual({ convId: 7, kind: 'direct', title: null, created: true });

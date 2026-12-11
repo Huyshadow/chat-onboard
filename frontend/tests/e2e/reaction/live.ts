@@ -211,7 +211,7 @@ export async function pullTruth(live: LiveEnv, user: string, conv: number, msgs:
   const log = await readLog(live, user, conv);
   const truth = new Map<number, TruthMsg>();
   for (const msg of msgs) {
-    const fold = foldLogRows([] as MsgReactRows, 0, log.filter((r) => r.msg === msg), user, false);
+    const fold = foldLogRows([] as MsgReactRows, 0, log.filter((r) => r.msg === msg), user);
     const counts: Record<string, number> = {};
     const mine: string[] = [];
     for (const r of fold.rows) {
@@ -563,15 +563,11 @@ export async function readStoredReacts(page: Page, serverId: number, user: strin
         const rows = (await all(tx.objectStore('messages').getAll())) as { serverId?: number; reactionRev?: number }[];
         const row = rows.find((r) => r.serverId === id);
         if (!row) continue;
-        const reacts = (await all(tx.objectStore('messageReacts').getAll())) as { serverId: number; userId: string; reactKey: string; count: number }[];
-        const counts: Record<string, number> = {};
-        const mine: string[] = [];
-        for (const r of reacts) {
-          if (r.serverId !== id) continue;
-          if (r.userId === '') counts[r.reactKey] = r.count;
-          else if (r.userId === me) mine.push(r.reactKey);
-        }
-        return { rev: row.reactionRev ?? 0, counts, mine: mine.sort() };
+        // v12: one record per reacted message ({totals, mine, who}); `me` is kept for the signature, mine is already apart.
+        const reacts = (await all(tx.objectStore('messageReacts').getAll())) as { serverId: number; totals: Record<string, number>; mine: Record<string, number> | null }[];
+        const record = reacts.find((r) => r.serverId === id);
+        void me;
+        return { rev: row.reactionRev ?? 0, counts: { ...(record?.totals ?? {}) }, mine: Object.keys(record?.mine ?? {}).sort() };
       } finally { db.close(); }
     }
     return null;

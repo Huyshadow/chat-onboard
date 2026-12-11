@@ -1,6 +1,6 @@
-import { TOTAL_USER } from '@shared/domain/react-state';
 import type { StoredMessage, UnsentRow, WriteOp } from '@shared/domain/chat-domain';
-import type { ConvStateRow, MessageReactRow, MessageRow, UnsentFile } from '../indexeddb-schema';
+import type { ConvStateRow, MessageRow, UnsentFile } from '../indexeddb-schema';
+import { followStored } from './conv-last-react';
 
 export type Account = { userId: string; deviceId: string };
 /** A WriteOp with its file resolved to the Blob it is stored as. */
@@ -27,8 +27,9 @@ function onConstraint(request: IDBRequest, onConflict?: () => void): void {
 
 /**
  * A message row just stored starts at the chat's react cursor: every log row up to it has been folded into `messageReacts` already,
- * whether or not the message existed, so `seq <= reactionRev` stays exact and nothing is applied twice. The who rows the log wrote for
- * it while it was unknown stay only when it is my own message. Runs in the caller's transaction (it needs `convState`, `messageReacts`).
+ * whether or not the message existed, so `seq <= reactionRev` stays exact and nothing is applied twice. The who entries the log wrote for
+ * it while it was unknown stay; on my own message they may become the chat's `convLastReact`. Runs in the caller's
+ * transaction (it needs `convState`, `messageReacts`, `convLastReact`).
  */
 function seedReactions(tx: IDBTransaction, keyRange: typeof IDBKeyRange, me: string, m: StoredMessage): void {
   const states = tx.objectStore('convState');
@@ -43,15 +44,7 @@ function seedReactions(tx: IDBTransaction, keyRange: typeof IDBKeyRange, me: str
         if (row) messages.put({ ...row, reactionRev: cursor } satisfies MessageRow);
       };
     }
-    if (m.sender === me) return;
-    const rows = tx.objectStore('messageReacts').openCursor(keyRange.bound([m.convId, m.serverId], [m.convId, m.serverId, []]));
-    rows.onsuccess = () => {
-      const c = rows.result;
-      if (!c) return;
-      const r = c.value as MessageReactRow;
-      if (r.userId !== TOTAL_USER && r.userId !== me) c.delete();
-      c.continue();
-    };
+    if (m.sender === me) followStored(tx, keyRange, me, m.convId, m.serverId);
   };
 }
 

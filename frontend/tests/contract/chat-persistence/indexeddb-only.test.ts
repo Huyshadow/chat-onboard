@@ -260,7 +260,7 @@ describe('indexeddb only', () => {
     // An empty react key is refused by the store's own check before anything is queued: the first row's write never happens.
     const poisoned = { ...row(3, 2, 'bob'), key: '' };
     await expect(store.applyReactLog(1, [row(2, 1, 'alice'), poisoned], 3)).rejects.toBeDefined();
-    expect(await store.messageReacts(1, 1)).toMatchObject({ rows: [{ userId: '', reactKey: 'heart', count: 1 }], reactionRev: 1 });
+    expect(await store.messageReacts(1, 1)).toMatchObject({ rows: [{ userId: '', reactKey: 'heart', count: 1 }, { userId: 'alice', reactKey: 'heart', count: 1 }], reactionRev: 1 });
     expect(await store.messageReacts(1, 2)).toMatchObject({ rows: [], reactionRev: 0 });
     expect(await store.reactLastSeq(1)).toBe(1);
     store.close();

@@ -153,13 +153,14 @@ describe('chat IndexedDB schema', () => {
     expect(chatDbName('alice', 'web-1')).toBe('chat-alice-web-1');
   });
 
-  it('creates the twelve stores with their key paths', async () => {
+  it('creates the thirteen stores with their key paths', async () => {
     const db = await openDb(new IDBFactory());
-    expect(CHAT_DB_VERSION).toBe(11);
-    expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'reactUploadBlobs', 'reactUploads', 'reacts']);
+    expect(CHAT_DB_VERSION).toBe(12);
+    expect([...db.objectStoreNames].sort()).toEqual(['accountStore', 'convLastReact', 'convReceipts', 'convState', 'conversations', 'convs', 'members', 'messageReacts', 'messages', 'meta', 'reactUploadBlobs', 'reactUploads', 'reacts']);
     expect(db.transaction('reactUploads').objectStore('reactUploads').keyPath).toBe('uploadId');
     const tx = db.transaction(['messages', 'convs', 'meta', 'conversations', 'reacts', 'messageReacts', 'members', 'accountStore', 'convState', 'convReceipts']);
-    expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'serverId', 'userId', 'reactKey']);
+    expect(tx.objectStore('messageReacts').keyPath).toEqual(['convId', 'serverId']);
+    expect(db.transaction('convLastReact').objectStore('convLastReact').keyPath).toBe('convId');
     expect(tx.objectStore('members').keyPath).toEqual(['convId', 'userId']);
     expect(tx.objectStore('conversations').keyPath).toBe('convId');
     expect(tx.objectStore('reacts').keyPath).toBe('reactKey');

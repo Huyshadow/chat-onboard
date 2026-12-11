@@ -9,9 +9,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { aad } from '../../../src/db/adapters/crypto/aad';
 import { open } from '../../../src/db/adapters/crypto/crypto';
 import { dalAppendPage, dalApplyReactLog, dalApplyUpdates, dalSaveState, dalWriteBatch } from '../../../src/shared/ipc/dal';
+import { rowsOf, type PackedColumns } from '../../../src/db/adapters/sqlite/react-rows';
 import type { PortClient } from '../../../src/shared/ipc/port-client';
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 import type { Backend, Store } from './cases';
+
+/** The account of the conformance stores (`readHistory` reads as it too). */
 
 export function createSqliteBackend(): Backend {
   const dir = mkdtempSync(join(tmpdir(), 'chat-conformance-'));
@@ -87,9 +90,9 @@ export function createSqliteBackend(): Backend {
       try {
         const row = raw.prepare('SELECT reaction_rev FROM messages WHERE conv_id = ? AND server_id = ?').get(convId, serverId) as { reaction_rev: number } | undefined;
         if (!row) return null;
-        const rows = raw.prepare('SELECT user_id, react_key, count FROM message_reacts WHERE conv_id = ? AND server_id = ? ORDER BY user_id, react_key').all(convId, serverId) as
-          { user_id: string; react_key: string; count: number }[];
-        return { rev: row.reaction_rev, rows: rows.map((r) => ({ userId: r.user_id, reactKey: r.react_key, count: r.count })) };
+        const packed = raw.prepare('SELECT reacts, reacted_at FROM message_reacts WHERE conv_id = ? AND server_id = ?').get(convId, serverId) as PackedColumns | undefined;
+        const rows = rowsOf(packed);
+        return { rev: row.reaction_rev, rows: rows.map((r) => ({ userId: r.userId, reactKey: r.reactKey, count: r.count })) };
       } finally { raw.close(); }
     },
     breakNextWrite() {

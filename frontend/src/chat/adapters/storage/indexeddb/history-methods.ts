@@ -1,10 +1,11 @@
 import { CHAT_PAGE } from '@shared/limits';
 import type { HistoryPage } from '@chat/application/sync/history';
 import type { ConvHead, MessageReacts } from '@shared/domain/chat-domain';
-import { reactViewRows } from '@shared/domain/react-state';
+import { reactViewRows, unpackReactRows } from '@shared/domain/react-state';
 import type { AccountRow, ConvRow, ConvStateRow, MessageReactRow, MessageRow } from '../indexeddb-schema';
 import type { IndexedDbStore } from '../indexeddb-store';
 import type { StoreContext } from './context';
+import { followRecall } from './conv-last-react';
 import { storedOf, storeMessages } from './message-rows';
 import { putConvRow, putCounted, putReceipt } from './unread';
 
@@ -14,11 +15,12 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
 
   /** The page's stored rows as the view draws them: per emoji the rows add up to the total (aggregate, mine, who, remainder). */
   function pageReacts(messages: MessageRow[], rows: MessageReactRow[]): Map<number, MessageReacts> {
-    const stored = new Map<number, MessageReactRow[]>();
-    for (const r of rows) stored.set(r.serverId, [...(stored.get(r.serverId) ?? []), r]);
+    const stored = new Map<number, MessageReactRow>();
+    for (const r of rows) stored.set(r.serverId, r);
     const out = new Map<number, MessageReacts>();
     for (const row of messages) {
-      const list = stored.get(row.serverId!) ?? [];
+      const record = stored.get(row.serverId!);
+      const list = record ? unpackReactRows(record) : [];
       // A state that was cleared has no rows but still has its rev (the Page's +1 overlay is measured against it, D1).
       if (list.length === 0 && (row.reactionRev ?? 0) === 0) continue;
       out.set(row.serverId!, { rows: reactViewRows(list), reactionRev: row.reactionRev ?? 0, playedRev: row.reactionPlayedRev ?? 0 });
@@ -52,7 +54,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
           const hasMore = rows.length > limit;
           if (messages.length === 0) { resolve({ messages: [], hasMore }); return; }
           // The page's stored reactions in one range, like the desktop's history query (multi-react).
-          const range = keyRange.bound([convId, messages[0]!.serverId], [convId, messages.at(-1)!.serverId, []]);
+          const range = keyRange.bound([convId, messages[0]!.serverId], [convId, messages.at(-1)!.serverId]);
           const reactRequest = tx.objectStore('messageReacts').getAll(range) as IDBRequest<MessageReactRow[]>;
           reactRequest.onsuccess = () => resolve({ messages: messages.map(storedOf), hasMore, reacts: pageReacts(messages, reactRequest.result) });
         };
@@ -64,7 +66,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
     readHistory: readPage,
     async applyUpdates(page) {
       await writeQueue.flush().catch(() => undefined);
-      await writeTx(['messages', 'messageReacts', 'accountStore', 'convState', 'convs', 'convReceipts'], (tx) => {
+      await writeTx(['messages', 'messageReacts', 'convLastReact', 'accountStore', 'convState', 'convs', 'convReceipts'], (tx) => {
         // Messages, synced_id, pts, the view and unread are one transaction: if any request throws or fails, none is kept.
         // Requests run in the order they are placed; the view rows (and their unread counts) are placed last.
         const messages = tx.objectStore('messages');
@@ -93,6 +95,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
                 cursor.continue();
               };
               tx.objectStore('messageReacts').delete(keyRange.bound([h.convId], [h.convId, []]));
+              tx.objectStore('convLastReact').delete(h.convId);
               // The messages are gone, so the react cursor goes back to the start of the log too.
               states.put({ ...row, convId: h.convId, syncedId: h.lastServerId, historyFrom: null, reactLastSeq: 0 } satisfies ConvStateRow);
             };
@@ -120,6 +123,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
             if (!row) return;
             const { attachment: _attachment, ...rest } = row;
             messages.put({ ...rest, body: '', recalled: true } satisfies MessageRow);
+            followRecall(tx, keyRange, account.userId, convId, serverId);
           };
         }
         for (const [convId, syncedId] of page.syncedIds) {
@@ -167,7 +171,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
     },
     async saveHistory(convId, page, historyFrom) {
       const rows = page.filter((m) => m.convId === convId);
-      await writeTx(['messages', 'messageReacts', 'convState', 'convs', 'convReceipts'], (tx) => {
+      await writeTx(['messages', 'messageReacts', 'convLastReact', 'convState', 'convs', 'convReceipts'], (tx) => {
         // G7: rows, history_from, the view head and unread; never synced_id or pts.
         const messages = tx.objectStore('messages');
         storeMessages(tx, keyRange, rows, account);
@@ -181,6 +185,7 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
             if (!row || row.recalled) return;
             const { attachment: _attachment, ...rest } = row;
             messages.put({ ...rest, body: '', recalled: true } satisfies MessageRow);
+            followRecall(tx, keyRange, account.userId, convId, m.serverId);
           };
         }
         const states = tx.objectStore('convState');
@@ -204,8 +209,8 @@ export function historyMethods(ctx: StoreContext): Pick<IndexedDbStore, 'readHis
       return new Map(rows.map((r) => [r.convId, r.unread ?? 0]));
     },
     async clearCacheKeepUnsent() {
-      await writeTx(['messages', 'messageReacts', 'convs', 'convState', 'convReceipts'], (tx) => {
-        for (const name of ['messageReacts', 'convs', 'convState', 'convReceipts']) tx.objectStore(name).clear();
+      await writeTx(['messages', 'messageReacts', 'convLastReact', 'convs', 'convState', 'convReceipts'], (tx) => {
+        for (const name of ['messageReacts', 'convLastReact', 'convs', 'convState', 'convReceipts']) tx.objectStore(name).clear();
         // F9: every sent row goes (they are the ones in byServer); my unsent rows, meta, members, conversations and the
         // account row stay.
         const sent = tx.objectStore('messages').index('byServer').openCursor();
