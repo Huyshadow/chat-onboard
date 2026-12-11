@@ -551,17 +551,11 @@
 .chat-frame-menu:not([data-wide])::after { width: 5px; height: 5px; bottom: -14px; left: calc(var(--rx-tail-x) - 4px); }
 .chat-message[data-mine='true'] .chat-frame-menu:not([data-wide])::before { left: auto; right: var(--rx-tail-x); }
 .chat-message[data-mine='true'] .chat-frame-menu:not([data-wide])::after { left: auto; right: calc(var(--rx-tail-x) - 4px); }
-/* Unroll: the pill is clipped to one cell (46 px) at its corner and widens to full over 200 ms (easeOutCirc). The clip is only on while
-   it runs (fill: backwards), so the names above the reacts are not cut once it is open. */
+/* Open: the pill grows out of its corner (scale 0.5 x 0.8 -> 1, 200 ms easeOutCirc) and fades in. Transform and opacity only, so the
+   compositor runs it without the main thread. */
 @keyframes chat-frame-unroll {
-  from { opacity: 0.2; clip-path: inset(-20px calc(100% - 46px) -20px 0 round 20px); }
-  30% { opacity: 1; }
-  to { opacity: 1; clip-path: inset(-20px 0 -20px 0 round 20px); }
-}
-@keyframes chat-frame-unroll-mine {
-  from { opacity: 0.2; clip-path: inset(-20px 0 -20px calc(100% - 46px) round 20px); }
-  30% { opacity: 1; }
-  to { opacity: 1; clip-path: inset(-20px 0 -20px 0 round 20px); }
+  from { opacity: 0; transform: scale(0.5, 0.8); }
+  to { opacity: 1; transform: none; }
 }
 /* Each react pops in as the edge passes it. */
 @keyframes chat-frame-cell-in {
@@ -570,7 +564,6 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .chat-frame-menu:not([data-wide]) { animation: chat-frame-unroll 200ms var(--rx-circ) backwards; }
-  .chat-message[data-mine='true'] .chat-frame-menu:not([data-wide]) { animation-name: chat-frame-unroll-mine; }
   .chat-frame-menu:not([data-wide]) > .chat-frame-cell { animation: chat-frame-cell-in 160ms var(--rx-circ) backwards; animation-delay: calc(var(--i, 0) * 24ms); }
 }
 .chat-frame-menu button {
@@ -649,28 +642,24 @@
 
 /* The full panel (the chevron, or the My reacts tab): the header, a grid of tiles, the upload row, the tabs at the bottom. */
 .chat-frame-menu[data-wide] {
-  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: center; justify-items: center;
-  width: min(372px, calc(100vw - 32px)); height: auto; padding: 0; overflow: hidden; border-radius: 10px;
+  /* Telegram's emoji panel: 8 columns of 36 px cells, 26 px pictures, 8 px sides (FramePicker's PANEL_COLUMNS). */
+  display: grid; grid-template-columns: repeat(8, 36px); align-items: center; justify-items: center; justify-content: center;
+  width: min(304px, calc(100vw - 32px)); height: auto; padding: 0 8px; overflow: hidden; border-radius: 10px;
   background: var(--rx-card); box-shadow: var(--rx-shadow);
   /* The panel opens upward where the bar was, so the pointer is already on it; FramePicker flips it below (data-flip) on the first messages. */
   bottom: calc(100% - 4px); transform-origin: 0 100%;
 }
-/* Telegram's expand: the panel grows out of the bar's 40 px strip (300 ms easeOutCirc) while its corners go from the pill's 20 px to 10 px,
-   then the tiles pop in on a diagonal wave, right before left and top before bottom (126 ms each, inside 420 ms). */
-@keyframes chat-frame-grow-up {
-  from { clip-path: inset(calc(100% - 40px) 0 0 0 round 20px); }
-  to { clip-path: inset(0 round 10px); }
-}
-@keyframes chat-frame-grow-down {
-  from { clip-path: inset(0 0 calc(100% - 40px) 0 round 20px); }
-  to { clip-path: inset(0 round 10px); }
+/* Telegram's expand: the panel grows out of where the bar was (300 ms easeOutCirc), then the tiles pop in on a diagonal wave, right
+   before left and top before bottom (126 ms each). Transform and opacity only, so the compositor runs it. */
+@keyframes chat-frame-grow {
+  from { opacity: 0; transform: scale(0.92, 0.7); }
+  to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .chat-frame-menu[data-wide] { animation: chat-frame-grow-up 300ms var(--rx-circ) backwards; }
-  .chat-frame-menu[data-wide][data-flip] { animation-name: chat-frame-grow-down; }
+  .chat-frame-menu[data-wide] { animation: chat-frame-grow 300ms var(--rx-circ) backwards; }
   .chat-frame-menu[data-wide] > .chat-frame-cell {
     animation: chat-frame-cell-in 126ms var(--rx-circ) backwards;
-    animation-delay: calc(40ms + (var(--row, 0) * 2 + 5 - var(--col, 0)) * 16ms);
+    animation-delay: calc(40ms + (var(--row, 0) * 2 + 7 - var(--col, 0)) * 12ms);
   }
 }
 .chat-message[data-mine='true'] .chat-frame-menu[data-wide] { transform-origin: 100% 100%; }
@@ -679,27 +668,24 @@
 .chat-message[data-mine='true'] .chat-frame-menu[data-wide][data-flip] { transform-origin: 100% 0; }
 .chat-frame-menu[data-wide] > .chat-frame-head,
 .chat-frame-menu[data-wide] > .chat-react-hint { display: flex; }
-.chat-frame-head { grid-column: 1 / -1; justify-self: stretch; align-items: center; justify-content: space-between; padding: 10px 10px 4px 16px; }
-.chat-frame-head b { font-size: 13px; font-weight: 600; letter-spacing: 0.2px; color: var(--rx-sub); }
+.chat-frame-head { grid-column: 1 / -1; justify-self: stretch; align-items: center; justify-content: space-between; min-height: 30px; padding: 6px 0 0 6px; }
+.chat-frame-head b { font-size: 11px; font-weight: 600; letter-spacing: 0.4px; color: var(--rx-sub); }
 /* Manage: an outlined pill with a pencil, a check while the Replace and Delete badges are on; the ground is set here so the generic button fill never shows. */
 .chat-frame-menu .chat-frame-manage {
-  display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px 4px 9px; border: 1px solid var(--rx-line); border-radius: 999px;
-  background: transparent; box-shadow: none; font-size: 13px; font-weight: 500; line-height: 1.2; color: var(--rx-accent);
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px 3px 7px; border: 1px solid var(--rx-line); border-radius: 999px;
+  background: transparent; box-shadow: none; font-size: 12px; font-weight: 500; line-height: 1.2; color: var(--rx-accent);
 }
 .chat-frame-manage svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .chat-frame-menu .chat-frame-manage:hover:not(:disabled) { background: var(--rx-hover); }
 .chat-frame-menu .chat-frame-manage[aria-pressed='true'] { background: var(--rx-tint); border-color: var(--rx-accent); }
-.chat-react-hint { grid-column: 1 / -1; justify-self: stretch; padding: 4px 16px 0; font-size: 12px; color: var(--rx-sub); }
-.chat-frame-menu[data-wide] .chat-frame-cell { width: calc(100% - 8px); aspect-ratio: 1; margin: 2px 0; align-items: center; justify-content: center; border-radius: 14px; }
-.chat-frame-menu[data-wide] .chat-frame-cell > button > span { transform: none; }
-.chat-frame-menu[data-wide] .chat-frame-cell > button:hover > span,
-.chat-frame-menu[data-wide] .chat-frame-cell > button:focus-visible > span,
-.chat-frame-menu[data-wide] [data-playing] > span { transform: scale(1.24); }
-.chat-frame-menu[data-wide] .chat-frame-cell > button { width: 100%; height: 100%; border-radius: 14px; }
+.chat-react-hint { grid-column: 1 / -1; justify-self: stretch; padding: 4px 6px 0; font-size: 11px; color: var(--rx-sub); }
+/* A cell is the bar's react in a 36 px square: drawn at 32, shown at 26, the hovered one at 32; my react on a small tinted circle. */
+.chat-frame-menu[data-wide] .chat-frame-cell { width: 36px; height: 36px; align-items: center; justify-content: center; }
+.chat-frame-menu[data-wide] .chat-frame-cell > button { width: 36px; height: 36px; border-radius: 50%; }
 .chat-frame-menu[data-wide] .chat-frame-cell > button:hover:not(:disabled) { background: transparent; }
-.chat-frame-menu[data-wide] .chat-frame-cell > button[data-mine] { background: var(--rx-tint); }
+.chat-frame-menu[data-wide] .chat-frame-cell > button[data-mine] { background: radial-gradient(circle, var(--rx-tint) 16px, transparent 16.5px); }
 /* My tiles: the react's own picture on a soft tile. */
-.chat-frame-menu[data-custom-tab='mine'] .chat-frame-cell > button { width: 46px; height: 46px; background: var(--rx-hover); }
+.chat-frame-menu[data-custom-tab='mine'] .chat-frame-cell > button { width: 32px; height: 32px; border-radius: 8px; background: var(--rx-hover); }
 /* Replace and Delete: small round badges on the tile's top corners, on hover or focus, or all the time under "Manage…". */
 .chat-react-item-actions { position: absolute; inset: 0; pointer-events: none; }
 .chat-frame-menu .chat-react-item-actions button {
@@ -717,20 +703,20 @@
   .chat-frame-menu .chat-react-item-actions button { opacity: 1; }
 }
 .chat-frame-menu .chat-react-add {
-  width: 46px; height: 46px; border: 2px dashed var(--rx-tile-bd); border-radius: 14px; color: var(--rx-accent);
+  width: 32px; height: 32px; border: 1.5px dashed var(--rx-tile-bd); border-radius: 8px; color: var(--rx-accent);
   display: grid; place-items: center;
 }
 .chat-frame-menu .chat-react-add:hover:not(:disabled) { border-color: var(--rx-accent); background: var(--rx-hover); }
 .chat-react-add svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 /* In the panel it is a labelled button on the header line (a lone round ✕ reads as Close): the danger colour says it deletes. */
 .chat-frame-menu[data-wide] .chat-react-clear {
-  display: inline-flex; align-items: center; gap: 5px; width: auto; height: auto; margin: 0; padding: 4px 8px; border-radius: 8px; background: transparent;
-  color: var(--rx-danger); font-size: 13px; font-weight: 500; line-height: 1.2;
+  display: inline-flex; align-items: center; gap: 4px; width: auto; height: auto; margin: 0; padding: 3px 6px; border-radius: 6px; background: transparent;
+  color: var(--rx-danger); font-size: 12px; font-weight: 500; line-height: 1.2;
 }
 .chat-frame-menu[data-wide] .chat-react-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--rx-danger) 12%, transparent); color: var(--rx-danger); }
 .chat-frame-head-actions { display: inline-flex; align-items: center; gap: 4px; }
 /* The header's two buttons read as one family: same height, the hover tint, a press, a ring for the keyboard. */
-.chat-frame-head-actions button { min-height: 28px; cursor: pointer; }
+.chat-frame-head-actions button { min-height: 24px; cursor: pointer; }
 .chat-frame-head-actions button:focus-visible { outline: 2px solid var(--rx-accent); outline-offset: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .chat-frame-head-actions button { transition: background 140ms var(--ease), transform 120ms var(--ease); }
@@ -738,7 +724,7 @@
 }
 /* Upload progress: one row per upload; the bar has no percentage to show, so it runs on its own while the file goes up. */
 .chat-react-upload-status {
-  grid-column: 1 / -1; justify-self: stretch; display: flex; flex-direction: column; gap: 6px; margin: 4px 12px 0;
+  grid-column: 1 / -1; justify-self: stretch; display: flex; flex-direction: column; gap: 6px; margin: 4px 0 0;
   padding: 8px 12px; border-radius: 14px; background: var(--rx-hover); color: var(--rx-sub); font-size: 12px;
 }
 .chat-react-upload-status > span { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
@@ -756,17 +742,16 @@
 }
 /* The tab row: All / My reacts, and the chevron that folds the panel back to the bar. */
 .chat-frame-menu[data-wide] .chat-frame-foot {
-  grid-column: 1 / -1; justify-self: stretch; display: flex; align-items: center; gap: 4px; margin-top: 10px; padding: 6px 8px; border-top: 1px solid var(--rx-line);
+  grid-column: 1 / -1; justify-self: stretch; display: flex; align-items: center; gap: 2px; height: 36px; margin: 6px -8px 0; padding: 0 6px; border-top: 1px solid var(--rx-line);
 }
-.chat-frame-tabs { flex: 1 1 auto; display: flex; gap: 4px; }
+.chat-frame-tabs { flex: 1 1 auto; display: flex; gap: 2px; }
 .chat-frame-menu[data-wide] .chat-frame-tabs button {
-  flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border-radius: 12px;
-  font-size: 13px; font-weight: 500; color: var(--rx-sub);
+  flex: none; display: grid; place-items: center; width: 30px; height: 28px; border-radius: 8px; color: var(--rx-sub);
 }
 .chat-frame-menu[data-wide] .chat-frame-tabs button:hover:not(:disabled) { color: var(--rx-ink); }
 .chat-frame-tabs svg { fill: currentColor; stroke: none; }
 .chat-frame-menu[data-wide] .chat-frame-tabs button[aria-selected='true'] { background: var(--rx-hover); color: var(--rx-accent); }
-.chat-frame-menu[data-wide] .chat-frame-more { width: 44px; height: 38px; margin: 0; border-radius: 12px; background: transparent; color: var(--rx-sub); }
+.chat-frame-menu[data-wide] .chat-frame-more { width: 30px; height: 28px; margin: 0; border-radius: 8px; background: transparent; color: var(--rx-sub); }
 .chat-frame-menu[data-wide] .chat-frame-more:hover:not(:disabled) { background: var(--rx-hover); color: var(--rx-accent); }
 
 /* Receiver (spec 5.6): another member's long press on my message puts it in the spotlight while its big play

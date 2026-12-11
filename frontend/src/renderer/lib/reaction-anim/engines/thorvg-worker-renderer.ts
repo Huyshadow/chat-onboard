@@ -185,6 +185,12 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     return { stop: () => this.stopPlay(play), done, pause: () => send('pause'), resume: () => send('resume') };
   }
 
+  /** Starts the fixed pool now (the slots a play would start lazily); the added slots still start only under load. */
+  warm(): void {
+    if (this.disposed) return;
+    for (let slot = 0; slot < this.minPool; slot++) this.startAt(slot);
+  }
+
   stats(): RendererStats {
     return {
       small: this.count('small'), big: this.count('big'), refused: this.refused, failed: this.failed, workers: this.pool.filter(Boolean).length,
