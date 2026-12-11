@@ -3,7 +3,7 @@ import type { LogRow, ReactCount } from './chat-domain';
 // How a message's reactions are kept on a device, one rule for both stores (SQLite and IndexedDB), computed from the react log:
 // - one aggregate row per emoji with `userId = ''`: the total count (adds minus clears of every member);
 // - one row per emoji of mine with `userId = me`, counting my taps (my adds minus my clears);
-// - on my own messages only, one row per other member and emoji with its taps and `reactedAt` (ms, the time of that member's last add).
+// - one row per other member and emoji with its taps and `reactedAt` (ms, the time of that member's last add).
 // The message's revision (`reaction_rev`) lives on the message row and is the seq of the last log row applied to it;
 // `react_stale` says a newer state is known but not pulled (or that the log no longer holds the message's older rows).
 
@@ -19,7 +19,7 @@ export interface StoredReactRow {
   reactedAt: number | null;
 }
 
-/** The stored rows of one message (aggregates, mine, and on my own message who). */
+/** The stored rows of one message (aggregates, mine, and who). */
 export type MsgReactRows = StoredReactRow[];
 
 const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
@@ -50,10 +50,10 @@ const byUserThenKeyRows = (a: StoredReactRow, b: StoredReactRow) =>
 /**
  * Adds log rows to one message's stored rows (pure). A row whose `seq` is not above `rev` was applied before and is skipped, so
  * a page applied twice, or two overlapping pulls, change nothing the second time, and folding in pages equals folding at once.
- * An add is +1; a clear removes its `amount` from the aggregate and from the row of its user (mine, or `who` on my own message),
- * never below 0 (a clamp counts in `mismatches`); a row that reaches 0 is deleted.
+ * An add is +1; a clear removes its `amount` from its user's row (mine, or `who`) and then from the unnamed rest, and the same from the
+ * aggregate, never below 0 (a clamp counts in `mismatches`); a row that reaches 0 is deleted.
  */
-export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogRow[], me: string, mineMsg: boolean): FoldResult {
+export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogRow[], me: string): FoldResult {
   const total = new Map<string, number>();
   const mine = new Map<string, number>();
   const who = new Map<string, { userId: string; reactKey: string; count: number; at: number | null }>();
@@ -76,7 +76,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
       total.set(r.key, had + 1);
       if (r.user !== me) byOthers.add(r.key);
       if (r.user === me) mine.set(r.key, (mine.get(r.key) ?? 0) + 1);
-      else if (mineMsg) {
+      else {
         const k = `${r.user}\u0000${r.key}`;
         const at = Date.parse(r.at);
         const held = who.get(k);
@@ -84,22 +84,22 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
       }
       continue;
     }
-    const take = Math.min(had, r.amount);
+    // A clear takes the member's own taps first, then the unnamed rest (taps this device cannot name), so the named rows never add
+    // up past the total and the stored form (one map of every member's taps) keeps the same counts.
+    const own = r.user === me ? mine.get(r.key) ?? 0 : who.get(`${r.user}\u0000${r.key}`)?.count ?? 0;
+    const ownTake = Math.min(own, r.amount);
+    let named = 0;
+    if (mine.has(r.key)) named += mine.get(r.key)!;
+    for (const w of who.values()) if (w.reactKey === r.key) named += w.count;
+    const take = ownTake + Math.min(r.amount - ownTake, Math.max(0, had - named));
     if (take < r.amount) mismatches += 1;
+    if (ownTake < r.amount && take === r.amount) mismatches += 1;
     total.set(r.key, had - take);
-    if (r.user === me) {
-      const held = mine.get(r.key) ?? 0;
-      const mineTake = Math.min(held, r.amount);
-      if (mineTake < r.amount && take === r.amount) mismatches += 1;
-      mine.set(r.key, held - mineTake);
-    } else if (mineMsg) {
+    if (r.user === me) mine.set(r.key, own - ownTake);
+    else {
       const k = `${r.user}\u0000${r.key}`;
       const held = who.get(k);
-      if (held) {
-        const whoTake = Math.min(held.count, r.amount);
-        if (whoTake < r.amount && take === r.amount) mismatches += 1;
-        who.set(k, { ...held, count: held.count - whoTake });
-      }
+      if (held) who.set(k, { ...held, count: own - ownTake });
     }
   }
   const out: MsgReactRows = [];
@@ -116,6 +116,60 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
   out.sort(byUserThenKeyRows);
   const up = [...byOthers].filter((key) => (total.get(key) ?? 0) > (before.get(key) ?? 0)).sort();
   return { rows: out, rev: cur, up, mismatches };
+}
+
+/**
+ * One message's rows as both stores keep them (SQLite v14 `message_reacts`, IndexedDB v12 `messageReacts`): one row per reacted
+ * message. `reacts` is every member's taps per emoji, mine included; user `''` holds the taps this device cannot name (the unnamed
+ * rest, e.g. counts kept from before v14). `reactedAt` is the time of each member's last add (ms). Totals and mine are worked out on read.
+ */
+export interface PackedReacts {
+  reacts: Record<string, Record<string, number>>;
+  reactedAt: Record<string, Record<string, number>> | null;
+}
+
+/** The stored form of folded rows; null when the message has no reactions left (its row is deleted). */
+export function packReactRows(rows: readonly StoredReactRow[]): PackedReacts | null {
+  const totals = new Map<string, number>();
+  const named = new Map<string, number>();
+  const reacts = new Map<string, [string, number][]>();
+  const reactedAt = new Map<string, [string, number][]>();
+  for (const r of rows) {
+    if (r.userId === TOTAL_USER) { totals.set(r.reactKey, r.count); continue; }
+    named.set(r.reactKey, (named.get(r.reactKey) ?? 0) + r.count);
+    reacts.set(r.userId, [...(reacts.get(r.userId) ?? []), [r.reactKey, r.count]]);
+    if (r.reactedAt !== null) reactedAt.set(r.userId, [...(reactedAt.get(r.userId) ?? []), [r.reactKey, r.reactedAt]]);
+  }
+  if (totals.size === 0) return null;
+  const rest = [...totals].map(([key, count]): [string, number] => [key, count - (named.get(key) ?? 0)]).filter(([, n]) => n > 0);
+  if (rest.length > 0) reacts.set(TOTAL_USER, rest);
+  // Object.fromEntries defines own properties, so a key like "__proto__" stays plain data.
+  const nest = (m: Map<string, [string, number][]>) => Object.fromEntries([...m].map(([user, keys]) => [user, Object.fromEntries(keys)]));
+  return { reacts: nest(reacts), reactedAt: reactedAt.size > 0 ? nest(reactedAt) : null };
+}
+
+/** The rows `foldLogRows` takes back from a stored row: an aggregate per emoji (the sum over `reacts`) and one row per named member. */
+export function unpackReactRows(p: PackedReacts): MsgReactRows {
+  const totals = new Map<string, number>();
+  const out: MsgReactRows = [];
+  for (const [userId, keys] of Object.entries(p.reacts)) {
+    for (const [reactKey, count] of Object.entries(keys)) {
+      totals.set(reactKey, (totals.get(reactKey) ?? 0) + count);
+      if (userId !== TOTAL_USER) out.push({ userId, reactKey, count, reactedAt: p.reactedAt?.[userId]?.[reactKey] ?? null });
+    }
+  }
+  for (const [reactKey, count] of totals) out.push({ userId: TOTAL_USER, reactKey, count, reactedAt: null });
+  return out.sort(byUserThenKeyRows);
+}
+
+/** The newest timed entry of a stored row by someone other than `me` (the chat list's "X reacted" line), or null. */
+export function newestWho(p: PackedReacts | null, me: string): { at: number; by: string; emoji: string } | null {
+  let best: { at: number; by: string; emoji: string } | null = null;
+  for (const [by, keys] of Object.entries(p?.reactedAt ?? {})) {
+    if (by === me || by === TOTAL_USER) continue;
+    for (const [emoji, at] of Object.entries(keys)) if ((p?.reacts[by]?.[emoji] ?? 0) > 0 && (best === null || at > best.at)) best = { at, by, emoji };
+  }
+  return best;
 }
 
 /** The emojis whose total went up from `before` (the stored aggregate rows) to `after`. */

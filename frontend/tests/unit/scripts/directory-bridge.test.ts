@@ -58,7 +58,7 @@ describe('directory bridge', () => {
     });
     expect(await bridge.conversations(REQ)).toEqual({
       status: 200,
-      body: { conversations: [{ convId: 7, kind: 'direct', title: null, peer: 'bob', memberCount: 2 }] },
+      body: { conversations: [{ convId: 7, kind: 'direct', title: null, peer: 'bob', memberCount: 2, members: [] }] },
       cookies: [],
     });
     expect(calls[0]).toMatchObject({ url: 'http://auth.test/conversations', method: 'GET', authorization: 'Bearer access-1' });

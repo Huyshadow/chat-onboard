@@ -11,8 +11,10 @@ const isCount = (value: unknown): value is number => typeof value === 'number' &
 const isConvId = (value: unknown): value is number => isCount(value) && value > 0;
 
 const isPerson = (value: unknown): value is Person => isRecord(value) && typeof value.id === 'string' && value.id !== '' && typeof value.displayName === 'string';
+const isMember = (value: unknown): value is ConversationTitle['members'][number] => isRecord(value) && typeof value.userId === 'string' && value.userId !== '' && typeof value.name === 'string';
 const isTitle = (value: unknown): value is ConversationTitle =>
-  isRecord(value) && isConvId(value.convId) && isKind(value.kind) && (value.title === null || typeof value.title === 'string') && (value.peer === null || typeof value.peer === 'string') && isCount(value.memberCount);
+  isRecord(value) && isConvId(value.convId) && isKind(value.kind) && (value.title === null || typeof value.title === 'string') && (value.peer === null || typeof value.peer === 'string') && isCount(value.memberCount)
+  && Array.isArray(value.members) && value.members.every(isMember);
 
 /** The page's side of the bridge's directory routes. It never sees a token: the bridge turns the refresh cookie into one.
  * `onSessionEnded` runs when the account session is over, so the page can sign out instead of showing "unavailable". */

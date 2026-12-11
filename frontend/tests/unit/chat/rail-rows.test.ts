@@ -4,7 +4,7 @@ import type { ConversationTitle } from '../../../src/shared/ipc/channels/chat';
 import type { ChatViewMessage } from '../../../src/shared/domain/chat-view';
 
 const known = (convId: number, over: Partial<KnownConversation> = {}): KnownConversation => ({ convId, preview: null, lastTs: null, unread: 0, ...over });
-const title = (convId: number, over: Partial<ConversationTitle> = {}): ConversationTitle => ({ convId, kind: 'direct', title: `Chat ${convId}`, peer: null, memberCount: 2, ...over });
+const title = (convId: number, over: Partial<ConversationTitle> = {}): ConversationTitle => ({ convId, kind: 'direct', title: `Chat ${convId}`, peer: null, memberCount: 2, members: [], ...over });
 
 describe('mergeRows', () => {
   it('a directory-only conversation comes first', () => {

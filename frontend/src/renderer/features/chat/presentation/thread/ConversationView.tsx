@@ -22,6 +22,7 @@ import { createReactMerge } from './messages/react-merge';
 import { useToasts } from './status/useToasts';
 import { NetworkBanner } from './status/NetworkBanner';
 import { Toasts } from './status/Toasts';
+import { MemberNamesContext, useNamesOf } from '../reactions/member-names-context';
 
 export interface ConversationViewProps {
   access: DesktopRendererAccess;
@@ -35,6 +36,8 @@ export interface ConversationViewProps {
   title?: string | null;
   kind?: 'direct' | 'group' | null;
   memberCount?: number | null;
+  /** Everyone who has been in the chat, named: the reactions dialog shows these names. */
+  members?: readonly { userId: string; name: string }[] | undefined;
   /** Whether the other person of a direct chat is online; undefined until the account service has answered. */
   presence?: boolean | undefined;
   /** Unread messages in the other conversations, badged on Back. */
@@ -43,7 +46,8 @@ export interface ConversationViewProps {
   connection?: ChatStatus['state'] | undefined;
 }
 
-export function ConversationView({ access, identity, convId, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, presence, backUnread, connection = 'online' }: ConversationViewProps) {
+export function ConversationView({ access, identity, convId, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, members, presence, backUnread, connection = 'online' }: ConversationViewProps) {
+  const names = useNamesOf(members);
   const [error, setError] = useState<string | null>(null);
   const { toasts, show } = useToasts();
   const [progress, setProgress] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
@@ -172,6 +176,7 @@ export function ConversationView({ access, identity, convId, visible, sendBlocke
   }, [access, scroll]);
 
   return (
+    <MemberNamesContext.Provider value={names}>
     <section aria-label={title ?? `Conversation ${convId}`} className="chat-conv">
       <ThreadHeader convId={convId} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
       <CustomReactControls me={identity} catalogue={reactLibrary?.catalogue} uploads={reactLibrary?.uploads}
@@ -196,5 +201,6 @@ export function ConversationView({ access, identity, convId, visible, sendBlocke
         <Composer access={access} convId={convId} sendBlockedBy={sendBlockedBy} placeholder={title ? `Message ${title}` : undefined} local={local} onError={setError} onToast={show} />
       </div>
     </section>
+    </MemberNamesContext.Provider>
   );
 }

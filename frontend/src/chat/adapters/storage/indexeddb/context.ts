@@ -38,7 +38,6 @@ export interface StoreContext {
   /** A serialized, fenced write; `work` queues its requests and returns a reader for the result once committed. */
   writeTx<T>(stores: string[], work: (tx: IDBTransaction) => () => T): Promise<T>;
   read<T>(store: string, request: (s: IDBObjectStore) => IDBRequest<T>): Promise<T>;
-  reactRange(convId: number, serverId: number): IDBKeyRange;
   writeQueue: ReturnType<typeof createWriteQueue<IdbOp>>;
   close(): void;
   /** Fires once when another connection (a newer tab, `deleteDatabase`) forces this one closed; never for our own `close()`. */
@@ -124,7 +123,6 @@ export async function createStoreContext(deps: IndexedDbStoreDeps): Promise<Stor
     scopeOf: (tx) => ({ messages: tx.objectStore('messages'), keyRange, me: account.userId, receipts: tx.objectStore('convReceipts') }),
     writeTx,
     read: (store, request) => done(request(db.transaction(store, 'readonly').objectStore(store))),
-    reactRange: (convId, serverId) => keyRange.bound([convId, serverId], [convId, serverId, []]),
     // Assigned right below: the queue's commit needs the context it is part of.
     writeQueue: undefined as never,
     close() { db.close(); },
@@ -138,7 +136,7 @@ export async function createStoreContext(deps: IndexedDbStoreDeps): Promise<Stor
     async commit(ops) {
       let thrown: () => unknown = () => undefined;
       try {
-        await writeTx(['messages', 'messageReacts', 'convState', 'convs', 'convReceipts'], (tx) => {
+        await writeTx(['messages', 'messageReacts', 'convLastReact', 'convState', 'convs', 'convReceipts'], (tx) => {
           thrown = placeOps(ctx, tx, ops);
           return () => undefined;
         });

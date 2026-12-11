@@ -54,7 +54,7 @@ function fakeStore(held: Record<number, number[]> = { 1: [901, 905, 910] }, me =
       for (const id of new Set(rows.map((r) => r.msg))) {
         const m = chat(conv).get(id);
         if (!m) continue;
-        const fold = foldLogRows(m.rows, m.rev, rows.filter((r) => r.msg === id), me, false);
+        const fold = foldLogRows(m.rows, m.rev, rows.filter((r) => r.msg === id), me);
         if (fold.rev <= m.rev) continue;
         m.rows = fold.rows;
         m.rev = fold.rev;
@@ -266,10 +266,10 @@ describe('a store write that fails', () => {
     t.net.answer(page([row(1, 901), row(2, 901)]));
     await flush();
     expect(t.store.cursor.get(1)).toBe(2);
-    expect(t.store.msgs.get(1)!.get(901)!.rows).toEqual([{ userId: '', reactKey: '👍', count: 2, reactedAt: null }]);
+    expect(t.store.msgs.get(1)!.get(901)!.rows).toEqual([{ userId: '', reactKey: '👍', count: 2, reactedAt: null }, { userId: 'alice', reactKey: '👍', count: 2, reactedAt: Date.parse('2026-12-03T10:00:00Z') }]);
     // And the same page once more (a late duplicate) changes nothing.
     await t.store.applyReactLog(1, [row(1, 901), row(2, 901)], 2);
-    expect(t.store.msgs.get(1)!.get(901)!.rows).toEqual([{ userId: '', reactKey: '👍', count: 2, reactedAt: null }]);
+    expect(t.store.msgs.get(1)!.get(901)!.rows).toEqual([{ userId: '', reactKey: '👍', count: 2, reactedAt: null }, { userId: 'alice', reactKey: '👍', count: 2, reactedAt: Date.parse('2026-12-03T10:00:00Z') }]);
   });
 });
 
@@ -575,7 +575,7 @@ describe('draw and save together', () => {
     await flush();
     t.net.answer(page([row(2, 901, 'alice'), row(3, 901, 'carol')]));
     await flush();
-    expect(t.drawn).toEqual([{ conv: 1, msgs: [{ msg: 901, rev: 3, rows: reactViewRows([{ userId: '', reactKey: '👍', count: 2 }]) }] }]);
+    expect(t.drawn).toEqual([{ conv: 1, msgs: [{ msg: 901, rev: 3, rows: reactViewRows([{ userId: '', reactKey: '👍', count: 2 }, { userId: 'alice', reactKey: '👍', count: 1 }, { userId: 'carol', reactKey: '👍', count: 1 }]) }] }]);
   });
 
   it('leaves out a message the rows do not move and a message this device does not store', async () => {

@@ -272,7 +272,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         const held = await deps.store.reactStates(conv, [...msgs]);
         const drawn: { msg: number; rev: number; rows: ReactCount[] }[] = [];
         for (const h of held) {
-          const fold = foldLogRows(h.rows, h.rev, rows.filter((r) => r.msg === h.msg), me, h.mine);
+          const fold = foldLogRows(h.rows, h.rev, rows.filter((r) => r.msg === h.msg), me);
           if (fold.rev > h.rev) drawn.push({ msg: h.msg, rev: fold.rev, rows: reactViewRows(fold.rows) });
         }
         if (drawn.length > 0) deps.early(conv, drawn);
