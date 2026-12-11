@@ -134,6 +134,11 @@ func (p *Pool) CompleteMedia(ctx context.Context, id string) error {
 // the conversation keeps their row (and reactions), but loses access, so only active members count.
 // v1/5: a custom react's file and still follow the react the same way: readable by an active
 // member of a conversation with an uncleared add on an unrecalled message (§8.14).
+// Asset sync: the parts of a react (reacts.parts) follow the same rules, and the parts of a builtin
+// (owner_id NULL), of any version, published or retired, are readable by every user. The jsonpath is
+// built from the parsed UUID's text, never from the raw id, and a constant `@@` is what the
+// jsonb_path_ops GIN index (reacts_parts) serves. A system media that is no react's part is not
+// matched by any branch, so it stays unreadable.
 func (p *Pool) CanReadMedia(ctx context.Context, id, user string) (bool, error) {
 	uid, err := uuid.Parse(id)
 	if err != nil {
@@ -145,7 +150,15 @@ func (p *Pool) CanReadMedia(ctx context.Context, id, user string) (bool, error) 
 		     OR EXISTS (SELECT 1 FROM messages m JOIN conv_members c ON c.conv_id = m.conv_id
 		                 WHERE m.media_id = $1 AND c.user_id = $2 AND c.left_at IS NULL)
 		     OR EXISTS (SELECT 1 FROM reacts r
-		                 WHERE (r.media_id = $1 OR r.still_media_id = $1) AND `+reactVisibleToUser("$2")+`)`,
+		                 WHERE (r.media_id = $1 OR r.still_media_id = $1 OR `+partOf("$1")+`) AND `+reactVisibleToUser("$2")+`)
+		     OR EXISTS (SELECT 1 FROM reacts r WHERE r.owner_id IS NULL AND `+partOf("$1")+`)`,
 		uid, user).Scan(&ok)
 	return ok, err
+}
+
+// partOf is the condition "media idParam is one of this react's parts". idParam must be a
+// parsed-UUID parameter ($n bound to a uuid.UUID): its canonical text is the only thing that gets
+// formatted into the jsonpath, so no caller-supplied text can change the path.
+func partOf(idParam string) string {
+	return `r.parts @@ format('$.*.media_id == "%s"', ` + idParam + `::text)::jsonpath`
 }
