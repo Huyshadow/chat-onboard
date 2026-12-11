@@ -28,11 +28,11 @@ function sqliteStore(): ReactCatalogueDeps['store'] & { db: ChatDatabase } {
 
 const builtin = (key: string, n: number): CatalogueReact => ({
   reactKey: key, reactId: `00000000-0000-7000-8000-00000000000${n}`, name: key, ownerId: null, rev: 1, deleted: false,
-  renderer: 'svg', staticPath: `reacts/${key}/1.svg`, animationPath: null, sha256: '0'.repeat(64),
+  renderer: 'svg', staticPath: `reacts/${key}/1.svg`, animationPath: null, sha256: '0'.repeat(64), parts: {},
 });
 const custom = (key: string, owner: string, over: Partial<CatalogueReact> = {}): CatalogueReact => ({
   reactKey: key, reactId: `id-${key}-${over.rev ?? 1}`, name: key, ownerId: owner, rev: 1, deleted: false,
-  renderer: 'png', staticPath: `media/still-${key}-${over.rev ?? 1}`, animationPath: null, sha256: 'a'.repeat(64), ...over,
+  renderer: 'png', staticPath: `media/still-${key}-${over.rev ?? 1}`, animationPath: null, sha256: 'a'.repeat(64), parts: {}, ...over,
 });
 
 /** A server: the catalogue rows by key (newest version) with a change counter per row. */

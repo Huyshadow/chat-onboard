@@ -3,6 +3,8 @@ import { packReactRows, type StoredReactRow } from '@shared/domain/react-state';
 import { createReactRows } from './react-rows';
 
 /**
+ * v15 adds `reacts.parts` (the files of a react by part, JSON). A v14 file is wiped and rebuilt like any older one (no migration:
+ * the server is the source of truth); a v12 / v13 file gets the column added on its way up.
  * v14 keeps the file of a v13 one: `message_reacts` holds ONE row per reacted message (`reacts`, every member's taps on every message,
  * and `reacted_at`, as JSON text, see `PackedReacts`) instead of one row per user and emoji; taps a v13 file kept without a name (the
  * aggregate beyond mine and `who`) go under user ''. `conv_last_react` keeps per chat the newest timed entry by someone else on a stored,
@@ -29,7 +31,7 @@ import { createReactRows } from './react-rows';
  * and rebuilt (no migration): the server is the source of truth and the client reloads through getDifference. Unsent
  * rows of an older file are lost (dev builds only).
  */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 export class SchemaError extends Error {
   override name = 'SchemaError';
@@ -79,7 +81,8 @@ CREATE TABLE drafts (conv_id INTEGER PRIMARY KEY, text_enc BLOB NOT NULL);
 CREATE TABLE conversations (conv_id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('direct', 'group')),
   title_enc BLOB, peer_user TEXT, peer_name_enc BLOB, member_count INTEGER NOT NULL, updated_at REAL NOT NULL);
 CREATE TABLE reacts (react_key TEXT PRIMARY KEY, static_path TEXT, animation_path TEXT, owner_id TEXT, name TEXT NOT NULL,
-  rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, renderer TEXT NOT NULL, sha256 TEXT NOT NULL, react_id TEXT NOT NULL) WITHOUT ROWID;
+  rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, renderer TEXT NOT NULL, sha256 TEXT NOT NULL, react_id TEXT NOT NULL,
+  parts TEXT NOT NULL DEFAULT '{}') WITHOUT ROWID;
 CREATE INDEX reacts_owner ON reacts (owner_id);
 CREATE TABLE react_uploads (upload_id TEXT PRIMARY KEY, name TEXT NOT NULL, file_path TEXT, sha256 TEXT NOT NULL, replaces_key TEXT,
   status TEXT NOT NULL CHECK (status IN ('uploading', 'processing', 'rejected')), error TEXT, created_at REAL NOT NULL) WITHOUT ROWID;
@@ -138,6 +141,8 @@ export function applySchema(db: DatabaseSync): void {
         db.exec('UPDATE messages SET reaction_rev = 0, reaction_played_rev = 0, react_stale = 1 WHERE server_id IS NOT NULL');
       }
       packV13Reacts(db);
+      const cols = db.prepare('PRAGMA table_info(reacts)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'parts')) db.exec("ALTER TABLE reacts ADD COLUMN parts TEXT NOT NULL DEFAULT '{}'");
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       db.exec('COMMIT');
     } catch (err) {

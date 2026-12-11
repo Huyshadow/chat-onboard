@@ -288,6 +288,7 @@ function reactionStore(NOW: number, over: { gate?: Promise<void> } = {}) {
       reactsRev: async () => 0,
       upsertReacts: async () => undefined,
       setReactStill: async () => false,
+      setReactPart: async () => false,
       markReactionPlayed: async () => undefined,
       markReactStale: async () => undefined,
       knownRevs: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0 })),

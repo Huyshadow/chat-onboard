@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { REACT_PART_NAMES } from '@shared/domain/chat-domain';
 import type { CatalogueReact, ReactsApi } from '@chat/application/reactions/react-catalogue';
 import type { CustomReactApi } from '@chat/application/reactions/react-uploads';
 import { deviceIdentity, readCapped } from '../media/media-api';
@@ -32,6 +33,11 @@ export class ReactsError extends Error {
 const KIND_BY_STATUS: Record<number, ReactsErrorKind> = { 400: 'bad_request', 401: 'session_ended', 403: 'forbidden', 404: 'not_found' };
 
 const Key = z.string().min(1).max(64);
+const WirePart = z.object({ media_id: z.string().min(1).max(64), sha256: z.string().regex(/^[0-9a-f]{64}$/), bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
+// An unknown part name fails the whole page (-> 'unavailable'): the picker never draws half a react.
+const WireParts = z.partialRecord(z.enum(REACT_PART_NAMES), WirePart).superRefine((parts, ctx) => {
+  for (const name of Object.keys(parts)) if (!(REACT_PART_NAMES as readonly string[]).includes(name)) ctx.addIssue({ code: 'custom', message: `unknown part ${name}` });
+});
 const WireReact = z.object({
   react_key: Key,
   react_id: z.string().min(1).max(64),
@@ -43,6 +49,7 @@ const WireReact = z.object({
   static_path: z.string().min(1).max(1024),
   animation_path: z.string().min(1).max(1024).nullable(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  parts: WireParts,
 });
 const WireCatalogue = z.object({ reacts: z.array(WireReact).max(5_000), rev: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
 
@@ -66,6 +73,7 @@ export interface ReactsClientOptions {
 export const reactFromWire = (r: z.infer<typeof WireReact>): CatalogueReact => ({
   reactKey: r.react_key, reactId: r.react_id, name: r.name, ownerId: r.owner_id, rev: r.rev, deleted: r.deleted,
   renderer: r.renderer, staticPath: r.static_path, animationPath: r.animation_path, sha256: r.sha256,
+  parts: Object.fromEntries(Object.entries(r.parts).map(([name, p]) => [name, { mediaId: p.media_id, sha256: p.sha256, bytes: p.bytes }])),
 });
 
 export { WireReact };

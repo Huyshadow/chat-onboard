@@ -241,7 +241,7 @@ describe('browser runtime', () => {
       }
       if (url.startsWith('/api/reacts?')) {
         return Response.json({
-          reacts: [{ react_key: 'wave', react_id: 'r1', name: 'wave', owner_id: 'bob', rev: 1, deleted: false, renderer: 'gif', static_path: `media/${still}`, animation_path: null, sha256: 'a'.repeat(64) }],
+          reacts: [{ react_key: 'wave', react_id: 'r1', name: 'wave', owner_id: 'bob', rev: 1, deleted: false, renderer: 'gif', static_path: `media/${still}`, animation_path: null, sha256: 'a'.repeat(64), parts: {} }],
           rev: 1,
         });
       }

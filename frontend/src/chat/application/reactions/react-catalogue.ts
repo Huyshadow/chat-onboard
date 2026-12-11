@@ -1,4 +1,4 @@
-import type { ReactRecord } from '@shared/domain/chat-domain';
+import type { ReactPartName, ReactPartRef, ReactRecord } from '@shared/domain/chat-domain';
 import type { ReactionCache } from './reaction-cache';
 
 // The v1 react catalogue on the device (spec §6.5, ERD `reacts`). The server lists builtins + mine; someone else's custom
@@ -23,6 +23,7 @@ export interface CatalogueReact {
   staticPath: string;
   animationPath: string | null;
   sha256: string;
+  parts: Partial<Record<ReactPartName, ReactPartRef>>;
 }
 
 export interface CataloguePage {
@@ -76,7 +77,7 @@ export interface ReactCatalogue {
 /** A server row as the device stores it: not downloaded yet (the store keeps an existing still when the bytes match). */
 export const recordOf = (r: CatalogueReact): ReactRecord => ({
   reactKey: r.reactKey, reactId: r.reactId, name: r.name, ownerId: r.ownerId, rev: r.rev, deleted: r.deleted,
-  renderer: r.renderer, staticPath: null, animationPath: r.animationPath, sha256: r.sha256,
+  renderer: r.renderer, staticPath: null, animationPath: r.animationPath, sha256: r.sha256, parts: r.parts,
 });
 
 export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
