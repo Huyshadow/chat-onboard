@@ -3,6 +3,13 @@
 // The team's own animations replace them later by file name (the drop-in contract), so nothing here is committed.
 //
 //   node scripts/import-reaction-assets.mjs [--format lottie|svg|sprite] [--src <dir>] [--dest <dir>]
+//   node scripts/import-reaction-assets.mjs --manifest <out.json> [--src <dir>]
+//
+// The app bundles only the six bar reacts (like heart haha wow sad angry); the other twenty come from the server. So the
+// default run copies just those six and writes `<dest>/bundled.json` = { "<key>": { "<part>": "<sha256>" } }, which the
+// client compares with the catalogue's hashes (a match counts as downloaded). `--manifest` is the server side: it writes
+// the `chat reacts load` manifest for all 26 keys next to <out.json> (<key>/<part> files beside it), keeps each react's
+// seeded id, and raises `version` by one only when a part's bytes changed since the manifest already at <out.json>.
 //
 // Two formats (default lottie), and the folder always holds exactly one of them, so a run is never a mix:
 //   lottie  idle.webp + the five Lottie JSON files per key, copied from the Telegram folder (--src).
@@ -14,44 +21,15 @@
 //
 // A missing lottie source file is a warning; the app then falls back to the static image or the glyph. Exits 1 when --src does
 // not exist (lottie) or --format is unknown.
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bakeSprites } from './bake-sprites.mjs';
+import { BAR_KEYS, DISPLAY_NAMES, JSONS, MAPPING, seedId } from './reaction-keys.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-
-/** Seeded react key → Telegram reaction folder (Telegram has no 😆 or 😮; these are the closest). */
-const MAPPING = {
-  like: '02_Thumbs_Up',
-  heart: '01_Red_Heart',
-  haha: '07_Beaming_Face',
-  wow: '14_Star_Struck',
-  sad: '12_Crying_Face',
-  angry: '11_Face_with_Symbols_on_Mouth',
-  dislike: '03_Thumbs_Down',
-  fire: '04_Fire',
-  adore: '05_Smiling_Face_with_Hearts',
-  clap: '06_Clapping_Hands',
-  thinking: '08_Thinking_Face',
-  mindblown: '09_Exploding_Head',
-  scream: '10_Screaming_Face',
-  party: '13_Party_Popper',
-  vomit: '15_Face_Vomiting',
-  poo: '16_Pile_of_Poo',
-  pray: '17_Folded_Hands',
-  ok: '18_Okay',
-  peace: '19_Dove_of_Peace',
-  clown: '20_Clown_Face',
-  yawn: '21_Yawning_Face',
-  woozy: '22_Woozy_Face',
-  loveeyes: '23_Smiling_Face_with_Heart_Eyes',
-  whale: '24_Whale',
-  heartfire: '25_Heart_on_Fire',
-  moon: '26_New_Moon_Face',
-};
-const JSONS = ['hover.json', 'center.json', 'around.json', 'effect.json', 'activate.json'];
 
 function option(name, fallback) {
   const i = process.argv.indexOf(name);
@@ -97,9 +75,60 @@ if (format !== 'svg' && !existsSync(src)) {
   process.exit(1);
 }
 
+const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+/** The source file of every part of one react: idle.webp beside the folder, the Lottie files under json/. */
+const partSources = (dir) => [['idle.webp', path.join(src, dir, 'idle.webp')], ...JSONS.map((f) => [f, path.join(src, 'json', dir, f)])];
+
+const manifestOut = option('--manifest', null);
+if (manifestOut) {
+  if (format !== 'lottie') {
+    console.error('import-reaction-assets: --manifest takes the lottie files, not --format ' + format);
+    process.exit(1);
+  }
+  const outDir = path.dirname(manifestOut);
+  // The versions already published come from the manifest this run replaces.
+  const before = {};
+  try {
+    for (const e of JSON.parse(readFileSync(manifestOut, 'utf8')).reacts) before[e.key] = e;
+  } catch { /* first run: every react starts at version 1 */ }
+  mkdirSync(outDir, { recursive: true });
+  for (const key of Object.keys(MAPPING)) rmSync(path.join(outDir, key), { recursive: true, force: true });
+  const reacts = [];
+  const changed = [];
+  let parts = 0;
+  for (const [key, dir] of Object.entries(MAPPING)) {
+    const entry = {};
+    for (const [name, from] of partSources(dir)) {
+      if (!existsSync(from)) {
+        console.warn(`warning: missing ${key}/${name} (${from})`);
+        continue;
+      }
+      mkdirSync(path.join(outDir, key), { recursive: true });
+      copyFileSync(from, path.join(outDir, key, name));
+      entry[path.basename(name, path.extname(name))] = { file: `${key}/${name}`, sha256: sha256(from), bytes: readFileSync(from).length };
+    }
+    if (!entry.idle) {
+      console.warn(`warning: ${key} skipped, a published react needs ${key}/idle.webp`);
+      rmSync(path.join(outDir, key), { recursive: true, force: true });
+      continue;
+    }
+    const old = before[key];
+    const same = old && JSON.stringify(Object.entries(old.parts ?? {}).map(([n, p]) => [n, p.sha256]).sort())
+      === JSON.stringify(Object.entries(entry).map(([n, p]) => [n, p.sha256]).sort());
+    const version = !old ? 1 : same ? old.version : old.version + 1;
+    if (old && !same) changed.push(`${key} v${old.version}->v${version}`);
+    reacts.push({ id: seedId(key), key, version, display_name: DISPLAY_NAMES[key], parts: entry });
+    parts += Object.keys(entry).length;
+  }
+  writeFileSync(manifestOut, `${JSON.stringify({ reacts }, null, 2)}\n`);
+  console.log(`react-manifest: keys=${reacts.length} parts=${parts} changed=${changed.length ? changed.join(',') : 'none'} -> ${manifestOut}`);
+  process.exit(0);
+}
+
 // The folder must hold ONE format: a stale idle.svg would otherwise win over idle.webp (ReactIcon prefers it), and stale JSON
 // would make an svg run animate. The marker goes first so a half-done import is re-done by the next run, never trusted.
 rmSync(path.join(dest, '.format'), { force: true });
+rmSync(path.join(dest, 'bundled.json'), { force: true });
 for (const key of Object.keys(MAPPING)) rmSync(path.join(dest, key), { recursive: true, force: true });
 mkdirSync(dest, { recursive: true });
 
@@ -113,8 +142,10 @@ if (format === 'svg') {
   process.exit(0);
 }
 
-for (const [key, dir] of Object.entries(MAPPING)) {
-  const files = [['idle.webp', path.join(src, dir, 'idle.webp')], ...JSONS.map((f) => [f, path.join(src, 'json', dir, f)])];
+const bundled = {};
+for (const key of BAR_KEYS) {
+  const dir = MAPPING[key];
+  const files = partSources(dir);
   let copied = 0;
   for (const [name, from] of files) {
     if (!existsSync(from)) {
@@ -123,9 +154,11 @@ for (const [key, dir] of Object.entries(MAPPING)) {
     }
     mkdirSync(path.join(dest, key), { recursive: true });
     copyFileSync(from, path.join(dest, key, name));
+    (bundled[key] ??= {})[path.basename(name, path.extname(name))] = sha256(from);
     copied += 1;
   }
   console.log(`${key} <- ${dir}: ${copied}/${files.length} files`);
 }
+writeFileSync(path.join(dest, 'bundled.json'), `${JSON.stringify(bundled, null, 2)}\n`);
 if (format === 'sprite') await bakeSprites(dest);
 writeFileSync(path.join(dest, '.format'), `${format}\n`);

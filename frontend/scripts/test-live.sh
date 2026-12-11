@@ -44,6 +44,12 @@ case ${1:-all} in
     # reaction observability harness joins them by trace id (grep <trace-id> .run/live/*.log).
     export CHAT_LOG=debug
     "$APP/.run/live/chat" migrate
+    # The react catalogue (all 26 reacts with their parts) goes in before the core starts, so the client has something to sync.
+    # Without the source folder the placeholder rows stay and the specs see no parts.
+    react_manifest="$APP/.run/react-manifest/manifest.json"
+    (cd "$APP" && node scripts/import-reaction-assets.mjs --manifest "$react_manifest") \
+      || echo "react manifest not built (source folder missing?); the catalogue keeps its placeholder rows" >&2
+    if [[ -f $react_manifest ]]; then "$APP/.run/live/chat" reacts load --media-dir "$APP/.run/live/ui-media" "$react_manifest"; fi
     # Membership alone does not list an empty conversation in INBOX. Match the UI
     # fixture's initial Conversation 1 without inserting a synthetic chat message.
     for ui_user in alice bob; do

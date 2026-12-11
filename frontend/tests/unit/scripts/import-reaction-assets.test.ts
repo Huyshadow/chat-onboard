@@ -1,9 +1,12 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { BAR_KEYS, MAPPING, seedId } from '../../../scripts/reaction-keys.mjs';
 
+const dirOf = (key: string): string => MAPPING[key] as string;
 const script = path.resolve(__dirname, '../../../scripts/import-reaction-assets.mjs');
 const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
 
@@ -27,7 +30,7 @@ describe('import-reaction-assets script', () => {
     return src;
   }
 
-  it('copies what the source has, warns about each missing file, and exits 0', async () => {
+  it('copies only the six bar keys, warns about each missing file, and exits 0', async () => {
     const src = await source();
     const dest = path.join(root, 'dest');
     const result = run('--src', src, '--dest', dest);
@@ -37,10 +40,109 @@ describe('import-reaction-assets script', () => {
     expect(result.stderr).toContain('like/effect.json');
     expect(result.stderr).toContain('like/around.json');
     expect(result.stderr).not.toContain('heart/');
-    // One line per seeded key.
+    // One line per bundled key; the other twenty come from the server, so none of them is copied.
     const lines = result.stdout.trim().split('\n');
-    expect(lines).toHaveLength(26);
-    for (const key of ['like', 'heart', 'haha', 'wow', 'sad', 'angry', 'dislike', 'moon']) expect(lines.some((l) => l.startsWith(`${key} <-`))).toBe(true);
+    expect(lines).toHaveLength(6);
+    for (const key of BAR_KEYS) expect(lines.some((l) => l.startsWith(`${key} <-`))).toBe(true);
+    // The source also has no other key here, so add one: it must not be copied.
+    await mkdir(path.join(src, dirOf('dislike')), { recursive: true });
+    await writeFile(path.join(src, dirOf('dislike'), 'idle.webp'), 'webp');
+    expect(run('--src', src, '--dest', dest).status).toBe(0);
+    expect((await readdir(dest)).filter((n) => !n.startsWith('.') && n !== 'bundled.json').sort()).toEqual(['heart', 'like']);
+  });
+
+  /** A source with all 26 keys: idle.webp (a real WebP signature) and five Lottie files each, every file different. */
+  async function fullSource(): Promise<string> {
+    const src = path.join(root, 'full');
+    for (const [key, dir] of Object.entries(MAPPING)) {
+      await mkdir(path.join(src, dir), { recursive: true });
+      await mkdir(path.join(src, 'json', dir), { recursive: true });
+      await writeFile(path.join(src, dir, 'idle.webp'), Buffer.concat([Buffer.from('RIFF'), Buffer.from([4, 0, 0, 0]), Buffer.from('WEBP'), Buffer.from(key)]));
+      for (const j of ['hover', 'center', 'around', 'effect', 'activate']) {
+        await writeFile(path.join(src, 'json', dir, `${j}.json`), JSON.stringify({ key, part: j }));
+      }
+    }
+    return src;
+  }
+  const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
+
+  it('default mode writes bundled.json with the sha256 of every copied file', async () => {
+    const dest = path.join(root, 'dest');
+    expect(run('--src', await fullSource(), '--dest', dest).status).toBe(0);
+    const bundled = JSON.parse(await readFile(path.join(dest, 'bundled.json'), 'utf8')) as Record<string, Record<string, string>>;
+    expect(Object.keys(bundled).sort()).toEqual([...BAR_KEYS].sort());
+    for (const key of BAR_KEYS) {
+      expect(Object.keys(bundled[key]!).sort()).toEqual(['activate', 'around', 'center', 'effect', 'hover', 'idle']);
+      for (const [part, hash] of Object.entries(bundled[key]!)) {
+        const file = part === 'idle' ? 'idle.webp' : `${part}.json`;
+        expect(hash).toBe(sha(await readFile(path.join(dest, key, file))));
+      }
+    }
+    // The root holds only the marker and the list, never a react folder's file.
+    expect((await readdir(dest)).filter((n) => n.startsWith('.') || n.endsWith('.json')).sort()).toEqual(['.format', 'bundled.json']);
+  });
+
+  describe('--manifest', () => {
+    type Entry = { id: string; key: string; version: number; display_name: string; parts: Record<string, { file: string; sha256: string; bytes: number }> };
+    const read = async (file: string) => (JSON.parse(await readFile(file, 'utf8')) as { reacts: Entry[] }).reacts;
+
+    it('writes the loader manifest: 26 seeded ids, version 1, parts that match the files beside it', async () => {
+      const out = path.join(root, 'react-manifest', 'manifest.json');
+      const result = run('--src', await fullSource(), '--manifest', out);
+      expect(result.status).toBe(0);
+      const reacts = await read(out);
+      expect(reacts).toHaveLength(26);
+      expect(reacts.map((r) => r.key)).toEqual(Object.keys(MAPPING));
+      for (const r of reacts) {
+        expect(r.id).toBe(seedId(r.key));
+        expect(r.version).toBe(1);
+        expect(Object.keys(r.parts).sort()).toEqual(['activate', 'around', 'center', 'effect', 'hover', 'idle']);
+        for (const p of Object.values(r.parts)) {
+          const bytes = await readFile(path.join(path.dirname(out), p.file));
+          expect(p.sha256).toBe(sha(bytes));
+          expect(p.bytes).toBe(bytes.length);
+        }
+        expect(r.parts.idle!.file).toBe(`${r.key}/idle.webp`);
+        expect(r.parts.hover!.file).toBe(`${r.key}/hover.json`);
+      }
+      expect(reacts[0]).toMatchObject({ id: '00000000-0000-7000-8000-000000000001', key: 'like', display_name: 'Like' });
+      expect(reacts.find((r) => r.key === 'mindblown')).toMatchObject({ id: '00000000-0000-7000-8000-000000000012', display_name: 'Mind blown' });
+      // One summary line, not one per key.
+      expect(result.stdout.trim().split('\n')).toHaveLength(1);
+      expect(result.stdout).toContain('keys=26');
+    });
+
+    it('a second run with unchanged files keeps every version; one changed part bumps only that react', async () => {
+      const src = await fullSource();
+      const out = path.join(root, 'react-manifest', 'manifest.json');
+      expect(run('--src', src, '--manifest', out).status).toBe(0);
+      const first = await read(out);
+      expect(run('--src', src, '--manifest', out).status).toBe(0);
+      expect((await read(out)).map((r) => [r.key, r.version])).toEqual(first.map((r) => [r.key, r.version]));
+
+      await writeFile(path.join(src, 'json', dirOf('fire'), 'effect.json'), JSON.stringify({ edited: true }));
+      const result = run('--src', src, '--manifest', out);
+      expect(result.status).toBe(0);
+      const third = await read(out);
+      for (const r of third) expect(r.version).toBe(r.key === 'fire' ? 2 : 1);
+      expect(third.find((r) => r.key === 'fire')!.parts.effect!.sha256).toBe(sha(JSON.stringify({ edited: true })));
+      expect(result.stdout).toContain('fire v1->v2');
+    });
+
+    it('skips a react whose source has no idle picture (a published react needs one) and says so', async () => {
+      const src = await fullSource();
+      await rm(path.join(src, dirOf('moon'), 'idle.webp'));
+      const out = path.join(root, 'react-manifest', 'manifest.json');
+      const result = run('--src', src, '--manifest', out);
+      expect(result.status).toBe(0);
+      expect((await read(out)).map((r) => r.key)).not.toContain('moon');
+      expect(result.stderr).toContain('moon/idle.webp');
+    });
+
+    it('exits 1 when --src does not exist and leaves no manifest', () => {
+      const out = path.join(root, 'react-manifest', 'manifest.json');
+      expect(run('--src', path.join(root, 'nope'), '--manifest', out).status).toBe(1);
+    });
   });
 
   it('exits 1 when --src does not exist', () => {
