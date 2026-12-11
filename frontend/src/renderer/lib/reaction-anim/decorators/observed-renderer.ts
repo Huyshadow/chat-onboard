@@ -51,6 +51,10 @@ export class ObservedRenderer implements ReactionRenderer {
     return handle;
   }
 
+  warm(): void {
+    this.inner.warm?.();
+  }
+
   stats(): RendererStats {
     return this.inner.stats();
   }

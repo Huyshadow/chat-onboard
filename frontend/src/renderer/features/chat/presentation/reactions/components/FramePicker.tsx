@@ -4,6 +4,8 @@ import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { labelOf } from './react-totals';
+import { useReactionRenderer } from '../renderer-context';
+import type { ReactionRenderer } from '@renderer/lib/reaction-anim/core/renderer';
 
 /**
  * The seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
@@ -59,6 +61,13 @@ interface ReactPickerProps {
 const LONG_PRESS_MS = REACT_LONG_PRESS_MS;
 /** How long the bar plays out after a long press before it closes; matches `chat-frame-out` in thread.css. */
 const CLOSE_MS = 220;
+/**
+ * How many open-time plays start per animation frame. Each play makes a canvas and hands it to a worker (~1 ms, ~4 ms on a slow
+ * CPU), so the panel's 26 at once were a long task; a few per frame spread them over the pop-in, as Telegram plays each icon as it appears.
+ */
+const INTRO_PER_FRAME = 3;
+/** The panel's pop-in order (thread.css): top row first, right before left; the open-time plays follow it. */
+const waveOrder = (i: number) => Math.floor(i / PANEL_COLUMNS) * 2 + PANEL_COLUMNS - 1 - (i % PANEL_COLUMNS);
 /** Room a react's name needs above the bar (thread.css: the label sits 34 px above its react). */
 const TIP_ROOM = 34;
 
@@ -72,6 +81,31 @@ const TIP_ROOM = 34;
  */
 /** Fired on `document` with the opener's id when a picker opens; every other open picker closes. */
 const PICKER_OPENED = 'chat-frame-picker-opened';
+
+/** Renderers already asked to warm: one ask per page renderer, however many messages show a picker. */
+const warmed = new WeakSet<ReactionRenderer>();
+/**
+ * The first picker open used to start the animation workers inside its click (a cold-start long task). Telegram loads its picker
+ * icons while the pointer rests on a message; here the worker pool starts in the first idle time after a picker is on screen.
+ */
+function useWarmRenderer(): void {
+  const renderer = useReactionRenderer();
+  useEffect(() => {
+    if (!renderer.warm || warmed.has(renderer)) return;
+    // Marked when it runs, not when asked: a picker unmounted before the idle time leaves the next one to ask (warm is idempotent).
+    const warm = () => {
+      if (warmed.has(renderer)) return;
+      warmed.add(renderer);
+      renderer.warm?.();
+    };
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(warm, { timeout: 2000 });
+      return () => cancelIdleCallback(id);
+    }
+    const t = setTimeout(warm, 200);
+    return () => clearTimeout(t);
+  }, [renderer]);
+}
 /**
  * True while a full panel is open on the page: hovering another message then leaves it be (the way to it can cross the next bubble), and a press
  * outside closes it. One flag per page, made by the page entry (page-services.tsx) and shared by every picker through context.
@@ -80,6 +114,7 @@ export type WidePanelOpen = { current: boolean };
 export const WidePanelOpenContext = createContext<WidePanelOpen | null>(null);
 
 export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, openSignal = 0 }: ReactPickerProps) {
+  useWarmRenderer();
   const provided = useContext(WidePanelOpenContext);
   // Without a provider (a test that renders one picker) the flag is this picker's own.
   const own = useRef<WidePanelOpen>({ current: false });
@@ -109,6 +144,25 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
     next.delete(id);
     return next;
   });
+  // Opening plays every choice's hover clip once, a few choices per frame (INTRO_PER_FRAME) in the pop-in's order.
+  const introWave = useRef<number | null>(null);
+  const stopIntroWave = () => {
+    if (introWave.current !== null) cancelAnimationFrame(introWave.current);
+    introWave.current = null;
+  };
+  const startIntro = (ids: readonly string[]) => {
+    stopIntroWave();
+    let at = Math.min(INTRO_PER_FRAME, ids.length);
+    setIntro(new Set(ids.slice(0, at)));
+    const step = () => {
+      introWave.current = null;
+      const batch = ids.slice(at, at + INTRO_PER_FRAME);
+      at += batch.length;
+      setIntro((s) => new Set([...s, ...batch]));
+      if (at < ids.length) introWave.current = requestAnimationFrame(step);
+    };
+    if (at < ids.length) introWave.current = requestAnimationFrame(step);
+  };
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -123,7 +177,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
     closing.current = null;
     setLaunch(null);
   };
-  useEffect(() => () => { cancelPress(); cancelClosing(); }, []);
+  useEffect(() => () => { cancelPress(); cancelClosing(); stopIntroWave(); }, []);
   // A0 → A1 from the bubble: open (once per request), play each choice's hover clip once; nothing is sent.
   const asked = useRef(openSignal);
   useEffect(() => {
@@ -131,13 +185,14 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
     asked.current = openSignal;
     if (disabled || open || widePanelOpen.current) return;
     cancelClosing();
-    setIntro(new Set(list.map((r) => r.id)));
+    startIntro(list.map((r) => r.id));
     setOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openSignal]);
   // Each opening starts from the bar.
   useEffect(() => {
     if (open) return;
+    stopIntroWave();
     setExpanded(false);
     setManage(false);
   }, [open]);
@@ -216,7 +271,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
         disabled={disabled} onClick={() => {
           // Set with the opening itself (not in an effect after it): one render opens the bar and starts the plays.
           cancelClosing();
-          if (!open) setIntro(new Set(list.map((r) => r.id)));
+          if (!open) startIntro(list.map((r) => r.id));
           setOpen(!open);
         }}>
         {myKey ? <ReactIcon reactKey={myKey} size={18} /> : <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -342,7 +397,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                 onClick={() => {
                   if (wide) setTab('all');
                   // Opening the panel: every react plays its hover clip once as it appears (Telegram's appear play), not only the bar's six.
-                  else setIntro(new Set(builtins.map((r) => r.id)));
+                  else startIntro(builtins.map((r, i) => ({ id: r.id, at: waveOrder(i) })).sort((a, b) => a.at - b.at).map((r) => r.id));
                   setExpanded(!wide);
                   setManage(false);
                 }}>

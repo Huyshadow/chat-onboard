@@ -37,6 +37,7 @@ class FakeRenderer implements ReactionRenderer {
     this.plays.push({ req, onPill: req.host.closest('.chat-react-chip') !== null || req.host.dataset.clip === 'tap', stop, finish });
     return { stop, done };
   }
+  readonly warm = vi.fn();
   stats() { return { small: 0, big: 0, refused: 0, failed: 0 }; }
   dispose() {}
 }
@@ -78,6 +79,12 @@ function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot[
 }
 
 describe('react picker on a message', () => {
+  it('warms the renderer once in idle time, before any open, however many pickers are on screen', async () => {
+    renderThread([message(), message({ key: 's-2', seq: 2 })]);
+    await vi.waitFor(() => expect(renderer.warm).toHaveBeenCalledTimes(1));
+    expect(renderer.plays).toHaveLength(0);
+  });
+
   it('each pick is one tap; the picker stays open for the next', () => {
     const { tap } = renderThread([message()]);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
@@ -407,8 +414,20 @@ describe('sender plays: hover once, click small, long press big', () => {
     assets.urls.set('whale/hover.json', '/assets/whale/hover.json');
     await actReact(async () => { renderer.plays[0]!.finish('ended'); });
     fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
-    const hovers = renderer.plays.filter((p) => p.req.file === 'hover.json');
-    expect(hovers.map((p) => [p.req.reactKey, p.req.loop])).toEqual([[HEART_KEY, false], [HEART_KEY, false], ['whale', false]]);
+    // A few start per frame (INTRO_PER_FRAME), in the pop-in's order, so they arrive over the next frames.
+    const hovers = () => renderer.plays.filter((p) => p.req.file === 'hover.json').slice(1);
+    await vi.waitFor(() => expect(hovers()).toHaveLength(2));
+    expect(hovers().map((p) => [p.req.reactKey, p.req.loop]).sort()).toEqual([[HEART_KEY, false], ['whale', false]].sort());
+  });
+
+  it('the panel\'s open-time plays start a few per frame, not all in the click', () => {
+    for (const r of FRAME_REACTS) assets.urls.set(`${r.key}/hover.json`, `/assets/${r.key}/hover.json`);
+    renderThread([message()]);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    expect(renderer.plays).toHaveLength(3);
+    const before = renderer.plays.length;
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    expect(renderer.plays.length - before).toBe(3);
   });
 
   it('hover plays the hover clip once (I2): the opening play is not doubled, and a later hover plays it once, never looped', async () => {

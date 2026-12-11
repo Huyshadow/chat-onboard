@@ -60,6 +60,8 @@ export interface ReactionRenderer {
   readonly kind: RendererKind;
   /** null = not played (reduced motion, cap reached, renderer unavailable): show the static image. Never throws. */
   play(r: PlayRequest): PlayHandle | null;
+  /** Starts what the first play needs (a worker pool) ahead of it, so the first picker open does not pay for it. Optional, idempotent. */
+  warm?(): void;
   stats(): RendererStats;
   dispose(): void;
 }

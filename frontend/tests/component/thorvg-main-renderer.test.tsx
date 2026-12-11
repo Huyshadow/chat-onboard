@@ -92,4 +92,15 @@ describe('REACTION_WORKERS', () => {
     for (let i = 0; i < 7; i++) renderer.play(req());
     expect(made).toHaveBeenCalledTimes(5);
   });
+
+  it('warm starts the fixed pool ahead of the first play, once; plays then reuse it', () => {
+    const made = vi.fn(() => ({ postMessage() {}, terminate() {}, onmessage: null, onerror: null, onmessageerror: null }));
+    const renderer = new ThorvgWorkerRenderer({ poolSize: 2, maxWorkers: 4, reducedMotion: () => false, dpr: () => 1, makeWorker: made });
+    renderer.warm();
+    renderer.warm();
+    expect(made).toHaveBeenCalledTimes(2);
+    renderer.play(req());
+    renderer.play(req());
+    expect(made).toHaveBeenCalledTimes(2);
+  });
 });
