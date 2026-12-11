@@ -1,0 +1,84 @@
+// react asset sync, Task 9: the page's source of downloaded react parts (desktop and web) and its react.part_missing event.
+import { IDBFactory } from 'fake-indexeddb';
+import { describe, expect, it, vi } from 'vitest';
+import { createWebReactParts } from '../../src/chat/browser-runtime/react-parts-web';
+import { createDesktopPartSource } from '../../src/renderer/features/chat/adapters/desktop/desktop-part-source';
+import { createPartSource } from '../../src/renderer/features/chat/adapters/part-source';
+import { createWebPartSource } from '../../src/renderer/features/chat/adapters/web/web-part-source';
+import type { ReactObserver } from '../../src/shared/observe/event';
+
+const SHA = '12'.repeat(32);
+const idle = { url: () => null, text: async () => '' };
+
+describe('react.part_missing', () => {
+  it('is one debug line and one observer event per key and part, then silent', () => {
+    const lines: string[] = [];
+    const events: { event: string; [k: string]: unknown }[] = [];
+    const observer: ReactObserver = { emit: (event, fields) => events.push({ event, ...fields }) };
+    const source = createPartSource({ ...idle, debug: (l) => lines.push(l), observer: () => observer });
+    source.missing('fire', 'idle');
+    source.missing('fire', 'idle');
+    source.missing('fire', 'hover');
+    expect(events).toEqual([{ event: 'react.part_missing', key: 'fire', part: 'idle' }, { event: 'react.part_missing', key: 'fire', part: 'hover' }]);
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ level: 'debug', event: 'react.part_missing', key: 'fire', part: 'idle' });
+  });
+
+  it('works with observing off (no observer)', () => {
+    const lines: string[] = [];
+    const source = createPartSource({ ...idle, debug: (l) => lines.push(l) });
+    expect(() => source.missing('fire', 'idle')).not.toThrow();
+    expect(lines).toHaveLength(1);
+  });
+});
+
+describe('desktop part source', () => {
+  it('names a part by the media://r/<sha256> protocol and rejects a path that is not one', () => {
+    const source = createDesktopPartSource({ reactPartText: vi.fn() });
+    expect(source.url(`r/${SHA}`)).toBe(`media://r/${SHA}`);
+    expect(source.url('r/../x')).toBeNull();
+    expect(source.url('bundled:like/idle')).toBeNull();
+  });
+
+  it('reads a clip\'s JSON through the chat IPC, and rejects on a refusal', async () => {
+    const reactPartText = vi.fn()
+      .mockResolvedValueOnce({ ok: true, data: { text: '{"v":"5"}' } })
+      .mockResolvedValueOnce({ ok: false, error: { code: 'E_NOT_FOUND' } });
+    const source = createDesktopPartSource({ reactPartText } as never);
+    await expect(source.text(`r/${SHA}`)).resolves.toBe('{"v":"5"}');
+    expect(reactPartText).toHaveBeenCalledWith({ localPath: `r/${SHA}` });
+    await expect(source.text(`r/${SHA}`)).rejects.toThrow('E_NOT_FOUND');
+  });
+});
+
+describe('web part source', () => {
+  const bytes = new TextEncoder().encode('{"v":"5","fr":60,"ip":0,"op":9}');
+  it('answers null until the page has read the part, then the object URL; text comes straight from the database', async () => {
+    const idb = new IDBFactory();
+    // The chat Worker's store saves the part into the shared database; the page's source reads it.
+    const worker = createWebReactParts({ idb, urls: { createObjectURL: () => 'blob:worker' } });
+    const { sha256 } = await import('@noble/hashes/sha2.js');
+    const { bytesToHex } = await import('@noble/hashes/utils.js');
+    const sha = bytesToHex(sha256(bytes));
+    const localPath = await worker.save(sha, bytes);
+
+    const page = createWebPartSource({ idb, urls: { createObjectURL: () => 'blob:page' } });
+    expect(page.url(localPath)).toBeNull();
+    const ready = vi.fn();
+    page.whenUrlReady!(localPath, ready);
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(1));
+    expect(page.url(localPath)).toBe('blob:page');
+    await expect(page.text(localPath)).resolves.toBe(new TextDecoder().decode(bytes));
+  });
+
+  it('a part that is not in the database never becomes ready, and its text rejects', async () => {
+    const page = createWebPartSource({ idb: new IDBFactory(), urls: { createObjectURL: () => 'blob:page' } });
+    const ready = vi.fn();
+    page.whenUrlReady!(`r/${SHA}`, ready);
+    await expect(page.text(`r/${SHA}`)).rejects.toThrow();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ready).not.toHaveBeenCalled();
+    expect(page.url(`r/${SHA}`)).toBeNull();
+    expect(page.url('r/not-a-sha')).toBeNull();
+  });
+});

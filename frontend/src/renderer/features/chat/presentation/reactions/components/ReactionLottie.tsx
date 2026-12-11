@@ -1,9 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import type { ReactPartName } from '@shared/domain/chat-domain';
+import type { ChatViewReact } from '@shared/domain/chat-view';
 import type { PlayHandle, PlayResult, ReactionClipFile } from '@renderer/lib/reaction-anim/core/renderer';
-import { reactionAsset } from '@renderer/lib/reaction-anim/assets/reaction-assets';
+import { partUrl } from '@renderer/lib/reaction-anim/assets/part-url';
 import { useReactionRenderer } from '../renderer-context';
-import { ReactIcon } from './ReactIcon';
+import { ReactPartSourceContext, type ReactPartSource } from '../part-source';
+import { FrameCatalogue, ReactIcon } from './ReactIcon';
 
 type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
 
@@ -41,14 +44,32 @@ function logOnce(reason: string) {
   console.warn('reaction-lottie-failed', { reason });
 }
 
+/** One file of a play: where its player gets it, and the downloaded part's `localPath` when the page must read its JSON itself. */
+interface ClipFile { file: ReactionClipFile; src: string; localPath?: string }
+
+const partOf = (file: ReactionClipFile): ReactPartName => file.slice(0, -'.json'.length) as ReactPartName;
+
 /**
- * The files a clip plays, bottom first, and at which size; null when this build lacks them. A long press stacks
- * `effect` under `activate` in one group; without `effect` it plays `center` big.
+ * The files a clip plays, bottom first, and at which size; null when the device has none of what the clip needs (a part that is not
+ * downloaded: no animation, the still stays). A long press stacks `effect` under `activate` in one group; without `effect` it plays
+ * `center` big. A bundled part plays from the build's URL; a downloaded one carries its `localPath` (its JSON is read before the play).
+ * `lacking` collects every part looked for and not there (`react.part_missing`).
  */
-function filesOf(reactKey: string, clip: ReactionClip): { size: 'small' | 'big'; files: { file: ReactionClipFile; src: string }[] } | null {
-  const file = (name: ReactionClipFile) => {
-    const src = reactionAsset(reactKey, name);
-    return src ? { file: name, src } : null;
+function filesOf(
+  reactKey: string, clip: ReactionClip, row: ChatViewReact | undefined, source: ReactPartSource, lacking: ReactPartName[],
+): { size: 'small' | 'big'; files: ClipFile[] } | null {
+  const file = (name: ReactionClipFile): ClipFile | null => {
+    const part = partOf(name);
+    const localPath = row?.parts?.[part];
+    // A downloaded part: its URL names it (a cache key), the web page may not have one yet, so the path is the fallback name.
+    const src = localPath !== undefined && !localPath.startsWith('bundled:')
+      ? source.url(localPath) ?? localPath
+      : partUrl(reactKey, row, part, source.url);
+    if (!src) {
+      lacking.push(part);
+      return null;
+    }
+    return localPath !== undefined && !localPath.startsWith('bundled:') ? { file: name, src, localPath } : { file: name, src };
   };
   if (clip === 'tap') {
     // Without `around` the click still plays `center`, at the tap's size.
@@ -85,6 +106,10 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
   effect.current = onEffect;
   const groupBase = useId();
   const plays = useRef(0);
+  const catalogue = useRef(useContext(FrameCatalogue));
+  catalogue.current = useContext(FrameCatalogue);
+  const source = useRef(useContext(ReactPartSourceContext));
+  source.current = useContext(ReactPartSourceContext);
 
   useEffect(() => {
     const el = host.current;
@@ -101,40 +126,64 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
       stopAll();
       done.current?.('failed');
     };
-    let hasEffect: boolean;
+    // The catalogue and the source are read as they are when the play starts: a part saved while a play runs must not restart it.
+    const row = catalogue.current?.find((r) => r.key === reactKey);
+    const lacking: ReactPartName[] = [];
+    let plan: ReturnType<typeof filesOf>;
     try {
-      const plan = filesOf(reactKey, clip);
-      if (!plan) {
-        fail(`${reactKey}: no file for ${clip}`);
-        return;
-      }
-      const group = plan.size === 'big' ? `${groupBase}-${++plays.current}` : undefined;
-      for (const { file, src } of plan.files) {
-        const px = plan.size === 'big' ? BIG_PX : clip === 'tap' ? (file === 'around.json' ? TAP_AROUND_PX : tapCenterPx(size)) : size;
-        const handle = renderer.play({ host: el, reactKey, file, src, width: px, height: px, loop, size: plan.size, ...(group && { group }) });
-        // Not played (reduced motion, cap, no renderer): not an error, the icon simply stays still.
-        if (!handle) {
-          fail(null);
-          return;
-        }
-        handles.push(handle);
-      }
-      hasEffect = plan.files.some((f) => f.file === 'effect.json');
+      plan = filesOf(reactKey, clip, row, source.current, lacking);
     } catch {
       fail('play threw');
       return;
     }
-    setPlaying(true);
-    // Every layer of the play was taken: the effect one (if the plan has it) is on a surface now.
-    if (hasEffect) effect.current?.();
-    void Promise.all(handles.map((h) => h.done))
-      .then(outcomeOf, () => { logOnce('done rejected'); return 'failed' as const; })
-      .then((outcome) => {
-        // A play stopped by this component (clip change, unmount) is not reported: the caller asked for it.
-        if (!live) return;
-        setPlaying(false);
-        done.current?.(outcome);
-      });
+    if (!plan) {
+      // Nothing downloaded to play: no wait, no network; the still stays.
+      for (const part of lacking) source.current.missing(reactKey, part);
+      fail(`${reactKey}: no file for ${clip}`);
+      return;
+    }
+    const clipFiles = plan.files;
+    const size_ = plan.size;
+    const start = (texts: (string | undefined)[]) => {
+      if (!live) return;
+      let hasEffect: boolean;
+      try {
+        const group = size_ === 'big' ? `${groupBase}-${++plays.current}` : undefined;
+        for (const [i, { file, src }] of clipFiles.entries()) {
+          const px = size_ === 'big' ? BIG_PX : clip === 'tap' ? (file === 'around.json' ? TAP_AROUND_PX : tapCenterPx(size)) : size;
+          const data = texts[i];
+          const handle = renderer.play({ host: el, reactKey, file, src, ...(data !== undefined && { data }), width: px, height: px, loop, size: size_, ...(group && { group }) });
+          // Not played (reduced motion, cap, no renderer): not an error, the icon simply stays still.
+          if (!handle) {
+            fail(null);
+            return;
+          }
+          handles.push(handle);
+        }
+        hasEffect = clipFiles.some((f) => f.file === 'effect.json');
+      } catch {
+        fail('play threw');
+        return;
+      }
+      setPlaying(true);
+      // Every layer of the play was taken: the effect one (if the plan has it) is on a surface now.
+      if (hasEffect) effect.current?.();
+      void Promise.all(handles.map((h) => h.done))
+        .then(outcomeOf, () => { logOnce('done rejected'); return 'failed' as const; })
+        .then((outcome) => {
+          // A play stopped by this component (clip change, unmount) is not reported: the caller asked for it.
+          if (!live) return;
+          setPlaying(false);
+          done.current?.(outcome);
+        });
+    };
+    if (clipFiles.every((f) => f.localPath === undefined)) {
+      start([]);
+    } else {
+      // A downloaded part: the worker may not fetch `media:` / `blob:` (CSP), so the page reads the JSON and hands it over as data.
+      Promise.all(clipFiles.map((f) => (f.localPath === undefined ? Promise.resolve(undefined) : source.current.text(f.localPath))))
+        .then(start, () => { if (live) fail('part text unreadable'); });
+    }
     return () => {
       live = false;
       stopAll();

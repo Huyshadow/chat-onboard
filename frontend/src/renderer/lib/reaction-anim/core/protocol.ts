@@ -11,6 +11,8 @@ import type { WorkerClock } from '@shared/reaction-config';
 export type PlayMsg = {
   type: 'play'; id: number; canvas: OffscreenCanvas | HTMLCanvasElement; src: string; width: number; height: number; dpr: number; loop: boolean;
   clock?: WorkerClock;
+  /** The clip's JSON as text, for a file the page holds (a downloaded react part): the worker uses it and does not fetch `src`. */
+  data?: string;
 };
 /** The interaction policy: draw nothing for play `id` until `resume`; the clip then continues where it paused. */
 export type PauseMsg = { type: 'pause' | 'resume'; id: number };

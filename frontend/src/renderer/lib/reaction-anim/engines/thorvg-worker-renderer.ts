@@ -157,10 +157,10 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
       const src = new URL(r.src, location.href).href;
       // A *-main kind runs its player in the page (in-page-port.ts): the canvas is handed over as is, not transferred.
       if (this.kind.endsWith('-main')) {
-        worker.postMessage({ type: 'play', id, canvas, src, width, height, dpr, loop: r.loop, clock: this.clock } satisfies WorkerRequest);
+        worker.postMessage({ type: 'play', id, canvas, src, width, height, dpr, loop: r.loop, clock: this.clock, ...(r.data !== undefined && { data: r.data }) } satisfies WorkerRequest);
       } else {
         const offscreen = canvas.transferControlToOffscreen();
-        worker.postMessage({ type: 'play', id, canvas: offscreen, src, width, height, dpr, loop: r.loop, clock: this.clock } satisfies WorkerRequest, [offscreen]);
+        worker.postMessage({ type: 'play', id, canvas: offscreen, src, width, height, dpr, loop: r.loop, clock: this.clock, ...(r.data !== undefined && { data: r.data }) } satisfies WorkerRequest, [offscreen]);
       }
     } catch {
       // A canvas that was already transferred, or a worker that cannot take it: no animation, the static image stays.

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { bundledPart, partUrl } from '../../../src/renderer/lib/reaction-anim/assets/reaction-assets';
+import { bundledPart, partUrl } from '../../../src/renderer/lib/reaction-anim/assets/part-url';
 import { bundledSha } from '../../../src/shared/bundled-reacts';
 import { reactViewOf } from '../../../src/shared/domain/chat-domain';
 
 const SHA = 'a'.repeat(64);
 const MEDIA = (lp: string) => `media://${lp}`;
 // The bundle of a build: only the bar react `like` has its still.
-const bundle: typeof bundledPart = (key, part) => (key === 'like' && part === 'idle' ? { url: '/assets/like/idle.webp', sha256: SHA } : null);
+const bundle = (key: string, part: string) => (key === 'like' && part === 'idle' ? '/assets/like/idle.webp' : null);
 
 describe('partUrl (react asset sync: what a pill draws a part from)', () => {
   it('bundled before first sync: with no catalogue row a bar react draws from the bundle, any other key gets the placeholder (null)', () => {

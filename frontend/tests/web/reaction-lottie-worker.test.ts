@@ -150,6 +150,15 @@ describe('reaction lottie worker', () => {
     expect(replies.map((r) => [r.type, r.id]).sort()).toEqual([['ended', 1], ['ended', 2], ['ended', 3]]);
   });
 
+  it('a play that carries the clip\'s JSON (a downloaded react part) loads it as data and never fetches src', async () => {
+    const { replies, fetch, play } = setup();
+    play(1, { src: 'media://r/abc', data: '{"v":"5.7","own":true}' });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(FakeLottie.made[0]!.config).toMatchObject({ data: '{"v":"5.7","own":true}' });
+    expect(replies[0]).toMatchObject({ type: 'ended', id: 1 });
+  });
+
   it('a failed fetch reports failed and is not cached', async () => {
     const { replies, fetch, play } = setup();
     fetch.mockResolvedValueOnce({ ok: false, status: 404, text: async () => '' });

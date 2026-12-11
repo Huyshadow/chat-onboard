@@ -51,6 +51,15 @@ function req(over: Partial<PlayRequest> = {}): PlayRequest {
 }
 
 describe('ThorvgWorkerRenderer', () => {
+  it('hands the worker the clip\'s JSON text when the request carries it, and nothing extra when it does not', () => {
+    const { renderer, workers } = setup();
+    renderer.play(req({ src: 'r/abc', data: '{"v":"5"}' }));
+    renderer.play(req());
+    const [withData, without] = workers.flatMap((w) => w.plays());
+    expect(withData).toMatchObject({ data: '{"v":"5"}' });
+    expect(without).not.toHaveProperty('data');
+  });
+
   it('mounts a canvas in host, transfers it, css size × dpr', async () => {
     const { renderer, workers } = setup({ dpr: () => 2 });
     const r = req();
