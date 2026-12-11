@@ -15,7 +15,7 @@ export function acquire(rt: RuntimeContext, steal: boolean) {
   const h: Holding = {
     user, server, release: () => release(), device: null, closing: false, sources: createBlobSourceRegistry(), store: null, preopened: null, unwatchStore: null,
     resources: null, application: null, convs: new Map(), dirty: new Set(), cancelDelta: null, deltaRunning: false, reactDirty: new Map(), reactLast: new Map(), unreadPosted: null, unread: new Map(), conn: { state: 'connecting', node: null },
-    stills: new Set(), reactPosts: Promise.resolve(),
+    reactPosts: Promise.resolve(),
     receipts: rt.state.shownConv === null ? null : { convId: rt.state.shownConv, posted: null },
   };
   const request = rt.locks.request(`chat:${user}@${server}`, steal ? { steal: true } : { ifAvailable: true }, (lock) => {

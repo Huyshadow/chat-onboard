@@ -18,7 +18,7 @@ function mergeParts(old: ReactRow | undefined, row: ReactRecord): ReactRecord['p
 }
 
 /** The reaction catalogue: reacts by key, the custom uploads in flight and their blobs (v1/5, §6.5). */
-export function catalogueMethods(ctx: StoreContext): Pick<IndexedDbStore, 'upsertReacts' | 'reacts' | 'myReacts' | 'reactsRev' | 'reactUploads' | 'saveReactUpload' | 'deleteReactUpload' | 'finishReactUpload' | 'putReactBlob' | 'reactBlob' | 'deleteReactBlobs' | 'setReactStill' | 'setReactPart'> {
+export function catalogueMethods(ctx: StoreContext): Pick<IndexedDbStore, 'upsertReacts' | 'reacts' | 'myReacts' | 'reactsRev' | 'reactUploads' | 'saveReactUpload' | 'deleteReactUpload' | 'finishReactUpload' | 'putReactBlob' | 'reactBlob' | 'deleteReactBlobs' | 'setReactPart'> {
   const { read, writeTx } = ctx;
   return {
     async upsertReacts(rows, catalogueRev) {
@@ -94,20 +94,6 @@ export function catalogueMethods(ctx: StoreContext): Pick<IndexedDbStore, 'upser
       await writeTx(['reactUploadBlobs'], (tx) => {
         for (const k of keys) tx.objectStore('reactUploadBlobs').delete(k);
         return () => undefined;
-      });
-    },
-    async setReactStill(reactKey, rev, staticPath) {
-      return writeTx(['reacts'], (tx) => {
-        const store = tx.objectStore('reacts');
-        let saved = false;
-        const get = store.get(reactKey) as IDBRequest<ReactRow | undefined>;
-        get.onsuccess = () => {
-          const row = get.result;
-          if (!row || row.rev !== rev) return;
-          store.put({ ...row, staticPath } satisfies ReactRow);
-          saved = true;
-        };
-        return () => saved;
       });
     },
     async setReactPart(reactKey, rev, part, localPath) {

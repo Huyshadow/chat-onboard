@@ -1,4 +1,6 @@
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthError } from '../../../src/chat/adapters/auth/auth-client';
 import { createBrowserMediaClient } from '../../../src/chat/adapters/media/media-api';
@@ -229,9 +231,9 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
 }
 
 describe('browser runtime', () => {
-  it('keeps a downloaded react still and posts its bytes before the catalogue row that names it, fetching it once', async () => {
-    const still = '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b';
+  it('downloads the parts of the catalogue into the sha256-keyed part store, fetching each once', async () => {
     const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3);
+    const sha = bytesToHex(sha256(png));
     const gets: string[] = [];
     const reactsFetch: typeof fetch = async (input) => {
       const url = String(input);
@@ -241,7 +243,7 @@ describe('browser runtime', () => {
       }
       if (url.startsWith('/api/reacts?')) {
         return Response.json({
-          reacts: [{ react_key: 'wave', react_id: 'r1', name: 'wave', owner_id: 'bob', rev: 1, deleted: false, renderer: 'gif', static_path: `media/${still}`, animation_path: null, sha256: 'a'.repeat(64), parts: {} }],
+          reacts: [{ react_key: 'wave', react_id: 'r1', name: 'wave', owner_id: 'bob', rev: 1, deleted: false, renderer: 'gif', static_path: 'media/x', animation_path: null, sha256: 'a'.repeat(64), parts: { idle: { media_id: 'part-1', sha256: sha, bytes: png.byteLength } } }],
           rev: 1,
         });
       }
@@ -250,18 +252,20 @@ describe('browser runtime', () => {
     const t = await setup({ reactsFetch });
     const p = t.peer();
     t.attach(p);
-    const named = () => p.posted.findIndex((m) => m.type === 'reacts' && m.items.some((r) => r.stillMediaId === still));
-    await waitFor(() => named() >= 0, 'the catalogue row with its still');
-    const kept = p.posted.findIndex((m) => m.type === 'reactStills');
-    expect(kept).toBeGreaterThanOrEqual(0);
-    expect(kept).toBeLessThan(named());
-    const posted = p.posted[kept];
-    if (posted?.type !== 'reactStills') throw new Error('unreachable');
-    expect(posted.items.map((i) => i.mediaId)).toEqual([still]);
-    expect(new Uint8Array(await posted.items[0]!.still.arrayBuffer())).toEqual(png);
-    // The same still is not posted again with the next catalogue post, and it was downloaded once.
-    expect(p.posted.filter((m) => m.type === 'reactStills')).toHaveLength(1);
-    expect(gets).toEqual([`/api/media/${still}`]);
+    const kept = async () => {
+      // Opening a missing database would create it empty at version 1 and the runtime would never get its store.
+      if (!(await t.base.databases()).some((d) => d.name === 'chat-react-parts')) return false;
+      const request = t.base.open('chat-react-parts');
+      const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+      try {
+        if (!db.objectStoreNames.contains('reactParts')) return false;
+        const get = db.transaction('reactParts', 'readonly').objectStore('reactParts').get(sha);
+        return await new Promise<boolean>((resolve, reject) => { get.onsuccess = () => resolve(get.result !== undefined); get.onerror = () => reject(get.error); });
+      } finally { db.close(); }
+    };
+    for (let n = 0; n < 800 && !(await kept()); n++) await sleep(5);
+    expect(await kept()).toBe(true);
+    expect(gets).toEqual(['/api/media/part-1']);
   });
 
   it('aborts an in-flight custom react upload on sign-out', async () => {

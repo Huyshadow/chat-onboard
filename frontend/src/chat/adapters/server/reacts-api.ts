@@ -54,12 +54,8 @@ const WireReact = z.object({
 });
 const WireCatalogue = z.object({ reacts: z.array(WireReact).max(5_000), rev: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
 
-/** A still is a PNG: an SVG's or a Lottie's client-rendered still, or the file itself of an older PNG / GIF react (≤ 10 MB like its react). */
-export const MAX_REACT_STILL_FETCH = 10 * 1024 * 1024;
-const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 /** A media id goes into the URL path: letters, digits and dashes only (the server's are UUIDs). */
 const PART_MEDIA_ID = /^[0-9A-Za-z-]{1,64}$/;
-const STILL_PATH = /^media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface ReactsClientOptions {
   /** HELLO_OK.media (desktop) or the page's `/api` (browser). */
@@ -70,7 +66,6 @@ export interface ReactsClientOptions {
   token?: () => Promise<string>;
   fetch?: typeof fetch;
   timeoutMs?: number;
-  saveStill?(mediaId: string, bytes: Uint8Array): Promise<void>;
 }
 
 export const reactFromWire = (r: z.infer<typeof WireReact>): CatalogueReact => ({
@@ -145,20 +140,6 @@ export function createReactsClient(opts: ReactsClientOptions): ReactsApi {
       } catch {
         throw new ReactsError('unavailable', res.status);
       }
-    },
-    async still(react) {
-      if (!STILL_PATH.test(react.staticPath)) throw new ReactsError('bad_request', null);
-      const res = await request(`/${react.staticPath}`);
-      if (!res.ok) return fail(res);
-      let bytes: Uint8Array;
-      try {
-        bytes = await readCapped(res, MAX_REACT_STILL_FETCH);
-      } catch {
-        throw new ReactsError('unavailable', res.status);
-      }
-      if (!PNG_MAGIC.every((b, i) => bytes[i] === b)) throw new ReactsError('unavailable', res.status);
-      await opts.saveStill?.(react.staticPath.slice('media/'.length), bytes);
-      return react.staticPath;
     },
   };
 }

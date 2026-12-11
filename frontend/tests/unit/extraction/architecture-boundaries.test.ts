@@ -166,10 +166,10 @@ describe('renderer UI, ports and the reaction animation library', () => {
   const lib = 'src/renderer/lib/reaction-anim/core/renderer.ts';
   forbidden(ui, 'an adapter', `import { createDesktopChatAccess } from '@renderer/features/chat/adapters/desktop/desktop-chat-access';\nexport const a = createDesktopChatAccess;`);
   forbidden(ui, 'a type-only adapter import', `import type { WebAuthApi } from '../../adapters/web/auth-api';\nexport type A = WebAuthApi;`);
-  forbidden(webUi, 'an adapter from the browser page', `import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';\nexport const a = reactStillUrls;`);
+  forbidden(webUi, 'an adapter from the browser page', `import { createWorkerChatApi } from '../features/chat/adapters/web/worker-api';\nexport const a = createWorkerChatApi;`);
   allowed(ui, 'a port', `import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';\nexport type A = DesktopRendererAccess;`);
   allowed(ui, 'the reaction animation library', `import type { ReactionRenderer } from '@renderer/lib/reaction-anim/core/renderer';\nexport type A = ReactionRenderer;`);
-  allowed('src/renderer/web/main.tsx', 'an adapter from the composition root', `import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';\nexport const a = reactStillUrls;`);
+  allowed('src/renderer/web/main.tsx', 'an adapter from the composition root', `import { createWorkerChatApi } from '../features/chat/adapters/web/worker-api';\nexport const a = createWorkerChatApi;`);
   forbidden(port, 'an adapter', `import type { WebChatApi } from '../adapters/web/worker-api';\nexport type A = WebChatApi;`);
   forbidden(port, 'the presentation layer', `import type { ChatPanelProps } from '../presentation/shell/ChatPanel';\nexport type A = ChatPanelProps;`);
   forbidden(port, 'React', `import type { ReactNode } from 'react';\nexport type A = ReactNode;`);
@@ -197,7 +197,7 @@ describe('renderer UI is an allowlist (presentation, app, web)', () => {
   forbidden(ui, 'a computed dynamic import', `export const load = (name: string) => import(name);`);
   forbidden(ui, 'an adapter by import type expression', `export type A = import('../../adapters/web/auth-api').WebAuthApi;`);
   forbidden(ui, 'an adapter by require', `export const a = require('../../adapters/web/auth-api');`);
-  forbidden(ui, 'an adapter by re-export', `export { reactStillUrls } from '../../adapters/web/react-still-urls';`);
+  forbidden(ui, 'an adapter by re-export', `export { createWorkerChatApi } from '../../adapters/web/worker-api';`);
   forbidden(ui, 'an IPC schema', `import type { ChatStatus } from '@shared/ipc/channels/chat';\nexport type A = ChatStatus;`);
   forbidden(ui, 'an IPC schema by a relative path', `import type { ChatStatus } from '../../../../../shared/ipc/channels/chat';\nexport type A = ChatStatus;`);
   forbidden(ui, 'IPC errors', `import type { IpcResult } from '@shared/ipc/errors';\nexport type A = IpcResult<string>;`);

@@ -226,8 +226,6 @@ export const dalSaveReactUpload = dalChannel('dal:saveReactUpload', ReactUploadR
 export const dalDeleteReactUpload = dalChannel('dal:deleteReactUpload', z.object({ uploadId: z.string().min(1).max(64) }).strict(), z.object({ saved: z.literal(true) }).strict());
 export const dalFinishReactUpload = dalChannel('dal:finishReactUpload',
   z.object({ uploadId: z.string().min(1).max(64), react: ReactRecord }).strict(), z.object({ saved: z.literal(true) }).strict());
-export const dalSetReactStill = dalChannel('dal:setReactStill',
-  z.object({ reactKey: z.string().min(1).max(64), rev: Revision, staticPath: z.string().min(1).max(1024) }).strict(), z.object({ saved: z.boolean() }).strict());
 export const dalSetReactPart = dalChannel('dal:setReactPart',
   z.object({ reactKey: z.string().min(1).max(64), rev: Revision, part: ReactPartName, localPath: z.string().min(1).max(1024) }).strict(), z.object({ saved: z.boolean() }).strict());
 
@@ -280,7 +278,7 @@ export const DAL_CHAT_CHANNELS = [
   dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
   dalClaimWriter, dalWriteBatch, dalLoadUnsent, dalMaxClientMsgId,
   dalMessageReacts, dalMarkReactionPlayed, dalApplyReactLog, dalReactLastSeq, dalMarkReactResync, dalReactStates, dalMarkReactStale, dalStaleReacts, dalDueReactChats, dalKnownRevs, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
-  dalMyReacts, dalReactsRev, dalSetReactStill, dalSetReactPart, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
+  dalMyReacts, dalReactsRev, dalSetReactPart, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
 ] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];
 export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatKeptTitles, chatKeepTitles, chatSearch] as const;

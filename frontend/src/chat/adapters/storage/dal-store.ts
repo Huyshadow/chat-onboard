@@ -2,7 +2,7 @@ import { createWriteQueue } from '@chat/application/engine/write-queue';
 import { realScheduler } from '@platform/scheduler';
 import type { Logger } from '@platform/logger';
 import {
-  dalAppendPage, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalLoad, dalReacts, dalSaveState, dalApplyReactLog, dalReactLastSeq, dalMarkReactResync, dalReactStates, dalMarkReactStale, dalStaleReacts, dalDueReactChats, dalKnownRevs, dalUpsertConversations, dalUpsertReacts, dalMyReacts, dalReactsRev, dalSetReactStill, dalSetReactPart, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
+  dalAppendPage, dalApplyUpdates, dalClaimWriter, dalClearCache, dalHistoryFrom, dalLoadUnsent, dalMaxClientMsgId, dalWriteBatch, dalSaveHistory, dalReceipts, dalSaveServerOffset, dalSyncState, dalMarkReactionPlayed, dalMembers, dalMessageReacts, dalUpsertMembers, dalConversations, dalLoad, dalReacts, dalSaveState, dalApplyReactLog, dalReactLastSeq, dalMarkReactResync, dalReactStates, dalMarkReactStale, dalStaleReacts, dalDueReactChats, dalKnownRevs, dalUpsertConversations, dalUpsertReacts, dalMyReacts, dalReactsRev, dalSetReactPart, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
   type ChatSnapshot,
   type UnsentRow as PersistedUnsentRow,
   type WriteOp as PersistedWriteOp,
@@ -177,7 +177,6 @@ export async function openChatPersistence(dal: PortClient, log: Logger, sources:
     saveReactUpload: (row) => serialize(async () => void (await ask(dalSaveReactUpload, row))),
     deleteReactUpload: (uploadId) => serialize(async () => void (await ask(dalDeleteReactUpload, { uploadId }))),
     finishReactUpload: (uploadId, react) => serialize(async () => void (await ask(dalFinishReactUpload, { uploadId, react }))),
-    setReactStill: (reactKey, rev, staticPath) => serialize(async () => (await ask(dalSetReactStill, { reactKey, rev, staticPath })).saved),
     setReactPart: (reactKey, rev, part, localPath) => serialize(async () => (await ask(dalSetReactPart, { reactKey, rev, part, localPath })).saved),
   };
 }

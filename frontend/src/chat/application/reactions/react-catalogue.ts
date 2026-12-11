@@ -1,10 +1,12 @@
-import type { ReactPartName, ReactPartRef, ReactRecord } from '@shared/domain/chat-domain';
+import type { ReactPart, ReactPartName, ReactPartRef, ReactRecord } from '@shared/domain/chat-domain';
+import { createPartQueue, type PartQueue, type PartQueueDeps } from './part-queue';
 import type { ReactionCache } from './reaction-cache';
 
 // The v1 react catalogue on the device (spec §6.5, ERD `reacts`). The server lists builtins + mine; someone else's custom
-// react is looked up by key the first time a message uses it (§8.14). A react's still is downloaded once per rev and
-// recorded in `static_path`; until then (NULL) the pill draws a placeholder. A replace (rev + 1, new bytes) clears the
-// still and downloads the new one; a delete keeps drawing it on old messages and only hides it in the picker.
+// react is looked up by key the first time a message uses it (§8.14). Each version's parts (idle, hover, ...) are
+// downloaded once per rev by the part queue (stills first, animations after) and recorded as `localPath` on the row;
+// until then the pill draws a placeholder. A replace (rev + 1, new bytes) drops the old paths and downloads the new
+// parts; a delete keeps drawing the react on old messages and only hides it in the picker.
 
 // The catalogue port (the HTTP client in adapters/server/reacts-api.ts implements it).
 
@@ -38,11 +40,6 @@ export interface ReactsApi {
   /** GET /reacts/{key}: null when I cannot see it (404, §8.14). */
   byKey(reactKey: string): Promise<CatalogueReact | null>;
   /**
-   * Downloads a custom react's still (`media/<id>`, a PNG) and returns the path it is drawn from. The bytes are checked
-   * (a PNG, at most MAX_REACT_STILL_FETCH) so a broken file stays a placeholder instead of a broken image.
-   */
-  still(react: CatalogueReact): Promise<string>;
-  /**
    * GET /media/<mediaId>: one part's bytes, read up to `min(maxBytes, 10 MB)`. A longer body rejects (unavailable), a 4xx
    * rejects with its kind; the caller checks the bytes against the catalogue (`checkPart`) and logs the reason.
    */
@@ -56,10 +53,13 @@ export interface ReactCatalogueDeps {
   /** The signed-in user: their own reacts come with every sync; other owners' are asked for by key. */
   user: string;
   api: Pick<ReactsApi, 'list' | 'byKey'>;
-  store: Pick<ReactionCache, 'reacts' | 'upsertReacts' | 'reactsRev' | 'setReactStill'>;
-  /** Downloads a custom react's still and returns its local static path; rejects when it cannot (stays a placeholder). */
-  download(react: CatalogueReact): Promise<string>;
-  log: { warn(event: string, fields?: object): void };
+  store: Pick<ReactionCache, 'reacts' | 'upsertReacts' | 'reactsRev' | 'setReactPart'>;
+  /**
+   * The part download queue's inputs (the catalogue owns the queue: a saved part re-reads the catalogue). Absent: the
+   * catalogue is stored and listed but no part is downloaded (tests of the stores, a platform with no part files).
+   */
+  parts?: Omit<PartQueueDeps, 'store' | 'log' | 'onSaved'>;
+  log: PartQueueDeps['log'];
 }
 
 export interface ReactCatalogue {
@@ -67,9 +67,9 @@ export interface ReactCatalogue {
   load(): Promise<void>;
   /** Reads the stored catalogue again after someone else wrote it (an upload became ready); onReady hears it. */
   refresh(): Promise<void>;
-  /** Login / reconnect: the delta since the stored cursor, then every still that is missing. */
+  /** Login / reconnect: the delta since the stored cursor (all of it while a stored row has no parts), then queues every part that is missing. */
   sync(): Promise<void>;
-  /** A message uses `reactKey`: look it up when unknown, download its still when missing. */
+  /** A message uses `reactKey`: look it up when unknown, and move its missing parts to the front of the download queue. */
   need(reactKey: string): void;
   /** Gets the whole stored catalogue (ordered by reactId) after each change; returns the unsubscribe. */
   onReady(cb: (rows: ReactRecord[]) => void): () => void;
@@ -77,9 +77,11 @@ export interface ReactCatalogue {
   rows(): ReactRecord[];
   /** Resolves when every lookup and download started so far has finished (tests, shutdown). */
   settled(): Promise<void>;
+  /** The session is over: no more downloads start. */
+  stop(): void;
 }
 
-/** A server row as the device stores it: not downloaded yet (the store keeps an existing still when the bytes match). */
+/** A server row as the device stores it: not downloaded yet (the store keeps the saved parts of the same rev). */
 export const recordOf = (r: CatalogueReact): ReactRecord => ({
   reactKey: r.reactKey, reactId: r.reactId, name: r.name, ownerId: r.ownerId, rev: r.rev, deleted: r.deleted,
   renderer: r.renderer, staticPath: null, animationPath: r.animationPath, sha256: r.sha256, parts: r.parts,
@@ -112,10 +114,27 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     throw err;
   }));
 
-  async function fetchStill(remote: CatalogueReact): Promise<void> {
-    // A builtin's still is bundled with the app: nothing to fetch.
-    const path = remote.ownerId === null ? remote.staticPath : await deps.download(remote);
-    if (await deps.store.setReactStill(remote.reactKey, remote.rev, path)) await refresh();
+  // A burst of saved parts is one re-read: every save of this tick marks the catalogue dirty, one microtask reads it.
+  let refreshDue = false;
+  const partSaved = () => {
+    if (refreshDue) return;
+    refreshDue = true;
+    queueMicrotask(() => {
+      refreshDue = false;
+      void track(refresh()).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { error: String(err) }));
+    });
+  };
+  const queue: PartQueue | null = deps.parts
+    ? createPartQueue({ ...deps.parts, store: deps.store, log: deps.log, onSaved: partSaved })
+    : null;
+
+  const missing = (r: ReactRecord) => (Object.entries(r.parts) as [ReactPartName, ReactPart][]).filter(([, p]) => p.localPath === undefined);
+
+  /** Queues the parts of `r` that have no file: the still before everything else, the animations in the background. */
+  function enqueueParts(r: ReactRecord): number {
+    const todo = missing(r);
+    for (const [name, p] of todo) queue?.enqueue(r.reactKey, r.rev, name, p, name === 'idle' ? 'high' : 'low');
+    return todo.length;
   }
 
   /** One job per key at a time; a failure is logged and leaves the placeholder. */
@@ -129,20 +148,19 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     return track(p);
   }
 
-  /** Downloads the still of a stored row that has none, asking the server for its paths when only the row is known. */
-  function complete(reactKey: string, remote?: CatalogueReact): Promise<void> {
+  /** Looks an unknown react up by key, stores it and puts its parts first in the queue. */
+  function lookup(reactKey: string): Promise<void> {
     return run(reactKey, async () => {
-      const r = remote ?? await deps.api.byKey(reactKey);
+      const r = await deps.api.byKey(reactKey);
       if (!r) {
         notFound.add(reactKey);
         return;
       }
-      if (!remote) {
-        await deps.store.upsertReacts([recordOf(r)]);
-        await refresh();
-      }
+      await deps.store.upsertReacts([recordOf(r)]);
+      await refresh();
       const stored = known.get(reactKey);
-      if (stored && stored.staticPath === null && stored.rev === r.rev) await fetchStill(r);
+      if (stored) enqueueParts(stored);
+      queue?.front(reactKey);
     });
   }
 
@@ -151,24 +169,31 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     refresh: () => track(refresh()),
 
     async sync() {
+      const started = Date.now();
       await load();
-      const since = await deps.store.reactsRev();
+      // A row stored before parts existed (a browser's older database) has none: ask for the whole catalogue again so it gets them.
+      const since = list.some((r) => !r.deleted && Object.keys(r.parts).length === 0) ? 0 : await deps.store.reactsRev();
       const others = list.filter((r) => r.ownerId !== null && r.ownerId !== deps.user).slice(0, MAX_SYNC_KEYS).map((r) => r.reactKey);
       const page = await deps.api.list(since, others);
       await deps.store.upsertReacts(page.reacts.map(recordOf), page.rev);
       notFound.clear();
       await refresh();
-      const fresh = new Map(page.reacts.map((r) => [r.reactKey, r]));
-      await Promise.all(list.filter((r) => r.staticPath === null).map((r) => complete(r.reactKey, fresh.get(r.reactKey))));
+      let queued = 0;
+      for (const r of list) queued += enqueueParts(r);
+      const fields = { since_rev: since, rev: page.rev, reacts: page.reacts.length, queued, ms: Date.now() - started };
+      if (queued > 0) deps.log.info('react.catalog_synced', fields);
+      else deps.log.debug('react.catalog_synced', fields);
     },
 
     need(reactKey) {
-      if (inflight.has(reactKey)) return;
       void track(load().then(() => {
         const stored = known.get(reactKey);
-        if (stored?.staticPath != null) return;
-        if (!stored && notFound.has(reactKey)) return;
-        return complete(reactKey);
+        if (stored) {
+          if (enqueueParts(stored) > 0) queue?.front(reactKey);
+          return;
+        }
+        if (notFound.has(reactKey)) return;
+        return lookup(reactKey);
       }).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { reactKey, error: String(err) })));
     },
 
@@ -180,8 +205,16 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     rows: () => list,
 
     async settled() {
-      // A job may start another (a lookup, then its download): wait until none is left.
-      while (tasks.size > 0) await Promise.all([...tasks].map((t) => t.catch(() => undefined)));
+      // A job may start another (a lookup, then its downloads): wait until none is left.
+      for (;;) {
+        while (tasks.size > 0) await Promise.all([...tasks].map((t) => t.catch(() => undefined)));
+        await queue?.settled();
+        if (tasks.size === 0) return;
+      }
+    },
+
+    stop() {
+      queue?.stop();
     },
   };
 }
