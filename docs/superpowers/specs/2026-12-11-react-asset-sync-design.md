@@ -133,28 +133,118 @@ source); pills and picker show the existing placeholder until the stills arrive.
 - The bundled `src/renderer/assets/reactions` and its import script step leave the app build
   (the script stays only as the loader's source preparer, if still useful).
 
-### 5.5 Sequence (login → download → pill)
+### 5.5 Sequences
 
+Same actors and style as the 4 Dec vendor-pack sequence. Two deliberate differences from it:
+animation parts are **prefetched in the background** after sync (approach C, picked 11 Dec) instead of
+only on need, and parts live in the `parts` JSON with files stored by sha256 instead of a
+`react_parts` table. No `pack` field (vendor packs are later).
+
+#### A. Catalogue sync (login / back online)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant UI as Picker / bubble
+    participant C as ReactCatalogue (client)
+    participant Q as Download queue (client)
+    participant LS as Local DB
+    participant R as Core /reacts
+    participant M as Core /media
+    participant PG as Postgres
+
+    Note over C: login or reconnect
+    C->>LS: load(): stored reacts + cursor
+    C-->>UI: onReady(rows), draw what is stored
+    C->>R: GET /reacts?since_rev=&keys=
+    R->>PG: builtins + mine (+ asked-for keys), changed after since_rev
+    R-->>C: page (react_key, rev, deleted, parts: media_id + sha256 + bytes), new rev
+    C->>LS: 1 tx: upsert reacts, cursor = new rev (parts replaced, local_path cleared when rev moved)
+    C-->>UI: onReady(rows), new reacts show as placeholders, deleted ones leave the picker
+    C->>Q: enqueue every missing idle = HIGH, every missing animation part = LOW
+    loop queue drains, HIGH first, 3 at a time
+        Q->>M: GET /media/{media_id}
+        M->>PG: CanReadMedia: part of a builtin (published or retired) or of a custom react I can see
+        M-->>Q: 200 bytes, ETag = sha256, immutable
+        Q->>Q: size ≤ bytes, sha256 match, format (idle PNG/WebP, animation Lottie JSON)
+        Q->>Q: save file by sha256 (same sha256 already stored → no fetch at all)
+        Q->>LS: json_set(parts, '$.<part>.local_path', p) WHERE key AND rev (0 rows if rev moved)
+        Q-->>UI: onReady(rows), the still replaces the placeholder / the part can play
+    end
+    Note over Q,M: a failed part (network, 5xx, sha256 mismatch) is dropped, logged and retried with backoff; offline pauses the queue
 ```
-1. Login / back online
-   catalogue → GET /reacts?since_rev=<rev> → {reacts[…parts], rev}
-   catalogue → upsert rows (new rev: parts replaced, local_path cleared); save cursor
-   catalogue → queue: every missing idle = HIGH, every missing animation part = LOW
-   pills     ← onReady: no local_path → placeholder
-2. Queue drains, HIGH first, 3 at a time
-   queue → GET /media/{media_id}   (server: CanReadMedia — part of a react I can see?)
-   queue: size ≤ bytes, sha256 match, format check; mismatch → drop, log, retry later
-   queue: save file by sha256; json_set(parts, '$.<part>.local_path', p) WHERE key AND rev
-          (stale rev → 0 rows → dropped)
-   pills ← onReady: still drawn
-3. Pill shown / tap before the animation part arrived
-   pill → need(key) → that react's parts to the FRONT
-   tap  → plays the still now, no network wait; next tap animates once the part is saved
-4. Replace (rev + 1) → next sync replaces parts → only that react re-queued;
-   same sha256 already stored → no fetch
-5. Retire / delete → hidden in picker; files and local_path kept; on a fresh device
-   need(key) → GET /reacts/{key} → download as in 3
+
+#### B. Animation part needed now (hover, tap, landing)
+
+Picker hover needs `hover`; a tap needs `activate`; a react landing on a bubble needs `center`, `around`
+and `effect`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant UI as Picker / bubble
+    participant C as ReactCatalogue (client)
+    participant Q as Download queue (client)
+    participant LS as Local DB
+    participant M as Core /media
+
+    UI->>C: need(key)
+    C->>LS: parts of (key, rev)
+    alt part has local_path
+        C-->>UI: local URL, play the Lottie
+    else not downloaded yet
+        UI->>UI: play the still now, never wait on the network
+        C->>Q: move this react's parts to the front
+        Q->>M: GET /media/{media_id}
+        M-->>Q: 200 bytes, ETag = sha256, immutable
+        Q->>Q: check sha256 and Lottie JSON, save by sha256
+        Q->>LS: json_set own part only, skipped if rev moved
+        Q-->>UI: ready, plays from the next hover / tap / landing
+    end
 ```
+
+#### C. A message carries a react this device has never seen
+
+The existing `catalogue.need(key)` path (also how a retired react draws on a fresh device).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Sync (react log / getDifference)
+    participant C as ReactCatalogue (client)
+    participant Q as Download queue (client)
+    participant LS as Local DB
+    participant R as Core /reacts
+    participant PG as Postgres
+    participant UI as Picker / bubble
+
+    S-->>C: message reactions with react_key k
+    C->>C: need(k)
+    alt known at the current rev
+        C-->>UI: draw it (still or animation as in B)
+    else unknown
+        UI->>UI: placeholder
+        C->>R: GET /reacts/k
+        R->>PG: visible to me? (builtin incl. retired, mine, or used in my chat)
+        alt 404, I cannot see it
+            R-->>C: 404, remembered until the next sync
+        else found
+            R-->>C: react (rev, deleted, parts)
+            C->>LS: upsert react (deleted stays out of the picker)
+            C->>Q: idle at the FRONT, animation parts LOW
+            Q-->>UI: still replaces the placeholder (as in A)
+        end
+    end
+```
+
+#### D. Replace and retire
+
+- **Replace** (server: new `asset_version` row, catalogue rev + 1): the next sync (A) brings the
+  react at the new rev; its `parts` are replaced and only its parts are queued. A part whose sha256
+  did not change is already stored, so only the changed bytes are fetched. A download of the old rev
+  that finishes late writes 0 rows.
+- **Retire / delete**: the sync brings `deleted = true`; the react leaves the picker, its files and
+  `local_path`s stay, old messages keep drawing it. A fresh device gets it through C.
 
 ## 6. Testing / done
 
