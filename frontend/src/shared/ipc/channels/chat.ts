@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
 import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from '@shared/limits';
-import { MAX_REACT_BYTES, type ReactEvent } from '@shared/domain/chat-domain';
+import { MAX_REACT_BYTES, REACT_PART_NAMES, type ReactEvent } from '@shared/domain/chat-domain';
+import { REACT_PART_VIEW_PATH } from '@shared/react-part-path';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
 export { CHAT_PAGE, MAX_CHAT_BODY };
@@ -475,6 +476,7 @@ const ReactUploadView = z.object({
 const ReactView = z.object({
   id: ReactKey, key: ReactKey, name: z.string().max(64), ownerId: ReactKey.nullable(),
   rev: z.number().int().positive(), deleted: z.boolean(), stillMediaId: z.uuid().nullable(),
+  parts: z.partialRecord(z.enum(REACT_PART_NAMES), z.string().regex(REACT_PART_VIEW_PATH)).optional(),
 }).strict();
 
 const reactLibraryErrors = ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'] as const;

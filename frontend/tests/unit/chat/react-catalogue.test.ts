@@ -70,7 +70,7 @@ function fakeServer() {
 
 type Entry = { level: string; event: string; [k: string]: unknown };
 
-function setup(opts: { concurrency?: number } = {}) {
+function setup(opts: { concurrency?: number; bundled?: Record<string, string> } = {}) {
   media.clear();
   const server = fakeServer();
   const store = sqliteStore();
@@ -86,7 +86,7 @@ function setup(opts: { concurrency?: number } = {}) {
   let online = true;
   const onlineCbs = new Set<() => void>();
   const catalogue = createReactCatalogue({
-    user: 'me', api: server.api, store, log: recorder, observe: { emit: (event, fields) => seen.push({ event, ...fields }) },
+    user: 'me', api: server.api, store, log: recorder, ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => seen.push({ event, ...fields }) },
     parts: {
       fetch: async (mediaId) => {
         gets.push(mediaId);
@@ -324,5 +324,60 @@ describe('react catalogue', () => {
     await catalogue.sync();
     await catalogue.settled();
     expect((await store.reacts())[0]?.parts.idle?.localPath).toBeUndefined();
+  });
+
+  it('a bundled part whose sha256 equals the server one counts as downloaded: no fetch, localPath bundled:<key>/<part>', async () => {
+    // The bundle holds like/idle with the server's hash; like/hover differs (a replaced file).
+    const like = builtin('like', 1);
+    const bundled = { 'like/idle': like.parts.idle!.sha256, 'like/hover': 'f'.repeat(64) };
+    const u = setup({ bundled });
+    u.server.put(builtin('like', 1));
+    await u.catalogue.sync();
+    await u.catalogue.settled();
+    const row = await u.stored('like');
+    expect(localPaths(row)).toEqual({ idle: 'bundled:like/idle', hover: `r/${row!.parts.hover!.sha256}` });
+    expect(u.gets).toEqual([row!.parts.hover!.mediaId]); // only the part the bundle does not hold
+    expect(u.disk.has(row!.parts.idle!.sha256)).toBe(false);
+  });
+
+  it('server replace beats bundled: a different sha256 queues the fetch and the bundled file is not recorded', async () => {
+    const u = setup({ bundled: { 'like/idle': 'e'.repeat(64) } });
+    u.server.put(builtin('like', 1));
+    await u.catalogue.sync();
+    // Until the fetch is saved the part has no localPath (the pill shows the placeholder), never a bundled one.
+    const before = await u.stored('like');
+    expect(before!.parts.idle!.localPath).toBeUndefined();
+    await u.catalogue.settled();
+    const row = await u.stored('like');
+    expect(row!.parts.idle!.localPath).toBe(`r/${row!.parts.idle!.sha256}`);
+    expect(u.gets).toContain(row!.parts.idle!.mediaId);
+    expect(u.events('react.part_bundled')).toEqual([]);
+  });
+
+  it('a replace (rev + 1) of a bundled react drops bundled: and downloads the new part', async () => {
+    const first = builtin('like', 1);
+    const u = setup({ bundled: { 'like/idle': first.parts.idle!.sha256 } });
+    u.server.put(first);
+    await u.catalogue.sync();
+    await u.catalogue.settled();
+    expect((await u.stored('like'))!.parts.idle!.localPath).toBe('bundled:like/idle');
+    u.server.put(builtin('like', 1, 2));
+    await u.catalogue.sync();
+    await u.catalogue.settled();
+    const row = await u.stored('like');
+    expect(row!.rev).toBe(2);
+    expect(row!.parts.idle!.localPath).toBe(`r/${row!.parts.idle!.sha256}`);
+  });
+
+  it('react.part_bundled is a debug line and an observer event, once per part', async () => {
+    const like = builtin('like', 1);
+    const u = setup({ bundled: { 'like/idle': like.parts.idle!.sha256 } });
+    u.server.put(builtin('like', 1));
+    await u.catalogue.sync();
+    await u.catalogue.settled();
+    await u.catalogue.sync();
+    await u.catalogue.settled();
+    expect(u.events('react.part_bundled')).toEqual([{ level: 'debug', event: 'react.part_bundled', key: 'like', part: 'idle' }]);
+    expect(u.seen.filter((e) => e.event === 'react.part_bundled')).toEqual([{ event: 'react.part_bundled', key: 'like', part: 'idle' }]);
   });
 });

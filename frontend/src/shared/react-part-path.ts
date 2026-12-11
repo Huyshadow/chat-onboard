@@ -12,3 +12,6 @@ export function reactPartSha(ref: string): string | null {
   const sha = ref.startsWith('r/') ? ref.slice(2) : ref;
   return REACT_PART_SHA256.test(sha) ? sha : null;
 }
+
+/** A stored part's `localPath` as the view carries it: a downloaded file (`r/<sha256>`) or one this build bundles (`bundled:<key>/<part>`). */
+export const REACT_PART_VIEW_PATH = /^(r\/[0-9a-f]{64}|bundled:[A-Za-z0-9_-]{1,64}\/[a-z]{1,16})$/;

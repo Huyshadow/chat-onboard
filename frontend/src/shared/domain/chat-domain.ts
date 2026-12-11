@@ -357,9 +357,14 @@ export interface ReactRecord {
 }
 
 /** The catalogue row as the view shows it: a custom react's downloaded still (`media/<id>`) becomes its media id. */
-export function reactViewOf(r: ReactRecord): { id: string; key: string; name: string; ownerId: string | null; rev: number; deleted: boolean; stillMediaId: string | null } {
+export function reactViewOf(r: ReactRecord): { id: string; key: string; name: string; ownerId: string | null; rev: number; deleted: boolean; stillMediaId: string | null; parts: Partial<Record<ReactPartName, string>> } {
   const still = r.ownerId !== null && r.staticPath?.startsWith('media/') ? r.staticPath.slice('media/'.length) : null;
-  return { id: r.reactId, key: r.reactKey, name: r.name, ownerId: r.ownerId, rev: r.rev, deleted: r.deleted, stillMediaId: still };
+  const parts: Partial<Record<ReactPartName, string>> = {};
+  for (const name of REACT_PART_NAMES) {
+    const localPath = r.parts[name]?.localPath;
+    if (localPath !== undefined) parts[name] = localPath;
+  }
+  return { id: r.reactId, key: r.reactKey, name: r.name, ownerId: r.ownerId, rev: r.rev, deleted: r.deleted, stillMediaId: still, parts };
 }
 
 export const MAX_REACT_BYTES = 10 * 1024 * 1024;

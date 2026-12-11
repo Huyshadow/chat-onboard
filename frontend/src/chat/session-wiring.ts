@@ -22,6 +22,7 @@ import { createReceiveProbe } from './application/observe/receive-observe';
 import { createDalProbe, observeApply } from './application/observe/dal-observe';
 import { createHttpSink, type HttpSink, type HttpSinkOptions } from '@shared/observe/sink';
 import { createReactCatalogue } from './application/reactions/react-catalogue';
+import { bundledSha } from '@shared/bundled-reacts';
 import type { ReactPartFiles } from './application/reactions/react-part-files';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/reactions/react-uploads';
 import type { ReactUploadRecord } from '../shared/domain/chat-domain';
@@ -259,6 +260,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           },
         },
       }),
+      bundled: bundledSha,
       log: deps.log,
       observe: observer,
     });
