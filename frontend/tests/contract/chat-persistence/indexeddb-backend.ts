@@ -2,6 +2,7 @@
 import { openIndexedDbStore, type IndexedDbStore } from '../../../src/chat/adapters/storage/indexeddb-store';
 import { createBlobSourceRegistry } from '../../../src/chat/adapters/storage/blob-source-registry';
 import type { Logger } from '../../../src/platform/logger';
+import { unpackReactRows, type PackedReacts } from '../../../src/shared/domain/react-state';
 import type { Backend, Store } from './cases';
 
 const quiet: Logger = {
@@ -121,11 +122,12 @@ export function createIndexedDbBackend(env: { idb: IDBFactory; keyRange: typeof 
           req.onerror = () => reject(req.error);
         });
         if (!message) return null;
-        const rows = await new Promise<{ userId: string; reactKey: string; count: number }[]>((resolve, reject) => {
-          const req = tx.objectStore('messageReacts').getAll(env.keyRange.bound([convId, serverId], [convId, serverId, []]));
-          req.onsuccess = () => resolve(req.result as { userId: string; reactKey: string; count: number }[]);
+        const record = await new Promise<PackedReacts | undefined>((resolve, reject) => {
+          const req = tx.objectStore('messageReacts').get([convId, serverId]);
+          req.onsuccess = () => resolve(req.result as PackedReacts | undefined);
           req.onerror = () => reject(req.error);
         });
+        const rows = record ? unpackReactRows(record) : [];
         const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
         return {
           rev: message.reactionRev ?? 0,

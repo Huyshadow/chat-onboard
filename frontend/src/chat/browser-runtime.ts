@@ -61,7 +61,11 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
           const store = state.holding?.store;
           if (!store) return;
           const now = rt.now();
-          store.upsertConversations(msg.items.map((t) => conversationRecordOf(t, now))).catch((err: unknown) => log.warn('chat.titles_save_failed', { err }));
+          // The names the reactions dialog shows are kept with them, for offline.
+          Promise.all([
+            store.upsertConversations(msg.items.map((t) => conversationRecordOf(t, now))),
+            ...msg.items.filter((t) => t.members.length > 0).map((t) => store.upsertMembers(t.convId, t.members)),
+          ]).catch((err: unknown) => log.warn('chat.titles_save_failed', { err }));
           return;
         }
       }

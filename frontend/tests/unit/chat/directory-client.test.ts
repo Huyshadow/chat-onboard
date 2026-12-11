@@ -34,11 +34,12 @@ describe('directory client requests', () => {
   });
 
   it('list returns each conversation with its title and peer', async () => {
-    const body = { conversations: [{ conv_id: 1, kind: 'direct', title: 'Bob Tran', peer: 'bob', member_count: 2 }, { conv_id: 2, kind: 'group', title: null, peer: null, member_count: 3 }] };
+    const body = { conversations: [{ conv_id: 1, kind: 'direct', title: 'Bob Tran', peer: 'bob', member_count: 2, members: [{ id: 'alice', display_name: 'Alice' }, { id: 'bob', display_name: 'Bob Tran' }] }, { conv_id: 2, kind: 'group', title: null, peer: null, member_count: 3 }] };
     const out = await client((async () => reply(200, body)) as never).list();
     expect(out).toEqual([
-      { convId: 1, kind: 'direct', title: 'Bob Tran', peer: 'bob', memberCount: 2 },
-      { convId: 2, kind: 'group', title: null, peer: null, memberCount: 3 },
+      { convId: 1, kind: 'direct', title: 'Bob Tran', peer: 'bob', memberCount: 2, members: [{ userId: 'alice', name: 'Alice' }, { userId: 'bob', name: 'Bob Tran' }] },
+      // An older server sends no members.
+      { convId: 2, kind: 'group', title: null, peer: null, memberCount: 3, members: [] },
     ]);
   });
 

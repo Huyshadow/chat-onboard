@@ -310,6 +310,33 @@ func TestListConversationsLeavesOutOnesTheUserLeft(t *testing.T) {
 	}
 }
 
+func TestListConversationsNamesEveryMemberIncludingOnesWhoLeft(t *testing.T) {
+	st := open(t)
+	w := word(t)
+	ann, ben, cy := account(t, st, "ann"+w, "Ann A"), account(t, st, "ben"+w, "Ben B"), account(t, st, "cy"+w, "Cy C")
+	ctx := context.Background()
+	g, err := st.CreateConversation(ctx, NewConversation{Creator: ann, Kind: "group", Title: "Trip", Members: []string{ben, cy}})
+	must(t, err)
+	_, err = st.pgx.Exec(ctx, `UPDATE conv_members SET left_at = now() WHERE conv_id = $1 AND user_id = $2`, g.ConvID, cy)
+	must(t, err)
+	got, err := st.ListConversations(ctx, ann)
+	must(t, err)
+	for _, c := range got {
+		if c.ConvID != g.ConvID {
+			continue
+		}
+		names := map[string]string{}
+		for _, m := range c.Members {
+			names[m.ID] = m.DisplayName
+		}
+		if len(names) != 3 || names[ann] != "Ann A" || names[ben] != "Ben B" || names[cy] != "Cy C" || c.MemberCount != 2 {
+			t.Fatalf("group = %+v, want all three named (cy left) and 2 active", c)
+		}
+		return
+	}
+	t.Fatalf("ann's list %+v lacks the group", got)
+}
+
 func TestSharedActivePeersKeepsOnlyPeopleWhoShareAnActiveConversation(t *testing.T) {
 	st := open(t)
 	w := word(t)

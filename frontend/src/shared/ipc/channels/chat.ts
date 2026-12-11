@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from '@shared/limits';
 import { MAX_REACT_BYTES, type ReactEvent } from '@shared/domain/chat-domain';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
@@ -185,7 +185,11 @@ export const chatCreateConversation = defineChannel({
 });
 
 export const ConversationTitle = z
-  .object({ convId: ConvId, kind: ConvKind, title: z.string().max(200).nullable(), peer: ChatUser.nullable(), memberCount: z.number().int().nonnegative() })
+  .object({
+    convId: ConvId, kind: ConvKind, title: z.string().max(200).nullable(), peer: ChatUser.nullable(), memberCount: z.number().int().nonnegative(),
+    // Everyone who has been in it, those who left too: the reactions dialog names them.
+    members: z.array(z.object({ userId: z.string().min(1).max(64), name: z.string().max(255) }).strict()).max(MAX_TITLE_MEMBERS),
+  })
   .strict();
 export type ConversationTitle = z.infer<typeof ConversationTitle>;
 

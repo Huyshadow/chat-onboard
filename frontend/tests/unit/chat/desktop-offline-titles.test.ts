@@ -10,8 +10,9 @@ import { createPortClient, type PortClient } from '../../../src/shared/ipc/port-
 import { openDalLink, type DalLink } from '../../helpers/dal-link';
 
 const titles: ConversationTitle[] = [
-  { convId: 1, kind: 'direct', title: null, peer: 'bob', memberCount: 2 },
-  { convId: 2, kind: 'group', title: 'Team', peer: null, memberCount: 3 },
+  { convId: 1, kind: 'direct', title: null, peer: 'bob', memberCount: 2, members: [{ userId: 'alice', name: 'Alice A' }, { userId: 'bob', name: 'Bob B' }] },
+  // cy left the team: still named, so an old reaction of theirs keeps a name.
+  { convId: 2, kind: 'group', title: 'Team', peer: null, memberCount: 2, members: [{ userId: 'alice', name: 'Alice A' }, { userId: 'bob', name: 'Bob B' }, { userId: 'cy', name: 'Cy C' }] },
 ];
 
 function windowClient(link: DalLink): PortClient {
@@ -24,7 +25,7 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 describe('desktop offline titles: window DAL channels', () => {
-  it('keeps the latest titles in SQLite and answers them in the next session', async () => {
+  it('keeps the latest titles and their members in SQLite and answers them in the next session', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'desktop-titles-'));
     dirs.push(dir);
     const key = randomBytes(32);

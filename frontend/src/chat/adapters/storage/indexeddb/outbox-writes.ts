@@ -12,7 +12,7 @@ export async function appendPage(ctx: StoreContext, captured: AppendBatch): Prom
   let finished: Promise<void> | undefined;
   let wasFenced = () => false;
   try {
-    tx = db.transaction(fenced ? ['messages', 'messageReacts', 'convState', 'convs', 'convReceipts', 'meta'] : ['messages', 'messageReacts', 'convState', 'convs', 'convReceipts'], 'readwrite', { durability: 'strict' });
+    tx = db.transaction(fenced ? ['messages', 'messageReacts', 'convLastReact', 'convState', 'convs', 'convReceipts', 'meta'] : ['messages', 'messageReacts', 'convLastReact', 'convState', 'convs', 'convReceipts'], 'readwrite', { durability: 'strict' });
     finished = committed(tx);
     wasFenced = guardEpoch(tx);
     storeMessages(tx, keyRange, captured.messages, account);
@@ -116,7 +116,7 @@ export async function savePage(ctx: StoreContext, convRows: (ConvRow & { readSeq
   let finished: Promise<void> | undefined;
   let wasFenced = () => false;
   try {
-    tx = db.transaction(['convs', 'convReceipts', 'meta', 'messages', 'messageReacts', 'convState'], 'readwrite', { durability: 'strict' });
+    tx = db.transaction(['convs', 'convReceipts', 'meta', 'messages', 'messageReacts', 'convLastReact', 'convState'], 'readwrite', { durability: 'strict' });
     finished = committed(tx);
     wasFenced = guardEpoch(tx);
     const convs = tx.objectStore('convs');

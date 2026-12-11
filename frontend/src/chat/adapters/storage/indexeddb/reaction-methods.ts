@@ -1,7 +1,7 @@
 import type { ReactLast } from '@shared/domain/chat-view';
 import type { AppliedReact, MessageReacts } from '@shared/domain/chat-domain';
-import { checkLogRow, type StoredReactRow } from '@shared/domain/react-state';
-import { done, type ConvRow, type ConvStateRow, type MessageReactRow, type MessageRow } from '../indexeddb-schema';
+import { checkLogRow, unpackReactRows } from '@shared/domain/react-state';
+import { done, type ConvLastReactRow, type ConvRow, type ConvStateRow, type MessageReactRow, type MessageRow } from '../indexeddb-schema';
 import type { IndexedDbStore } from '../indexeddb-store';
 import type { StoreContext } from './context';
 import { writeReactLog } from './react-log';
@@ -15,19 +15,19 @@ function requireRevision(n: number): void {
 
 /** The reaction side of the message rows: the stored rows and revisions, the log fold, the stale marks and the scheduled sync. */
 export function reactionMethods(ctx: StoreContext): Pick<IndexedDbStore, 'messageReacts' | 'markReactionPlayed' | 'applyReactLog' | 'reactLastSeq' | 'markReactResync' | 'reactStates' | 'markReactStale' | 'staleReacts' | 'dueReactChats' | 'knownRevs' | 'reactLatest'> {
-  const { db, keyRange, account, read, writeTx, reactRange } = ctx;
+  const { db, keyRange, account, read, writeTx } = ctx;
   return {
     async messageReacts(convId, seq): Promise<MessageReacts | null> {
-      const [row, rows] = await new Promise<[MessageRow | undefined, MessageReactRow[]]>((resolve, reject) => {
+      const [row, record] = await new Promise<[MessageRow | undefined, MessageReactRow | undefined]>((resolve, reject) => {
         const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
         tx.onerror = () => reject(tx.error);
         const m = tx.objectStore('messages').index('byServer').get([convId, seq]) as IDBRequest<MessageRow | undefined>;
-        const r = tx.objectStore('messageReacts').getAll(reactRange(convId, seq)) as IDBRequest<MessageReactRow[]>;
+        const r = tx.objectStore('messageReacts').get([convId, seq]) as IDBRequest<MessageReactRow | undefined>;
         tx.oncomplete = () => resolve([m.result, r.result]);
       });
       if (!row) return null;
       return {
-        rows: rows.map(({ userId, reactKey, count }) => ({ userId, reactKey, count })).sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : a.reactKey < b.reactKey ? -1 : a.reactKey > b.reactKey ? 1 : 0)),
+        rows: record ? unpackReactRows(record).map(({ userId, reactKey, count }) => ({ userId, reactKey, count })) : [],
         reactionRev: row.reactionRev ?? 0,
         playedRev: row.reactionPlayedRev ?? 0,
       };
@@ -49,7 +49,7 @@ export function reactionMethods(ctx: StoreContext): Pick<IndexedDbStore, 'messag
       if (!Number.isSafeInteger(lastSeq) || lastSeq < 0) throw new Error('invalid last seq');
       if (opts.syncedAt !== undefined && !Number.isFinite(opts.syncedAt)) throw new Error('invalid synced_at');
       const applied: AppliedReact[] = [];
-      await writeTx(['messages', 'messageReacts', 'convState'], (tx) => {
+      await writeTx(['messages', 'messageReacts', 'convLastReact', 'convState'], (tx) => {
         // The rows, `reactionRev` of their messages and the chat's cursor are one transaction: if any request fails none is kept.
         const states = tx.objectStore('convState');
         const first = states.get(convId) as IDBRequest<ConvStateRow | undefined>;
@@ -96,14 +96,14 @@ export function reactionMethods(ctx: StoreContext): Pick<IndexedDbStore, 'messag
       const messages = tx.objectStore('messages');
       const reacts = tx.objectStore('messageReacts');
       const found = await Promise.all(serverIds.map(async (id) => {
-        const [row, rows] = await Promise.all([
+        const [row, record] = await Promise.all([
           done(messages.index('byServer').get([convId, id]) as IDBRequest<MessageRow | undefined>),
-          done(reacts.getAll(reactRange(convId, id)) as IDBRequest<MessageReactRow[]>),
+          done(reacts.get([convId, id]) as IDBRequest<MessageReactRow | undefined>),
         ]);
         if (!row) return null;
         return {
           msg: id, rev: row.reactionRev ?? 0, mine: row.sender === account.userId,
-          rows: rows.map((r): StoredReactRow => ({ userId: r.userId, reactKey: r.reactKey, count: r.count, reactedAt: r.reactedAt ?? null })),
+          rows: record ? unpackReactRows(record) : [],
         };
       }));
       return found.filter((f) => f !== null);
@@ -142,28 +142,8 @@ export function reactionMethods(ctx: StoreContext): Pick<IndexedDbStore, 'messag
       return rows.filter((r) => r.serverId !== undefined && wanted.has(r.serverId)).map((r) => ({ msg: r.serverId!, rev: r.reactionRev ?? 0 }));
     },
     async reactLatest() {
-      return new Promise<Map<number, ReactLast>>((resolve, reject) => {
-        const tx = db.transaction(['messages', 'messageReacts'], 'readonly');
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'));
-        const latest = new Map<number, ReactLast>();
-        const all = tx.objectStore('messageReacts').getAll() as IDBRequest<MessageReactRow[]>;
-        all.onsuccess = () => {
-          // Only the `who` rows of my own messages carry a time; newest first, so the first one that still counts wins its chat.
-          const rows = all.result.filter((r) => r.reactedAt !== undefined && r.userId !== '' && r.userId !== account.userId).sort((a, b) => b.reactedAt! - a.reactedAt!);
-          const next = (i: number): void => {
-            const r = rows[i];
-            if (!r) { resolve(latest); return; }
-            if (latest.has(r.convId)) { next(i + 1); return; }
-            const m = tx.objectStore('messages').index('byServer').get([r.convId, r.serverId]) as IDBRequest<MessageRow | undefined>;
-            m.onsuccess = () => {
-              if (m.result?.sender === account.userId && !m.result.recalled) latest.set(r.convId, { at: r.reactedAt!, by: r.userId, emoji: r.reactKey });
-              next(i + 1);
-            };
-          };
-          next(0);
-        };
-      });
+      const rows = await read('convLastReact', (st) => st.getAll() as IDBRequest<ConvLastReactRow[]>);
+      return new Map(rows.map((r): [number, ReactLast] => [r.convId, { at: r.at, by: r.by, emoji: r.emoji }]));
     },
   };
 }

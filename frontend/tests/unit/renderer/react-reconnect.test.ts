@@ -40,7 +40,7 @@ function rig(opts: { holdPull?: boolean } = {}) {
       async applyReactLog(conv, rows, lastSeq): Promise<AppliedReact[]> {
         const out: AppliedReact[] = [];
         for (const msg of new Set(rows.map((r) => r.msg))) {
-          const fold = foldLogRows(device.rows.get(msg) ?? [], device.rev.get(msg) ?? 0, rows.filter((r) => r.msg === msg), 'bob', false);
+          const fold = foldLogRows(device.rows.get(msg) ?? [], device.rev.get(msg) ?? 0, rows.filter((r) => r.msg === msg), 'bob');
           if (fold.rev <= (device.rev.get(msg) ?? 0)) continue;
           device.rows.set(msg, fold.rows);
           device.rev.set(msg, fold.rev);

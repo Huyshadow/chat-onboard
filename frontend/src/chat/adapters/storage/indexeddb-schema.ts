@@ -1,9 +1,10 @@
 // The browser chat store's IndexedDB layout. A version bump wipes the old database, no migration.
 
 import type { ConversationRecord, MemberRecord, ReactRecord, ReactUploadRecord, StoredAttachment, UnsentStatus } from '@shared/domain/chat-domain';
+import type { PackedReacts } from '@shared/domain/react-state';
 
-/** v11 (react log, the same change as SQLite v13): `convState.reactLastSeq` (the seq of the last react log row applied for the chat), `messages.reactionRev` is the seq of the last row applied to the message, and `messageReacts` is the sum of those rows. A version bump wipes the old database (no migration; the server is the source of truth), so every chat pulls its log from the start. v10 (react SIGNAL + pull): `reactStale` and the `byReactStale` index on messages, `reactedAt` on `messageReacts`, `lastReactSyncAt` on `convState`; the seen/other revs and `convs.reactUnread` are gone. v9 (v1/5a): `reacts` keyed by reactKey with the `ownerId` index ("My reacts"); v8 (v1/4) re-keyed `messageReacts`; v7 (v1/3) dropped `convs.readSeq`. */
-export const CHAT_DB_VERSION = 11;
+/** v12 (one record per reacted message, the same change as SQLite v14): `messageReacts` is keyed [convId, serverId] and holds the message's `PackedReacts` (reacts, reactedAt); the new `convLastReact` keeps per chat the newest timed `who` entry on a stored, not recalled message of mine (the chat list's "X reacted" line). A version bump wipes the old database, no migration. v11 (react log, the same change as SQLite v13): `convState.reactLastSeq` (the seq of the last react log row applied for the chat), `messages.reactionRev` is the seq of the last row applied to the message, and `messageReacts` is the sum of those rows. A version bump wipes the old database (no migration; the server is the source of truth), so every chat pulls its log from the start. v10 (react SIGNAL + pull): `reactStale` and the `byReactStale` index on messages, `reactedAt` on `messageReacts`, `lastReactSyncAt` on `convState`; the seen/other revs and `convs.reactUnread` are gone. v9 (v1/5a): `reacts` keyed by reactKey with the `ownerId` index ("My reacts"); v8 (v1/4) re-keyed `messageReacts`; v7 (v1/3) dropped `convs.readSeq`. */
+export const CHAT_DB_VERSION = 12;
 
 export const chatDbName = (user: string, deviceId: string): string => `chat-${user}-${deviceId}`;
 
@@ -47,16 +48,21 @@ export interface MessageRow {
 }
 
 /**
- * v10: a message's reactions (plan P5), the rows replaced as a whole with its `reactionRev`: one aggregate row per emoji with
- * `userId = ''` (the total), one row per emoji of mine, and on my messages one row per `who` entry with its `reactedAt` (ms).
+ * v12: one message's reactions, the record replaced as a whole with its `reactionRev` (`reacts`: every member's taps per emoji on
+ * every message, user '' = taps this device cannot name; `reactedAt`: the ms of each member's last add). A message with no reactions left has no record.
  */
-export interface MessageReactRow {
+export interface MessageReactRow extends PackedReacts {
   convId: number;
   serverId: number;
-  userId: string;
-  reactKey: string;
-  count: number;
-  reactedAt?: number;
+}
+
+/** v12: the newest timed `who` entry on a stored, not recalled message of mine in the chat (the chat list's "X reacted" line). */
+export interface ConvLastReactRow {
+  convId: number;
+  serverId: number;
+  by: string;
+  emoji: string;
+  at: number;
 }
 
 export interface MemberRow extends MemberRecord {
@@ -132,7 +138,8 @@ export function upgradeChatDb(db: IDBDatabase, oldVersion: number): void {
   // v9: custom react uploads (ERD react_uploads) and their kept files until ready (Ruling R5: file_path = a blob key).
   db.createObjectStore('reactUploads', { keyPath: 'uploadId' });
   db.createObjectStore('reactUploadBlobs');
-  db.createObjectStore('messageReacts', { keyPath: ['convId', 'serverId', 'userId', 'reactKey'] });
+  db.createObjectStore('messageReacts', { keyPath: ['convId', 'serverId'] });
+  db.createObjectStore('convLastReact', { keyPath: 'convId' });
   db.createObjectStore('members', { keyPath: ['convId', 'userId'] });
   db.createObjectStore('accountStore', { keyPath: 'userId' });
   db.createObjectStore('convState', { keyPath: 'convId' });

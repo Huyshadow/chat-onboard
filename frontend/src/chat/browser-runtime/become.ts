@@ -28,8 +28,9 @@ export async function become(rt: RuntimeContext, h: Holding) {
     rt.post({ type: 'snapshot', snapshot: snapshotOf(h, byConv), byConv });
     // The chat list as last named by the account service, for when it cannot be reached (offline chat list).
     void store.conversations().then(
-      (rows) => {
-        if (rt.state.holding === h && rows.length > 0) rt.post({ type: 'titles', items: rows.map(conversationTitleOf) });
+      async (rows) => {
+        const members = await Promise.all(rows.map((r) => store.members(r.convId)));
+        if (rt.state.holding === h && rows.length > 0) rt.post({ type: 'titles', items: rows.map((r, i) => conversationTitleOf(r, members[i])) });
       },
       (err: unknown) => rt.log.warn('chat.titles_read_failed', { err }),
     );

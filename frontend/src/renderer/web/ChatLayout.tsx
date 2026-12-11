@@ -86,7 +86,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
       ) : (
         <BrowserThread key={selected} snapshot={snapshot} selected={selected} busy={busy} progress={progress} controls={controls} onBack={() => select(undefined)} backUnread={totalUnread(rows, selected)}
           older={loadOlder && { has: chat.hasOlder === true, load: loadOlder }} reacts={reacts} stillUrl={stillUrl}
-          conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, presence: open?.peer ? presence.get(open.peer) : undefined }} />
+          conversation={{ title, kind: open?.kind ?? null, memberCount: open?.memberCount ?? null, ...(open && { members: open.members }), presence: open?.peer ? presence.get(open.peer) : undefined }} />
       )}
       {creating && (
         <NewConversationDialog

@@ -71,7 +71,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, visible, send
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} members={open?.members} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
       )}
       {creating && (
         <NewConversationDialog

@@ -19,6 +19,7 @@ import { chatMessageFor } from '../../features/chat/presentation/shared/ui-copy'
 import { chatBanner, connectionOf, type Toast } from '../../features/chat/presentation/thread/status/send-status';
 import { NetworkBanner } from '../../features/chat/presentation/thread/status/NetworkBanner';
 import { Toasts } from '../../features/chat/presentation/thread/status/Toasts';
+import { MemberNamesContext, useNamesOf } from '@renderer/features/chat/presentation/reactions/member-names-context';
 
 export interface ThreadControls {
   draft: string;
@@ -34,7 +35,7 @@ export interface ThreadControls {
 interface BrowserThreadProps {
   snapshot: ChatViewSnapshot;
   selected: number;
-  conversation: { title: string | null; kind: 'direct' | 'group' | null; memberCount: number | null; presence: boolean | undefined };
+  conversation: { title: string | null; kind: 'direct' | 'group' | null; memberCount: number | null; members?: readonly { userId: string; name: string }[]; presence: boolean | undefined };
   busy: boolean;
   /** Upload progress by clientMsgId, for the rows still uploading. */
   progress: ReadonlyMap<string, BrowserUploadProgress>;
@@ -63,7 +64,8 @@ function download(mediaId: string, name: string) {
 const noStill = (): string | null => null;
 
 export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older, reacts, stillUrl = noStill }: BrowserThreadProps) {
-  const { title, kind, memberCount, presence } = conversation;
+  const { title, kind, memberCount, members, presence } = conversation;
+  const names = useNamesOf(members);
   const { draft, setDraft, act, sendFile } = controls;
   const input = useRef<HTMLInputElement>(null);
   // Why a pick was turned away before it reached the Worker; the Worker's own refusals show in the shell's alert.
@@ -141,6 +143,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   return (
     <section className="chat-conv" aria-label="Conversation">
       <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
+      <MemberNamesContext.Provider value={names}>
       <ReactStillUrl.Provider value={stillUrl}>
         <CustomReactControls key={snapshot.user} me={snapshot.user} catalogue={snapshot.reacts} uploads={snapshot.reactUploads}
           submit={submitReact} dismiss={dismissReact} remove={deleteReact}>
@@ -159,6 +162,7 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
           />
         </CustomReactControls>
       </ReactStillUrl.Provider>
+      </MemberNamesContext.Provider>
       <div className="chat-dock">
         <NetworkBanner banner={banner} />
         <Toasts toasts={controls.toasts ?? []} convId={selected} />
