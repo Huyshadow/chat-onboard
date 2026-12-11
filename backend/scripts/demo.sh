@@ -26,6 +26,16 @@ if [[ -f .env ]]; then
 fi
 mkdir -p "$RUN"
 
+# load_reacts fills the react catalogue: the Telegram stand-in files become a manifest (all 26 reacts, parts and
+# sha256) under $RUN/react-manifest, then `chat reacts load` writes their bytes to the media store the cores share
+# (CHAT_MEDIA, else $RUN/media) and the parts to the reacts rows. Without the source folder the placeholder rows stay.
+load_reacts() {
+  local manifest="$RUN/react-manifest/manifest.json"
+  node ../frontend/scripts/import-reaction-assets.mjs --manifest "$manifest" \
+    || echo "react manifest not built (source folder missing?); the catalogue keeps its placeholder rows" >&2
+  if [[ -f $manifest ]]; then "$BIN" reacts load "$manifest"; fi
+}
+
 # start_node launches one role in the background and records its pid.
 start_node() {
   local node=$1 extra=${2:-}
@@ -99,6 +109,7 @@ case "${1:-}" in
     go build -o "$BIN" ./cmd/chat
     docker compose up -d --wait
     "$BIN" migrate
+    load_reacts
     for n in core-1 core-2; do start_node $n; done
     sleep 1
     for n in cs-1 cs-2; do start_node $n; done

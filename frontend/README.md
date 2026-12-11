@@ -122,6 +122,8 @@ REACTION_INTERACT_STOP=0          # 1 = scroll pauses plays, off-screen and tapp
 ```
 
 ```sh
+pnpm assets:reactions                     # bundles only the 6 bar reacts + bundled.json; the other 20 come from the server
+pnpm assets:reactions --manifest <out.json>  # the `chat reacts load` manifest for all 26 (files beside it); see scripts/import-reaction-assets.mjs
 pnpm assets:reactions --format sprite     # once: Lottie files + baked sprite sheets, so every kind runs on one build
 # Only a REACTION_BENCH=1 build carries the bench renderers and sprite sheets (test-live.sh, OKR and e2e builds set it);
 # pnpm package / make ship thorvg-worker alone: 8.1 MB of renderer assets instead of 30 MB (pnpm bench:bytes).
