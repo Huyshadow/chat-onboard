@@ -22,6 +22,7 @@ import { createReceiveProbe } from './application/observe/receive-observe';
 import { createDalProbe, observeApply } from './application/observe/dal-observe';
 import { createHttpSink, type HttpSink, type HttpSinkOptions } from '@shared/observe/sink';
 import { createReactCatalogue } from './application/reactions/react-catalogue';
+import type { ReactPartFiles } from './application/reactions/react-part-files';
 import { createReactUploads, type CustomReactApi, type PickedReact } from './application/reactions/react-uploads';
 import type { ReactUploadRecord } from '../shared/domain/chat-domain';
 import { mediaBaseUrl } from './adapters/media/base-url';
@@ -104,8 +105,12 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
     upload(row: ReactUploadRecord, mediaBase: string, identity: SessionIdentity, signal: AbortSignal): Promise<{ mediaId: string; stillMediaId?: string }>;
     discard(row: { filePath: string | null }): Promise<void>;
     stage?(pick: SelectedReact, identity: SessionIdentity): Promise<PickedReact>;
-    saveStill?(identity: SessionIdentity, mediaId: string, bytes: Uint8Array): Promise<void>;
   };
+  /**
+   * Where this identity keeps the downloaded react parts (by sha256): desktop files, web IndexedDB. Absent (or null): the
+   * catalogue is stored but no part is downloaded.
+   */
+  reactParts?(identity: SessionIdentity): ReactPartFiles | null;
   /** My react uploads changed (newest first). */
   reactUploadsChanged?(rows: ReactUploadRecord[]): void;
   /** The react catalogue was saved from the server's answer: the whole stored catalogue, for the picker. */
@@ -220,11 +225,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     let difference: DifferencePort | null = null;
     const makeReacts = deps.createReacts ?? ((raw: string | undefined, who: { user: string; device: string }) => {
       const base = mediaBaseUrl(raw);
-      const saveStill = deps.reactFiles?.saveStill;
-      return base === null ? null : createReactsClient({
-        base, ...who, token: deps.getToken,
-        ...(saveStill && { saveStill: (mediaId, bytes) => saveStill(identity, mediaId, bytes) }),
-      });
+      return base === null ? null : createReactsClient({ base, ...who, token: deps.getToken });
     });
     let reactsApi: ReactsApi | null = null;
     const makeCustomReacts = deps.createCustomReacts ?? ((raw: string | undefined, who: { user: string; device: string }) => {
@@ -237,11 +238,24 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       if (!reactsApi) throw new ReactsError('unavailable', null);
       return reactsApi;
     };
+    // The part downloads wait for a connection that has the reacts client (HELLO_OK named the HTTP base) and resume when one comes.
+    const onlineListeners = new Set<() => void>();
+    const reactPartFiles = deps.reactParts?.(identity) ?? null;
     const catalogue = createReactCatalogue({
       user,
       api: { list: (since, keys) => reactsNow().list(since, keys), byKey: (key) => reactsNow().byKey(key) },
       store: persistence as unknown as Parameters<typeof createReactCatalogue>[0]['store'],
-      download: (r) => reactsNow().still(r),
+      ...(reactPartFiles && {
+        parts: {
+          fetch: (mediaId, maxBytes) => reactsNow().part(mediaId, maxBytes),
+          files: reactPartFiles,
+          online: () => reactsApi !== null,
+          onOnline: (cb) => {
+            onlineListeners.add(cb);
+            return () => onlineListeners.delete(cb);
+          },
+        },
+      }),
       log: deps.log,
     });
     const offline = () => new ReactsError('unavailable', null);
@@ -257,7 +271,8 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           },
           upload: (row) => (reactMediaBase !== null ? files.upload(row, reactMediaBase, identity, reactLifetime.signal) : Promise.reject(offline())),
           discard: (row) => files.discard(row),
-          keepReadyStill: !files.saveStill,
+          // The ready react's parts come from the catalogue's download queue, not from a still the upload kept.
+          keepReadyStill: false,
           newId: () => crypto.randomUUID(),
           now,
           log: deps.log,
@@ -480,6 +495,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         // Before onConnected: the engine's 'login'/'reconnect' getDifference uses this connection's base.
         difference = state === 'syncing' ? makeDifference(mediaUrl, { user, device }) : null;
         reactsApi = state === 'syncing' ? makeReacts(mediaUrl, { user, device }) : null;
+        if (reactsApi) for (const cb of [...onlineListeners]) cb();
         reactLogApi = state === 'syncing' ? makeReactLog(mediaUrl, { user, device }) : null;
         customApi = state === 'syncing' ? makeCustomReacts(mediaUrl, { user, device }) : null;
         reactMediaBase = state === 'syncing' && media ? media.wiring.mediaBase(mediaUrl) : null;
@@ -558,7 +574,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       } }),
       flush: () => store.flush(),
       // The session is over: what the sink still holds goes out now (it also stops its timer), or the last second of events is lost.
-      dispose: () => { store.invalidate(); sources.clear(); void observeSink?.dispose(); },
+      dispose: () => { catalogue.stop(); store.invalidate(); sources.clear(); void observeSink?.dispose(); },
     };
   }
 
@@ -571,7 +587,7 @@ const isDueStore = (x: unknown): x is Pick<ReactionCache, 'dueReactChats'> =>
 
 /** The session's persistence keeps the v1 react catalogue (both storage adapters do; test fakes may not). */
 function isCatalogueStore(x: unknown): boolean {
-  return typeof x === 'object' && x !== null && 'upsertReacts' in x && 'reacts' in x && 'reactsRev' in x && 'setReactStill' in x;
+  return typeof x === 'object' && x !== null && 'upsertReacts' in x && 'reacts' in x && 'reactsRev' in x && 'setReactPart' in x;
 }
 
 function isUploadStore(x: unknown): boolean {

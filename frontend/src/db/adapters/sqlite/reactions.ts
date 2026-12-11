@@ -164,7 +164,6 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   };
   const selectReacts = db.prepare(`SELECT ${REACT_COLUMNS} FROM reacts ORDER BY react_id`);
   const selectMyReacts = db.prepare(`SELECT ${REACT_COLUMNS} FROM reacts WHERE owner_id = ? AND deleted = 0 ORDER BY react_id`);
-  const setStill = db.prepare('UPDATE reacts SET static_path = ? WHERE react_key = ? AND rev = ?');
   // json_set on one part's key: a concurrent write to ANOTHER part of the same row is never overwritten. Only an existing part is written.
   const setPart = db.prepare(
     "UPDATE reacts SET parts = json_set(parts, '$.' || ? || '.localPath', ?) WHERE react_key = ? AND rev = ? AND json_type(parts, '$.' || ?) IS NOT NULL",
@@ -385,11 +384,6 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
         writeReact(react);
         deleteUpload.run(uploadId);
       });
-    },
-
-    /** Records the downloaded still of `reactKey` at `rev`; false when the row moved on (or is gone) meanwhile. */
-    setReactStill(reactKey: string, rev: number, staticPath: string): boolean {
-      return Number(setStill.run(staticPath, reactKey, rev).changes) > 0;
     },
 
     /** Records the saved file of one part at `rev`; false when the row moved on, is gone, or has no such part. */

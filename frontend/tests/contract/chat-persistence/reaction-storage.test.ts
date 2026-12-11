@@ -47,7 +47,6 @@ function sqlite(): Harness & { file: string } {
     reacts: async () => db.reactions.reacts(),
     myReacts: async (owner) => db.reactions.myReacts(owner),
     reactsRev: async () => db.reactions.reactsRev(),
-    setReactStill: async (k, rev, path) => db.reactions.setReactStill(k, rev, path),
     setReactPart: async (k, rev, part, path) => db.reactions.setReactPart(k, rev, part, path),
     reactUploads: async () => db.reactions.reactUploads(),
     saveReactUpload: async (r) => db.reactions.saveReactUpload(r),
@@ -97,7 +96,6 @@ async function indexeddb(): Promise<Harness> {
     reacts: () => current.reacts(),
     myReacts: (owner) => current.myReacts(owner),
     reactsRev: () => current.reactsRev(),
-    setReactStill: (k, rev, path) => current.setReactStill(k, rev, path),
     setReactPart: (k, rev, part, path) => current.setReactPart(k, rev, part, path),
     reactUploads: () => current.reactUploads(),
     saveReactUpload: (r) => current.saveReactUpload(r),
@@ -151,7 +149,6 @@ async function dal(): Promise<Harness> {
     reacts: () => reaction().reacts(),
     myReacts: (owner) => reaction().myReacts(owner),
     reactsRev: () => reaction().reactsRev(),
-    setReactStill: (k, rev, path) => reaction().setReactStill(k, rev, path),
     setReactPart: (k, rev, part, path) => reaction().setReactPart(k, rev, part, path),
     reactUploads: () => reaction().reactUploads(),
     saveReactUpload: (r) => reaction().saveReactUpload(r),
@@ -529,16 +526,6 @@ describe.each([
     const byKey = new Map((await h.store.reacts()).map((r) => [r.reactKey, r]));
     expect(byKey.get('key-r1')).toEqual(react('r1', { rev: 3, deleted: true }));
     expect(byKey.get('key-r2')).toEqual(react('r2', { rev: 2, staticPath: null, sha256: 'b'.repeat(64) }));
-  });
-
-  it('a downloaded still is recorded only for the stored rev', async () => {
-    const h = await setup();
-    await h.store.upsertReacts([react('r1', { rev: 2, staticPath: null, ownerId: 'bob' })]);
-    expect(await h.store.setReactStill('key-r1', 1, 'media/old')).toBe(false);
-    expect(await h.store.setReactStill('key-missing', 2, 'media/x')).toBe(false);
-    expect(await h.store.setReactStill('key-r1', 2, 'media/new')).toBe(true);
-    await h.reopen();
-    expect((await h.store.reacts())[0]?.staticPath).toBe('media/new');
   });
 
   const part = (n: number, over: Partial<NonNullable<ReactRecord['parts']['idle']>> = {}) => ({ mediaId: `media-${n}`, sha256: String(n).repeat(64).slice(0, 64), bytes: 100 * n, ...over });

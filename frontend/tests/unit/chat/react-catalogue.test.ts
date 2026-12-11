@@ -1,5 +1,5 @@
 // v1/5 Task 3: the device's react catalogue (spec §6.5, ERD `reacts`) over a real SQLite store.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import type { CatalogueReact, ReactsApi } from '../../../src/chat/adapters/serve
 import { createReactCatalogue, type ReactCatalogueDeps } from '../../../src/chat/application/reactions/react-catalogue';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
+import type { ReactPartName, ReactPartRef } from '../../../src/shared/domain/chat-domain';
 
 const log = createLogger([]);
 const cleanups: (() => void)[] = [];
@@ -22,17 +23,35 @@ function sqliteStore(): ReactCatalogueDeps['store'] & { db: ChatDatabase } {
     reacts: async () => db.reactions.reacts(),
     upsertReacts: async (rows, rev) => db.reactions.upsertReacts(rows, rev),
     reactsRev: async () => db.reactions.reactsRev(),
-    setReactStill: async (k, rev, path) => db.reactions.setReactStill(k, rev, path),
+    setReactPart: async (k, rev, part, path) => db.reactions.setReactPart(k, rev, part, path),
   };
 }
 
-const builtin = (key: string, n: number): CatalogueReact => ({
-  reactKey: key, reactId: `00000000-0000-7000-8000-00000000000${n}`, name: key, ownerId: null, rev: 1, deleted: false,
-  renderer: 'svg', staticPath: `reacts/${key}/1.svg`, animationPath: null, sha256: '0'.repeat(64), parts: {},
+const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+const PNG = (tag: string) => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new TextEncoder().encode(tag)]);
+const LOTTIE = (tag: string) => new TextEncoder().encode(JSON.stringify({ v: '5.7.0', fr: 60, ip: 0, op: 90, nm: tag, layers: [] }));
+
+/** The bytes the fake media service holds, by media id; `partsOf` makes a react's `idle` (PNG) + `hover` (Lottie) and registers them. */
+const media = new Map<string, Uint8Array>();
+function partsOf(key: string, rev = 1, names: ReactPartName[] = ['idle', 'hover']): Partial<Record<ReactPartName, ReactPartRef>> {
+  const out: Partial<Record<ReactPartName, ReactPartRef>> = {};
+  for (const name of names) {
+    const tag = `${key}@${rev}/${name}`;
+    const body = name === 'idle' ? PNG(tag) : LOTTIE(tag);
+    const mediaId = `media-${tag}`;
+    media.set(mediaId, body);
+    out[name] = { mediaId, sha256: sha(body), bytes: body.byteLength };
+  }
+  return out;
+}
+
+const builtin = (key: string, n: number, rev = 1): CatalogueReact => ({
+  reactKey: key, reactId: `00000000-0000-7000-8000-00000000000${n}`, name: key, ownerId: null, rev, deleted: false,
+  renderer: 'svg', staticPath: `reacts/${key}/1.svg`, animationPath: null, sha256: '0'.repeat(64), parts: partsOf(key, rev),
 });
 const custom = (key: string, owner: string, over: Partial<CatalogueReact> = {}): CatalogueReact => ({
   reactKey: key, reactId: `id-${key}-${over.rev ?? 1}`, name: key, ownerId: owner, rev: 1, deleted: false,
-  renderer: 'png', staticPath: `media/still-${key}-${over.rev ?? 1}`, animationPath: null, sha256: 'a'.repeat(64), parts: {}, ...over,
+  renderer: 'png', staticPath: `media/still-${key}-${over.rev ?? 1}`, animationPath: null, sha256: 'a'.repeat(64), parts: partsOf(key, over.rev ?? 1), ...over,
 });
 
 /** A server: the catalogue rows by key (newest version) with a change counter per row. */
@@ -49,79 +68,149 @@ function fakeServer() {
   return { api, put: (r: CatalogueReact) => rows.set(r.reactKey, { r, change: ++change }), drop: (key: string) => rows.delete(key) };
 }
 
-function setup() {
+type Entry = { level: string; event: string; [k: string]: unknown };
+
+function setup(opts: { concurrency?: number } = {}) {
+  media.clear();
   const server = fakeServer();
   const store = sqliteStore();
-  const gate = new Map<string, () => void>();
-  const download = vi.fn(async (r: CatalogueReact) => {
-    // Held until the test releases it: "until ready the pill draws the placeholder".
-    if (r.reactKey.startsWith('slow')) await new Promise<void>((resolve) => gate.set(r.reactKey, resolve));
-    return `local/${r.reactKey}@${r.rev}`;
+  const lines: Entry[] = [];
+  const recorder = {
+    debug: (event: string, f?: Record<string, unknown>) => lines.push({ level: 'debug', event, ...f }),
+    info: (event: string, f?: Record<string, unknown>) => lines.push({ level: 'info', event, ...f }),
+    warn: (event: string, f?: Record<string, unknown>) => lines.push({ level: 'warn', event, ...f }),
+  };
+  const gets: string[] = [];
+  const disk = new Set<string>();
+  let online = true;
+  const onlineCbs = new Set<() => void>();
+  const catalogue = createReactCatalogue({
+    user: 'me', api: server.api, store, log: recorder,
+    parts: {
+      fetch: async (mediaId) => {
+        gets.push(mediaId);
+        const body = media.get(mediaId);
+        if (!body) throw Object.assign(new Error('missing'), { status: 404, retryable: false });
+        return body;
+      },
+      files: {
+        has: async (s) => disk.has(s),
+        save: async (s) => { disk.add(s); return `r/${s}`; },
+        url: (p) => `media://${p}`,
+        text: async () => '',
+      },
+      online: () => online,
+      onOnline: (cb) => { onlineCbs.add(cb); return () => onlineCbs.delete(cb); },
+      ...(opts.concurrency && { concurrency: opts.concurrency }),
+    },
   });
-  const catalogue = createReactCatalogue({ user: 'me', api: server.api, store, download, log });
   const stored = async (key: string) => (await store.reacts()).find((r) => r.reactKey === key);
-  return { server, store, download, catalogue, stored, release: (key: string) => gate.get(key)?.() };
+  return {
+    server, store, catalogue, stored, gets, lines, disk,
+    events: (name: string) => lines.filter((l) => l.event === name),
+    setOnline(v: boolean) { online = v; if (v) for (const cb of [...onlineCbs]) cb(); },
+  };
 }
+const localPaths = (r: { parts: Partial<Record<ReactPartName, { localPath?: string }>> } | undefined) =>
+  Object.fromEntries(Object.entries(r?.parts ?? {}).map(([n, p]) => [n, p?.localPath ?? null]));
 
 describe('react catalogue', () => {
-  it('sync asks since the stored rev and stores the cursor with the rows', async () => {
+  it('sync asks since the stored rev, stores the cursor with the rows, and downloads every part', async () => {
     const t = setup();
     t.server.put(builtin('like', 1));
     t.server.put(custom('mine', 'me'));
     await t.catalogue.sync();
     expect(t.server.api.list).toHaveBeenLastCalledWith(0, []);
     expect(await t.store.reactsRev()).toBe(2);
-    expect((await t.stored('like'))?.staticPath).toBe('reacts/like/1.svg'); // a builtin is bundled: no download
-    expect((await t.stored('mine'))?.staticPath).toBe('local/mine@1');
-    expect(t.download).toHaveBeenCalledTimes(1);
+    await t.catalogue.settled();
+    const like = await t.stored('like');
+    expect(localPaths(like)).toEqual({ idle: `r/${like!.parts.idle!.sha256}`, hover: `r/${like!.parts.hover!.sha256}` });
+    expect(Object.values(localPaths(await t.stored('mine'))).every((p) => p !== null)).toBe(true);
+    expect(t.gets).toHaveLength(4);
     await t.catalogue.sync();
     expect(t.server.api.list).toHaveBeenLastCalledWith(2, []);
+    await t.catalogue.settled();
+    expect(t.gets).toHaveLength(4); // nothing missing: nothing asked again
   });
 
-  it('unknown key → lookup then download, placeholder until ready', async () => {
-    const t = setup();
-    t.server.put(custom('slow-bob', 'bob'));
-    const seen: (string | null | undefined)[] = [];
-    t.catalogue.onReady((rows) => seen.push(rows.find((r) => r.reactKey === 'slow-bob')?.staticPath));
-    t.catalogue.need('slow-bob');
-    await vi.waitFor(() => expect(t.download).toHaveBeenCalledTimes(1));
-    expect(t.server.api.byKey).toHaveBeenCalledWith('slow-bob');
-    // Stored but not downloaded: the pill draws the placeholder (static_path NULL).
-    expect((await t.stored('slow-bob'))?.staticPath).toBeNull();
-    expect(seen.at(-1)).toBeNull();
-    t.release('slow-bob');
+  it('sync queues every idle first (high) and the animations after (low)', async () => {
+    const t = setup({ concurrency: 1 });
+    t.setOnline(false);
+    t.server.put(builtin('a', 1));
+    t.server.put(builtin('b', 2));
+    t.server.put(custom('c', 'me'));
+    await t.catalogue.sync();
+    t.setOnline(true);
     await t.catalogue.settled();
-    expect((await t.stored('slow-bob'))?.staticPath).toBe('local/slow-bob@1');
-    expect(seen.at(-1)).toBe('local/slow-bob@1');
-    t.catalogue.need('slow-bob');
-    await t.catalogue.settled();
-    expect(t.server.api.byKey).toHaveBeenCalledTimes(1); // known and downloaded: nothing asked again
+    const order = t.gets.map((id) => id.split('/').at(-1));
+    expect(order).toEqual(['idle', 'idle', 'idle', 'hover', 'hover', 'hover']);
   });
 
-  it('rev + 1 → static_path cleared and re-downloaded', async () => {
+  it('need() on a stored key with missing parts moves it to the front', async () => {
+    const t = setup({ concurrency: 1 });
+    t.setOnline(false);
+    for (const [i, k] of ['a', 'b', 'c'].entries()) t.server.put(builtin(k, i + 1));
+    await t.catalogue.sync();
+    t.catalogue.need('c');
+    await vi.waitFor(async () => expect(t.events('react.queue_paused')).toHaveLength(1));
+    t.setOnline(true);
+    await t.catalogue.settled();
+    expect(t.gets.slice(0, 3).map((id) => id.split('@')[0])).toEqual(['media-c', 'media-a', 'media-b']);
+    expect(t.gets.slice(3).map((id) => id.split('@')[0])[0]).toBe('media-c'); // its animation leads the lows too
+  });
+
+  it('unknown key → byKey → upsert → its idle at the front, the rest low', async () => {
+    const t = setup({ concurrency: 1 });
+    t.setOnline(false);
+    t.server.put(builtin('a', 1));
+    t.server.put(builtin('b', 2));
+    await t.catalogue.sync();
+    t.server.put(custom('theirs', 'bob'));
+    t.catalogue.need('theirs');
+    await vi.waitFor(() => expect(t.server.api.byKey).toHaveBeenCalledWith('theirs'));
+    await t.catalogue.settled();
+    expect((await t.stored('theirs'))?.rev).toBe(1);
+    t.setOnline(true);
+    await t.catalogue.settled();
+    expect(t.gets).toEqual([
+      'media-theirs@1/idle', 'media-a@1/idle', 'media-b@1/idle', // its idle leads the stills
+      'media-theirs@1/hover', 'media-a@1/hover', 'media-b@1/hover', // and the animations
+    ]);
+  });
+
+  it('rev + 1 → old paths dropped and the new parts downloaded', async () => {
     const t = setup();
     t.server.put(custom('bobs', 'bob'));
     t.catalogue.need('bobs');
     await t.catalogue.settled();
-    expect((await t.stored('bobs'))?.staticPath).toBe('local/bobs@1');
-    // Bob replaces it: a sync asks about the other-owner keys it stores, and the new bytes are fetched.
-    t.server.put(custom('bobs', 'bob', { rev: 2, sha256: 'b'.repeat(64) }));
+    const first = await t.stored('bobs');
+    expect(Object.values(localPaths(first)).every((p) => p !== null)).toBe(true);
+    // Bob replaces only the animation: a sync asks about the other-owner keys it stores.
+    const next = custom('bobs', 'bob', { rev: 2, sha256: 'b'.repeat(64), parts: { ...partsOf('bobs', 2, ['hover']), idle: first!.parts.idle! } });
+    t.server.put(next);
     await t.catalogue.sync();
     expect(t.server.api.list).toHaveBeenLastCalledWith(0, ['bobs']);
-    expect(t.download).toHaveBeenLastCalledWith(expect.objectContaining({ reactKey: 'bobs', rev: 2 }));
-    expect(await t.stored('bobs')).toMatchObject({ rev: 2, staticPath: 'local/bobs@2', sha256: 'b'.repeat(64) });
+    await t.catalogue.settled();
+    const row = await t.stored('bobs');
+    expect(row).toMatchObject({ rev: 2, sha256: 'b'.repeat(64) });
+    expect(Object.values(localPaths(row)).every((p) => p !== null)).toBe(true);
+    // The idle bytes did not change (same sha256): known on disk, so only the new hover was fetched.
+    expect(t.gets.filter((id) => id.endsWith('/idle'))).toHaveLength(1);
+    expect(t.gets.filter((id) => id.endsWith('/hover'))).toEqual(['media-bobs@1/hover', 'media-bobs@2/hover']);
   });
 
   it('deleted hides from picker list but still draws on old messages', async () => {
     const t = setup();
     t.server.put(custom('gone', 'me'));
     await t.catalogue.sync();
-    t.server.put(custom('gone', 'me', { rev: 2, deleted: true }));
+    await t.catalogue.settled();
+    t.server.put(custom('gone', 'me', { rev: 2, deleted: true, parts: (await t.stored('gone'))!.parts }));
     await t.catalogue.sync();
+    await t.catalogue.settled();
     const row = await t.stored('gone');
-    // Same bytes: the still stays and is not fetched again; the row says deleted (the picker leaves it out).
-    expect(row).toMatchObject({ deleted: true, rev: 2, staticPath: 'local/gone@1' });
-    expect(t.download).toHaveBeenCalledTimes(1);
+    expect(row).toMatchObject({ deleted: true, rev: 2 });
+    expect(Object.values(localPaths(row)).every((p) => p !== null)).toBe(true);
+    expect(t.gets).toHaveLength(2); // same bytes: not fetched again
     expect(t.store.db.reactions.myReacts('me').map((r) => r.reactKey)).not.toContain('gone');
   });
 
@@ -150,18 +239,86 @@ describe('react catalogue', () => {
     t.catalogue.need('hidden');
     await t.catalogue.settled();
     expect(t.server.api.byKey).toHaveBeenCalledTimes(2);
-    expect((await t.stored('hidden'))?.staticPath).toBe('local/hidden@1');
+    expect(Object.values(localPaths(await t.stored('hidden'))).every((p) => p !== null)).toBe(true);
   });
 
-  it('a failed download stays a placeholder and is tried again on the next need', async () => {
+  it('a failed part stays a placeholder (null localPath) and is asked again on the next need', async () => {
     const t = setup();
-    t.server.put(custom('flaky', 'bob'));
-    t.download.mockRejectedValueOnce(new Error('offline'));
+    const r = custom('flaky', 'bob');
+    t.server.put(r);
+    const good = media.get(r.parts.hover!.mediaId)!;
+    media.delete(r.parts.hover!.mediaId); // the media service answers 404 (dropped, not retried)
     t.catalogue.need('flaky');
     await t.catalogue.settled();
-    expect((await t.stored('flaky'))?.staticPath).toBeNull();
+    expect(localPaths(await t.stored('flaky'))).toEqual({ idle: expect.any(String), hover: null });
+    media.set(r.parts.hover!.mediaId, good);
     t.catalogue.need('flaky');
     await t.catalogue.settled();
-    expect((await t.stored('flaky'))?.staticPath).toBe('local/flaky@1');
+    expect(Object.values(localPaths(await t.stored('flaky'))).every((p) => p !== null)).toBe(true);
+  });
+
+  it('a row stored with empty parts (an older browser database) makes sync ask since_rev=0', async () => {
+    const t = setup();
+    t.server.put(builtin('like', 1));
+    t.server.put(builtin('fire', 2));
+    await t.catalogue.sync();
+    await t.catalogue.settled();
+    await t.catalogue.sync();
+    expect(t.server.api.list).toHaveBeenLastCalledWith(2, []); // every stored row has parts: the cursor is used
+    // An older database held `like` without parts (and the cursor 2).
+    await t.store.upsertReacts([{ ...(await t.stored('like'))!, parts: {} }], 2);
+    await t.catalogue.refresh();
+    await t.catalogue.sync();
+    const call = t.server.api.list.mock.calls.at(-1)!;
+    expect(call[0]).toBe(0);
+    await t.catalogue.settled();
+    expect(Object.keys((await t.stored('like'))!.parts).sort()).toEqual(['hover', 'idle']);
+    await t.catalogue.sync();
+    expect(t.server.api.list.mock.calls.at(-1)![0]).toBe(2); // filled: back to the cursor
+    // A retired (deleted) row without parts does not force a full sync.
+    await t.store.upsertReacts([{ ...(await t.stored('fire'))!, parts: {}, deleted: true, rev: 3 }], 2);
+    await t.catalogue.sync();
+    expect(t.server.api.list.mock.calls.at(-1)![0]).toBe(2);
+  });
+
+  it('a burst of saved parts is one re-read of the catalogue (one onReady)', async () => {
+    const t = setup();
+    for (const [i, k] of ['a', 'b', 'c'].entries()) t.server.put(builtin(k, i + 1));
+    await t.catalogue.sync();
+    await t.catalogue.settled();
+    t.server.put(builtin('a', 1, 2));
+    t.server.put(builtin('b', 2, 2));
+    t.server.put(builtin('c', 3, 2));
+    t.setOnline(false);
+    await t.catalogue.sync();
+    const seen: number[] = [];
+    t.catalogue.onReady((rows) => seen.push(rows.length));
+    // All six idles are saved in the same tick once the queue runs; one refresh tells the page.
+    t.setOnline(true);
+    await t.catalogue.settled();
+    expect(seen.length).toBeLessThanOrEqual(4); // 6 parts + 6 saves would be 6+ reads without batching
+    expect((await t.stored('a'))?.parts.idle?.localPath).toBeDefined();
+  });
+
+  it('react.catalog_synced: debug when nothing was queued, info when parts were', async () => {
+    const t = setup();
+    t.server.put(builtin('like', 1));
+    await t.catalogue.sync();
+    await t.catalogue.settled();
+    await t.catalogue.sync();
+    const synced = t.events('react.catalog_synced');
+    expect(synced[0]).toMatchObject({ level: 'info', since_rev: 0, rev: 1, reacts: 1, queued: 2, ms: expect.any(Number) });
+    expect(synced[1]).toMatchObject({ level: 'debug', since_rev: 1, rev: 1, reacts: 0, queued: 0 });
+  });
+
+  it('works with no parts dependency (nothing is downloaded)', async () => {
+    media.clear();
+    const server = fakeServer();
+    const store = sqliteStore();
+    const catalogue = createReactCatalogue({ user: 'me', api: server.api, store, log });
+    server.put(builtin('like', 1));
+    await catalogue.sync();
+    await catalogue.settled();
+    expect((await store.reacts())[0]?.parts.idle?.localPath).toBeUndefined();
   });
 });

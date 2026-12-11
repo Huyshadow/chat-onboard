@@ -16,8 +16,6 @@ interface Deps {
   getToken(): Promise<string>;
 }
 
-const reactStillsDir = (chatDir: string): string => path.join(chatDir, 'react-stills');
-
 export function createDesktopReactFiles(deps: Deps): NonNullable<SessionWiringDeps['reactFiles']> {
   async function discard({ filePath }: { filePath: string | null }) {
     if (filePath !== null) await Promise.all([filePath, stillPathOf(filePath)].map((file) => fs.rm(file, { force: true })));
@@ -69,20 +67,6 @@ export function createDesktopReactFiles(deps: Deps): NonNullable<SessionWiringDe
       const mediaId = await send(file, row.sha256, false);
       const still = stillPathOf(file);
       return { mediaId, stillMediaId: await send(still, await deps.hash(still), true) };
-    },
-
-    async saveStill(identity, mediaId, bytes) {
-      if (!identity.reactUploadDir) throw new SessionFailure('unavailable');
-      const directory = reactStillsDir(path.dirname(identity.reactUploadDir));
-      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-      const target = path.join(directory, mediaId);
-      const temp = `${target}.${crypto.randomUUID()}.tmp`;
-      await fs.writeFile(temp, bytes, { flag: 'wx', mode: 0o600 });
-      try {
-        await fs.rename(temp, target);
-      } finally {
-        await fs.rm(temp, { force: true });
-      }
     },
   };
 }

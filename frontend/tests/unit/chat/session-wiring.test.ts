@@ -287,7 +287,6 @@ function reactionStore(NOW: number, over: { gate?: Promise<void> } = {}) {
       reacts: async () => [],
       reactsRev: async () => 0,
       upsertReacts: async () => undefined,
-      setReactStill: async () => false,
       setReactPart: async () => false,
       markReactionPlayed: async () => undefined,
       markReactStale: async () => undefined,

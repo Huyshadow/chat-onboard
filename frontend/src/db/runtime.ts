@@ -215,10 +215,6 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         reactions.finishReactUpload(uploadId, react);
         return { saved: true };
       }
-      case 'dal:setReactStill': {
-        const { reactKey, rev, staticPath } = req as { reactKey: string; rev: number; staticPath: string };
-        return { saved: reactions.setReactStill(reactKey, rev, staticPath) };
-      }
       case 'dal:setReactPart': {
         const { reactKey, rev, part, localPath } = req as { reactKey: string; rev: number; part: ReactPartName; localPath: string };
         return { saved: reactions.setReactPart(reactKey, rev, part, localPath) };

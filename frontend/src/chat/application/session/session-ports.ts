@@ -8,6 +8,7 @@ export interface SessionIdentity {
   user: string;
   device: string;
   reactUploadDir?: string;
+  reactPartsDir?: string;
   servers: { host: string; port: number }[];
 }
 

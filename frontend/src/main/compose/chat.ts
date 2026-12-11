@@ -98,7 +98,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
       return saved ? { chatDir: chatDirFor(userDataDir, saved), user: saved.user, device: saved.device } : null;
     },
   });
-  registerMediaProtocol({ protocol, resolve: media.resolve, resolveReactStill: media.resolveReactStill, resolveReactPart: (sha256) => readReactPart(reactPartsDir(userDataDir), sha256), log });
+  registerMediaProtocol({ protocol, resolve: media.resolve, resolveReactPart: (sha256) => readReactPart(reactPartsDir(userDataDir), sha256), log });
   // A window that closed leaves the tracker, so the broker drops it the next time it looks.
   const ports = createPortBroker({
     hosts: { chat: host, db },

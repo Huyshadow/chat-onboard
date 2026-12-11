@@ -1,6 +1,6 @@
 import { reactViewOf, type ReactRecord } from '@shared/domain/chat-domain';
 import type { RuntimeContext } from './context';
-import { reactStillKey, type Holding } from './holding';
+import type { Holding } from './holding';
 import { reactLastOf, unreadOf } from './views';
 
 /** Reads the stored counts again (the apply that changed them is already committed), then posts them if they moved. */
@@ -33,24 +33,10 @@ export function postReceipts(rt: RuntimeContext, h: Holding) {
   rt.post({ type: 'receipts', convId: shown.convId, receipts });
 }
 
-/**
- * The catalogue goes to the page after the bytes of each still it has not got yet (kept by `saveStill`): the page makes
- * a blob URL of them for the pill. A still the page no longer needs (a replaced react's) is forgotten here too.
- */
+/** The stored catalogue goes to the page, in order (each post waits for the one before it). */
 export function postReacts(rt: RuntimeContext, h: Holding, rows: ReactRecord[]) {
-  h.reactPosts = h.reactPosts.then(async () => {
+  h.reactPosts = h.reactPosts.then(() => {
     if (rt.state.holding !== h) return;
-    const items = rows.map(reactViewOf);
-    const wanted = new Set(items.flatMap((r) => (r.stillMediaId ? [r.stillMediaId] : [])));
-    for (const mediaId of h.stills) if (!wanted.has(mediaId)) h.stills.delete(mediaId);
-    const fresh: { mediaId: string; still: Blob }[] = [];
-    for (const mediaId of wanted) {
-      const still = h.stills.has(mediaId) ? undefined : await h.store?.reactBlob(reactStillKey(mediaId));
-      if (still) fresh.push({ mediaId, still });
-    }
-    if (rt.state.holding !== h) return;
-    for (const { mediaId } of fresh) h.stills.add(mediaId);
-    if (fresh.length > 0) rt.post({ type: 'reactStills', items: fresh });
-    rt.post({ type: 'reacts', items });
+    rt.post({ type: 'reacts', items: rows.map(reactViewOf) });
   }).catch((err: unknown) => rt.log.warn('chat.reacts_post_failed', { err }));
 }
