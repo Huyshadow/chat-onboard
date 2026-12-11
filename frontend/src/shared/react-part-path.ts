@@ -15,3 +15,8 @@ export function reactPartSha(ref: string): string | null {
 
 /** A stored part's `localPath` as the view carries it: a downloaded file (`r/<sha256>`) or one this build bundles (`bundled:<key>/<part>`). */
 export const REACT_PART_VIEW_PATH = /^(r\/[0-9a-f]{64}|bundled:[A-Za-z0-9_-]{1,64}\/[a-z]{1,16})$/;
+
+/** The web page's database of downloaded parts (the chat Worker writes it, the page reads it): one store of Blobs keyed by sha256. */
+export const REACT_PARTS_DB = 'chat-react-parts';
+export const REACT_PARTS_DB_VERSION = 1;
+export const REACT_PARTS_STORE = 'reactParts';

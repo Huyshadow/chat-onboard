@@ -5,7 +5,7 @@ import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reac
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 import type { ChatViewReact } from '../../src/shared/domain/chat-view';
 import { FramePicker } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
-import { CustomReacts, FrameCatalogue, ReactIcon, ReactStillUrl } from '../../src/renderer/features/chat/presentation/reactions/components/ReactIcon';
+import { CustomReacts, FrameCatalogue, ReactIcon } from '../../src/renderer/features/chat/presentation/reactions/components/ReactIcon';
 import { CustomReactDialog, CUSTOM_REACT_ACCEPT } from '../../src/renderer/features/chat/presentation/reactions/components/CustomReactDialog';
 import { MAX_REACT_BYTES } from '../../src/shared/domain/chat-domain';
 import { renderLottieStill } from '../../src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer';
@@ -21,27 +21,25 @@ afterEach(cleanup);
 beforeEach(() => setReactionConfig({ ...DEFAULT_REACTION_CONFIG, myReacts: true }));
 afterEach(() => setReactionConfig());
 
-const MEDIA = '00000000-0000-4000-8000-00000000000a';
+const SHA = 'ab'.repeat(32);
 const react = (id: string, key: string, over: Partial<ChatViewReact> = {}): ChatViewReact => ({
   id, key, name: key, ownerId: null, rev: 1, deleted: false, stillMediaId: null, ...over,
 });
 const catalogue: ChatViewReact[] = [
   react('00000000-0000-7000-8000-000000000001', 'like'),
   react('00000000-0000-7000-8000-000000000002', 'heart'),
-  react('m1', 'mine-1', { ownerId: 'me', name: 'Party', stillMediaId: MEDIA }),
+  react('m1', 'mine-1', { ownerId: 'me', name: 'Party', parts: { idle: `r/${SHA}` } }),
   react('m2', 'mine-gone', { ownerId: 'me', name: 'Gone', deleted: true }),
   react('b1', 'bobs', { ownerId: 'bob', name: 'Bobs' }),
 ];
 
 function renderPicker(onAdd = vi.fn(), onTap = vi.fn()) {
   renderWithReactions(
-    <ReactStillUrl.Provider value={(id) => `/api/media/${id}`}>
-      <FrameCatalogue.Provider value={catalogue}>
-        <CustomReacts.Provider value={{ me: 'me', onAdd }}>
-          <FramePicker disabled={false} mine={false} onTap={onTap} onClear={() => undefined} />
-        </CustomReacts.Provider>
-      </FrameCatalogue.Provider>
-    </ReactStillUrl.Provider>,
+    <FrameCatalogue.Provider value={catalogue}>
+      <CustomReacts.Provider value={{ me: 'me', onAdd }}>
+        <FramePicker disabled={false} mine={false} onTap={onTap} onClear={() => undefined} />
+      </CustomReacts.Provider>
+    </FrameCatalogue.Provider>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
   return { onAdd, onTap, menu: () => screen.getByRole('menu', { name: 'Pick a reaction' }) };
@@ -64,7 +62,7 @@ describe('custom reacts in the picker', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'My reacts' }));
     expect(items()).toEqual(['Party', 'Add custom react']);
     // Mine draws its downloaded still; a tap names its react key like any other (v1/4).
-    expect(within(menu()).getByRole('menuitem', { name: 'Party' }).querySelector('img')?.getAttribute('src')).toBe(`/api/media/${MEDIA}`);
+    expect(within(menu()).getByRole('menuitem', { name: 'Party' }).querySelector('img')?.getAttribute('src')).toBe(`media://r/${SHA}`);
     fireEvent.click(within(menu()).getByRole('menuitem', { name: 'Party' }));
     expect(onTap).toHaveBeenCalledWith('mine-1');
   });

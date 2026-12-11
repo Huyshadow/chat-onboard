@@ -2,7 +2,7 @@ import type { Logger } from '@platform/logger';
 import type { ReactPartFiles } from '@chat/application/reactions/react-part-files';
 import { errorFields } from '@shared/observe/counts-hash';
 import { noopObserver, type ReactObserver } from '@shared/observe/event';
-import { MAX_REACT_PART_BYTES, reactPartLocalPath, reactPartSha } from '@shared/react-part-path';
+import { MAX_REACT_PART_BYTES, REACT_PARTS_DB, REACT_PARTS_DB_VERSION, REACT_PARTS_STORE, reactPartLocalPath, reactPartSha } from '@shared/react-part-path';
 
 // The web side of the react part files (react asset sync): IndexedDB store `reactParts`, keyed by sha256. It is its own
 // small database, not a store of the chat one: raising CHAT_DB_VERSION wipes the browser's chat on upgrade, and parts
@@ -10,9 +10,7 @@ import { MAX_REACT_PART_BYTES, reactPartLocalPath, reactPartSha } from '@shared/
 
 const PART_WRITE_ERROR = { type: 'part_write_failed', component: 'react-parts', retryable: true };
 
-export const REACT_PARTS_DB = 'chat-react-parts';
-export const REACT_PARTS_DB_VERSION = 1;
-export const REACT_PARTS_STORE = 'reactParts';
+export { REACT_PARTS_DB, REACT_PARTS_DB_VERSION, REACT_PARTS_STORE };
 
 export interface WebReactPartsDeps {
   idb: IDBFactory;

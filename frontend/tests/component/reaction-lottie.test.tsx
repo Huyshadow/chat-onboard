@@ -4,6 +4,9 @@ import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../.
 import { StaticRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer-factory';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { ReactionLottie, type ReactionLottieProps } from '../../src/renderer/features/chat/presentation/reactions/components/ReactionLottie';
+import { FrameCatalogue } from '../../src/renderer/features/chat/presentation/reactions/components/ReactIcon';
+import { ReactPartSourceContext, type ReactPartSource } from '../../src/renderer/features/chat/presentation/reactions/part-source';
+import type { ChatViewReact } from '../../src/shared/domain/chat-view';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
@@ -249,5 +252,82 @@ describe('ReactionLottie', () => {
     expect(onDone).toHaveBeenCalledWith('failed');
     rerender({ clip: 'big' });
     expect(onDone).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ReactionLottie, parts the device downloaded', () => {
+  const SHA = 'cd'.repeat(32);
+  const row = (parts: ChatViewReact['parts']): ChatViewReact => ({ id: 'h', key: 'heart', name: 'heart', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+  const source = (over: Partial<ReactPartSource> = {}): ReactPartSource & { missingCalls: [string, string][] } => {
+    const missingCalls: [string, string][] = [];
+    return { url: (lp) => `media://${lp}`, text: async () => '{"v":"5"}', missing: (k, p) => { missingCalls.push([k, p]); }, ...over, missingCalls };
+  };
+  const mountWith = (fake: ReactionRenderer, src: ReactPartSource, rows: ChatViewReact[], props: Partial<ReactionLottieProps> = {}) => {
+    const onDone = vi.fn();
+    const view = render(
+      <ReactionRendererContext.Provider value={fake}>
+        <ReactPartSourceContext.Provider value={src}>
+          <FrameCatalogue.Provider value={rows}><ReactionLottie reactKey="heart" size={20} clip={null} onDone={onDone} {...props} /></FrameCatalogue.Provider>
+        </ReactPartSourceContext.Provider>
+      </ReactionRendererContext.Provider>,
+    );
+    return { ...view, onDone };
+  };
+
+  it('a clip with no localPath plays nothing, keeps the still, reports react.part_missing, and never waits or throws', () => {
+    has('hover.json'); // the build bundles it, but the row says the server replaced it: not downloaded yet
+    const fake = new FakeRenderer();
+    const src = source();
+    const { onDone, container } = mountWith(fake, src, [row({ idle: `r/${SHA}` })], { clip: 'hover' });
+    expect(fake.plays).toHaveLength(0);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith('failed');
+    expect(visible(host())).toBe(false);
+    expect(container.querySelector('[data-react-key="heart"]')).not.toBeNull();
+    expect(src.missingCalls).toEqual([['heart', 'hover']]);
+  });
+
+  it('a clip with a localPath hands the renderer the JSON text as data (src names it)', async () => {
+    const fake = new FakeRenderer();
+    const texts: string[] = [];
+    const src = source({ text: async (lp) => { texts.push(lp); return '{"v":"5","fr":60}'; } });
+    const { onDone } = mountWith(fake, src, [row({ center: `r/${SHA}` })], { clip: 'center' });
+    expect(fake.plays).toHaveLength(0); // the text is read first
+    await act(async () => undefined);
+    expect(texts).toEqual([`r/${SHA}`]);
+    expect(fake.plays).toHaveLength(1);
+    expect(fake.plays[0]!.req).toMatchObject({ file: 'center.json', src: `media://r/${SHA}`, data: '{"v":"5","fr":60}' });
+    expect(visible(host())).toBe(true);
+    await act(async () => { fake.plays[0]!.finish('ended'); });
+    expect(onDone).toHaveBeenCalledWith('ended');
+  });
+
+  it('a bundled: part plays from the build\'s URL with no data and no text read', () => {
+    has('center.json');
+    const fake = new FakeRenderer();
+    const text = vi.fn();
+    mountWith(fake, source({ text }), [row({ center: 'bundled:heart/center' })], { clip: 'center' });
+    expect(fake.plays[0]!.req).toMatchObject({ file: 'center.json', src: '/assets/heart/center.json' });
+    expect(fake.plays[0]!.req).not.toHaveProperty('data');
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it('a part whose text cannot be read fails the play and keeps the still (no throw)', async () => {
+    const fake = new FakeRenderer();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { onDone } = mountWith(fake, source({ text: () => Promise.reject(new Error('gone')) }), [row({ center: `r/${SHA}` })], { clip: 'center' });
+    await act(async () => undefined);
+    expect(fake.plays).toHaveLength(0);
+    expect(onDone).toHaveBeenCalledWith('failed');
+  });
+
+  it('leaving before the text arrives starts nothing', async () => {
+    const fake = new FakeRenderer();
+    let release!: (t: string) => void;
+    const { unmount, onDone } = mountWith(fake, source({ text: () => new Promise((r) => { release = r; }) }), [row({ center: `r/${SHA}` })], { clip: 'center' });
+    unmount();
+    await act(async () => { release('{}'); });
+    expect(fake.plays).toHaveLength(0);
+    expect(onDone).not.toHaveBeenCalled();
   });
 });

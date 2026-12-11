@@ -99,13 +99,16 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
   const files = new Map<string, Promise<string>>();
   const plays = new Map<number, Play>();
 
-  const load = (src: string): Promise<string> => {
+  // `inline`: the clip's JSON the page already has (a downloaded react part; the CSP keeps the worker from fetching `media:` / `blob:`): `src` is then only its name.
+  const load = (src: string, inline?: string): Promise<string> => {
     let file = files.get(src);
     if (!file) {
-      file = deps.fetch(src).then((res) => {
-        if (!res.ok) throw new Error(`fetch ${res.status}`);
-        return res.text();
-      });
+      file = inline !== undefined
+        ? Promise.resolve(inline)
+        : deps.fetch(src).then((res) => {
+          if (!res.ok) throw new Error(`fetch ${res.status}`);
+          return res.text();
+        });
       files.set(src, file);
       file.catch(() => files.delete(src));
     }
@@ -135,7 +138,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
       if (l && l.users === 0) forget(key);
     }
   };
-  const loadAt = (src: string, width: number, height: number, dpr: number): Promise<Loaded> => {
+  const loadAt = (src: string, width: number, height: number, dpr: number, inline?: string): Promise<Loaded> => {
     const key = `${src}|${width}x${height}`;
     let l = cache.get(key);
     if (l) {
@@ -144,7 +147,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
       cache.set(key, l);
       return l;
     }
-    l = load(src).then((data) => new Promise<Loaded>((resolve, reject) => {
+    l = load(src, inline).then((data) => new Promise<Loaded>((resolve, reject) => {
       const canvas = (deps.offscreen ?? ((w, h) => new OffscreenCanvas(w, h)))(width, height);
       const anim = deps.create({ canvas, data, autoplay: false, loop: false, renderConfig: { autoResize: false, freezeOnOffscreen: false, devicePixelRatio: dpr } });
       const made: Loaded = { anim, canvas, users: 0 };
@@ -258,7 +261,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
       const ctx = msg.canvas.getContext('2d') as CopyTarget | null;
       if (!ctx) throw new Error('no 2d context');
       p.ctx = ctx;
-      const loaded = await loadAt(msg.src, msg.width, msg.height, msg.dpr);
+      const loaded = await loadAt(msg.src, msg.width, msg.height, msg.dpr, msg.data);
       if (plays.get(p.id) !== p) return;
       loaded.users += 1;
       p.loaded = loaded;

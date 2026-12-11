@@ -15,6 +15,11 @@ export interface PlayRequest {
   reactKey: string;
   file: ReactionClipFile;
   src: string;
+  /**
+   * The clip's JSON as text, when the page already holds it (a downloaded react part: no network, no `media:` fetch). `src` is then only
+   * its name (cache key). Only the ThorVG worker renderers take it; the bench renderers still fetch `src`.
+   */
+  data?: string;
   /** CSS pixels; the renderer scales by dpr itself. */
   width: number;
   height: number;

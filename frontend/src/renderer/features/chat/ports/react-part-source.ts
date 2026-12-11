@@ -1,0 +1,17 @@
+import type { ReactPartName } from '@shared/domain/chat-domain';
+
+/**
+ * Where the downloaded parts of the react catalogue are read from on this page (react asset sync). The view carries each part as its
+ * `localPath`; this turns one into something a pill can draw (an image URL) or a renderer can play (the Lottie JSON text). The page entry
+ * makes it (desktop: the `media://r/<sha256>` protocol + the chat process; web: the page's own view of the parts database).
+ */
+export interface ReactPartSource {
+  /** The URL an image part is drawn from, or null while the page cannot name it yet (web: before the part's object URL exists). */
+  url(localPath: string): string | null;
+  /** A Lottie part's JSON; rejects when it cannot be read. */
+  text(localPath: string): Promise<string>;
+  /** `cb` once, when `url(localPath)` will answer (web: the part was read from the page's database). Returns the cancel. Absent: `url` is always ready. */
+  whenUrlReady?(localPath: string, cb: () => void): () => void;
+  /** The page wanted `part` of `key` and the device has none: `react.part_missing`, at most once per key and part per session. */
+  missing(key: string, part: ReactPartName): void;
+}
