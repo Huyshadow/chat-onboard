@@ -1,4 +1,6 @@
 import { z } from 'zod/mini';
+import { REACT_PART_NAMES } from './domain/chat-domain';
+import { REACT_PART_VIEW_PATH } from './react-part-path';
 import type { ChatViewAction, ChatViewMessage, ChatViewSnapshot } from './domain/chat-view';
 import { MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_REACT_ROWS, MAX_SNAPSHOT_MESSAGES } from './limits';
 
@@ -27,6 +29,7 @@ export const WebReacts = z.array(z.object({
   id: z.string().check(z.maxLength(64)), key: z.string().check(z.maxLength(64)), name: z.string().check(z.maxLength(64)),
   ownerId: z.nullable(z.string().check(z.maxLength(64))), rev: z.number().check(z.int(), z.minimum(0)), deleted: z.boolean(),
   stillMediaId: z.nullable(z.string().check(z.maxLength(64))),
+  parts: z.optional(z.partialRecord(z.enum(REACT_PART_NAMES), z.string().check(z.regex(REACT_PART_VIEW_PATH)))),
 })).check(z.maxLength(MAX_DAL_REACTS));
 const messageConforms: z.ZodMiniType<ChatViewMessage> = WebMessage;
 export const WebReceipts = z.object({

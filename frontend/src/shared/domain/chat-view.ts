@@ -1,4 +1,4 @@
-import type { ReactOpWire } from './chat-domain';
+import type { ReactOpWire, ReactPartName } from './chat-domain';
 
 // The plain values of the reaction lane's hand-over with the chat process: the renderer's application imports them from here.
 export type { ReactAck, ReactEvent, ReactOpWire, ReactView } from './chat-domain';
@@ -106,6 +106,11 @@ export interface ChatViewReact {
   rev: number;
   deleted: boolean;
   stillMediaId: string | null;
+  /**
+   * The parts of this react that are on the device, by name, as their `localPath` (`r/<sha256>`, or `bundled:<key>/<part>` for a
+   * file this build carries). A part not listed is not downloaded: the pill draws the placeholder / the still and plays nothing.
+   */
+  parts?: Partial<Record<ReactPartName, string>>;
 }
 
 export interface ChatViewSnapshot {

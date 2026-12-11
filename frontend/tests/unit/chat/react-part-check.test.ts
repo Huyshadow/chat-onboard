@@ -1,6 +1,5 @@
 // react asset sync, Task 6: what a downloaded part must be before it is saved.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { checkPart } from '../../../src/chat/application/reactions/part-check';
 
@@ -8,7 +7,8 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const expected = (b: Uint8Array) => ({ sha256: sha(b), bytes: b.byteLength });
 const text = (s: string) => new TextEncoder().encode(s);
 const lottie = text(JSON.stringify({ v: '5.7.0', fr: 60, ip: 0, op: 90, layers: [] }));
-const webp = new Uint8Array(readFileSync(new URL('../../../src/renderer/assets/reactions/pray/idle.webp', import.meta.url)));
+// A WebP container header (RIFF, size, WEBP, a lossless chunk): the file must not come from the gitignored assets folder.
+const webp = Uint8Array.from([...text('RIFF'), 0x1a, 0, 0, 0, ...text('WEBPVP8L'), 0x0d, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 describe('checkPart', () => {

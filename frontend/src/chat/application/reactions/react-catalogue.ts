@@ -61,6 +61,11 @@ export interface ReactCatalogueDeps {
    */
   parts?: Omit<PartQueueDeps, 'store' | 'log' | 'onSaved'>;
   log: PartQueueDeps['log'];
+  /**
+   * The sha256 of the part this build bundles (the six bar reacts), or null. A stored part with that sha256 counts as
+   * downloaded (`localPath` = `bundled:<key>/<part>`) and is never fetched; a different one downloads like any other.
+   */
+  bundled?: (reactKey: string, part: ReactPartName) => string | null;
   /** `react.*` events for the collector (the log lines stay); default: `noopObserver`. */
   observe?: ReactObserver;
 }
@@ -134,11 +139,42 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
 
   const missing = (r: ReactRecord) => (Object.entries(r.parts) as [ReactPartName, ReactPart][]).filter(([, p]) => p.localPath === undefined);
 
-  /** Queues the parts of `r` that have no file: the still before everything else, the animations in the background. */
+  // Bundled parts being recorded (key/rev/part): a second look at the same stored row must not record them twice.
+  const bundling = new Set<string>();
+  const emit = (level: 'debug', event: string, fields: Record<string, unknown>): void => {
+    deps.log[level](event, fields);
+    observe.emit(event, fields);
+  };
+
+  /** Records a part this build bundles as downloaded (its sha256 is the server's): no fetch, the file is the build's own. */
+  function markBundled(r: ReactRecord, name: ReactPartName): void {
+    const id = `${r.reactKey}/${r.rev}/${name}`;
+    if (bundling.has(id)) return;
+    bundling.add(id);
+    const job = deps.store.setReactPart(r.reactKey, r.rev, name, `bundled:${r.reactKey}/${name}`)
+      .then((saved) => {
+        if (saved) {
+          emit('debug', 'react.part_bundled', { key: r.reactKey, part: name });
+          partSaved();
+        }
+      })
+      .catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { reactKey: r.reactKey, error: String(err) }))
+      .finally(() => bundling.delete(id));
+    void track(job);
+  }
+
+  /** Queues the parts of `r` that have no file: the still before everything else, the animations in the background. Returns how many it queued (a bundled part is recorded, not queued). */
   function enqueueParts(r: ReactRecord): number {
-    const todo = missing(r);
-    for (const [name, p] of todo) queue?.enqueue(r.reactKey, r.rev, name, p, name === 'idle' ? 'high' : 'low');
-    return todo.length;
+    let queued = 0;
+    for (const [name, p] of missing(r)) {
+      if (deps.bundled?.(r.reactKey, name) === p.sha256) {
+        markBundled(r, name);
+        continue;
+      }
+      queue?.enqueue(r.reactKey, r.rev, name, p, name === 'idle' ? 'high' : 'low');
+      queued++;
+    }
+    return queued;
   }
 
   /** One job per key at a time; a failure is logged and leaves the placeholder. */
