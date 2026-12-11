@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
@@ -12,6 +12,8 @@ import { labelOf } from './react-totals';
 export const FRAME_REACTS = SEEDED_REACTS;
 /** How many builtins the bar shows (the first by id); the chevron's panel lists every one. */
 export const BAR_REACTS = 6;
+/** The panel's grid columns; matches `grid-template-columns` of `.chat-frame-menu[data-wide]` in thread.css. */
+const PANEL_COLUMNS = 6;
 const seededLabel = new Map<string, string>(SEEDED_REACTS.map((r) => [r.key, r.label]));
 
 interface FrameReact { id: string; key: string; label: string; custom?: boolean }
@@ -238,8 +240,10 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
               </span>
             </span>
           )}
-          {list.map((r) => (
-            <span key={r.id} className="chat-frame-cell" data-label={r.label}>
+          {list.map((r, i) => (
+            // --i, --col and --row time each react's pop-in: along the bar as it unrolls, diagonally down the panel's grid (thread.css).
+            <span key={r.id} className="chat-frame-cell" data-label={r.label}
+              style={{ '--i': i, '--col': i % PANEL_COLUMNS, '--row': Math.floor(i / PANEL_COLUMNS) } as CSSProperties}>
               <button type="button" role="menuitem" aria-label={r.label}
                 data-playing={playing === r.id || undefined}
                 data-holding={holding === r.id || undefined}
