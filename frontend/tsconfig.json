@@ -36,6 +36,7 @@
     "src/chat/web/chat.worker.ts", "src/chat/web/reaction-harness.ts",
     "tests/unit/chat/ws-socket.test.ts",
     "tests/unit/chat/browser-runtime.test.ts",
+    "tests/unit/chat/react-parts-web.test.ts",
     "tests/contract/chat-persistence/**",
     "tests/contract/chat-session-store.test.ts"
   ]

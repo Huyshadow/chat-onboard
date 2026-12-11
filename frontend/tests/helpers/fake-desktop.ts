@@ -67,6 +67,7 @@ function createFake() {
       createConversation: unavailable,
       conversationTitles: unavailable,
       presence: unavailable,
+      reactPartText: unavailable,
       conversations: unavailable,
       messages: unavailable,
       loadDraft: unavailable,

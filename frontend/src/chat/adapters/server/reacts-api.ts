@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { REACT_PART_NAMES } from '@shared/domain/chat-domain';
 import type { CatalogueReact, ReactsApi } from '@chat/application/reactions/react-catalogue';
 import type { CustomReactApi } from '@chat/application/reactions/react-uploads';
+import { MAX_REACT_PART_BYTES } from '@shared/react-part-path';
 import { deviceIdentity, readCapped } from '../media/media-api';
 
 export type { CatalogueReact, CataloguePage, ReactsApi } from '@chat/application/reactions/react-catalogue';
@@ -56,6 +57,8 @@ const WireCatalogue = z.object({ reacts: z.array(WireReact).max(5_000), rev: z.n
 /** A still is a PNG: an SVG's or a Lottie's client-rendered still, or the file itself of an older PNG / GIF react (≤ 10 MB like its react). */
 export const MAX_REACT_STILL_FETCH = 10 * 1024 * 1024;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+/** A media id goes into the URL path: letters, digits and dashes only (the server's are UUIDs). */
+const PART_MEDIA_ID = /^[0-9A-Za-z-]{1,64}$/;
 const STILL_PATH = /^media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface ReactsClientOptions {
@@ -132,6 +135,16 @@ export function createReactsClient(opts: ReactsClientOptions): ReactsApi {
       }
       if (!res.ok) return fail(res);
       return reactFromWire(await json(res, WireReact));
+    },
+    async part(mediaId, maxBytes) {
+      if (!PART_MEDIA_ID.test(mediaId)) throw new ReactsError('bad_request', null);
+      const res = await request(`/media/${mediaId}`);
+      if (!res.ok) return fail(res);
+      try {
+        return await readCapped(res, Math.max(0, Math.min(maxBytes, MAX_REACT_PART_BYTES)));
+      } catch {
+        throw new ReactsError('unavailable', res.status);
+      }
     },
     async still(react) {
       if (!STILL_PATH.test(react.staticPath)) throw new ReactsError('bad_request', null);

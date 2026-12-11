@@ -10,6 +10,7 @@ export const CHANNELS = {
   chatCreateConversation: 'chat:createConversation',
   chatConversationTitles: 'chat:conversationTitles',
   chatPresence: 'chat:presence',
+  chatReactPartText: 'chat:reactPartText',
   chatConversations: 'chat:conversations',
   chatMessages: 'chat:messages',
   chatLoadDraft: 'chat:loadDraft',
