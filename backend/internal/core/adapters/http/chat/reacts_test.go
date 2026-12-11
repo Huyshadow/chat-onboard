@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -93,5 +94,57 @@ func TestReactsCatalogueHTTP(t *testing.T) {
 	}
 	if code, _ := get(t, srv.URL, "/reacts", "", nil, nil); code != http.StatusBadRequest {
 		t.Fatalf("no identity = %d, want 400", code)
+	}
+}
+
+// TestCatalogueParts: GET /reacts and GET /reacts/{key} send "parts" as an object keyed by part
+// name ({"media_id","sha256","bytes"}); a react without parts has "parts":{}, never null.
+func TestCatalogueParts(t *testing.T) {
+	e := newEnv(t)
+	srv := e.startReacts(t)
+	e.seedCustom(t, "alice", "t3-http-plain")
+	t.Cleanup(func() { sqlExec(t, `DELETE FROM reacts WHERE react_key LIKE 't3-http-%'`) })
+	mid := uuid.NewString()
+	sqlExec(t, `INSERT INTO reacts (react_id, react_key, asset_version, display_name, renderer, static_path, content_sha256, owner_id, parts)
+		VALUES (gen_random_uuid(), 't3-http-parts', 1, 'Mine', 'png', 'media/x', $2, 'alice',
+		        jsonb_build_object('idle', jsonb_build_object('media_id', $1::text, 'sha256', $2::text, 'bytes', 123)))`,
+		mid, strings.Repeat("d", 64))
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/reacts", nil)
+	req.Header.Set(proto.HeaderUser, "alice")
+	req.Header.Set(proto.HeaderDevice, "pc")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var raw struct {
+		Reacts []map[string]json.RawMessage `json:"reacts"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	parts := map[string]string{}
+	for _, r := range raw.Reacts {
+		var key string
+		json.Unmarshal(r["react_key"], &key)
+		parts[key] = string(r["parts"])
+	}
+	want := `{"idle":{"media_id":"` + mid + `","sha256":"` + strings.Repeat("d", 64) + `","bytes":123}}`
+	if parts["t3-http-parts"] != want {
+		t.Fatalf("parts = %s, want %s", parts["t3-http-parts"], want)
+	}
+	if parts["t3-http-plain"] != `{}` {
+		t.Fatalf("plain parts = %q, want {}", parts["t3-http-plain"])
+	}
+	for k, p := range parts {
+		if p == "null" || p == "" {
+			t.Fatalf("%s: parts = %q, want an object", k, p)
+		}
+	}
+	var one proto.CatalogueReact
+	if code, _ := get(t, srv.URL, "/reacts/t3-http-parts", "alice", nil, &one); code != http.StatusOK ||
+		one.Parts["idle"] != (proto.ReactPart{MediaID: mid, SHA256: strings.Repeat("d", 64), Bytes: 123}) {
+		t.Fatalf("GET by key = %d %+v", code, one)
 	}
 }

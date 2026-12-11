@@ -247,7 +247,11 @@ func (h *ReactsHandler) handleDelete(w http.ResponseWriter, r *http.Request) {
 // CatalogueReactToContract maps one catalogue react to its wire shape.
 func CatalogueReactToContract(x appreaction.React) proto.CatalogueReact {
 	out := proto.CatalogueReact{ReactKey: x.Key, ReactID: x.ID, Name: x.Name, Rev: x.Rev, Deleted: x.Deleted,
-		Renderer: x.Renderer, StaticPath: x.StaticPath, SHA256: x.SHA256}
+		Renderer: x.Renderer, StaticPath: x.StaticPath, SHA256: x.SHA256,
+		Parts: make(map[string]proto.ReactPart, len(x.Parts))}
+	for n, p := range x.Parts {
+		out.Parts[n] = proto.ReactPart{MediaID: p.MediaID, SHA256: p.SHA256, Bytes: p.Bytes}
+	}
 	if x.OwnerID != "" {
 		owner := x.OwnerID
 		out.OwnerID = &owner
