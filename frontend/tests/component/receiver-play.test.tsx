@@ -897,3 +897,29 @@ describe('receiver in the browser thread', () => {
     expect(act).not.toHaveBeenCalled();
   });
 });
+
+describe('my own tap on an emoji the pill does not show', () => {
+  it('a small tap past the pill\'s 3 icons plays nothing and does not cut off a received play on that pill', () => {
+    const renderer = new FakeRenderer();
+    const four = (unplayed: ChatViewReacts['unplayed']): ChatViewReacts => ({
+      rows: [
+        { userId: 'alice', reactKey: 'heart', count: 4 }, { userId: 'alice', reactKey: 'like', count: 3 },
+        { userId: 'alice', reactKey: 'haha', count: 2 }, { userId: 'bob', reactKey: 'wow', count: 1 },
+      ],
+      pending: false, failed: false, unplayed,
+    });
+    const chip = (r: ChatViewReacts, flash: { reactKey: string; size: 'small' | 'big'; nonce: number } | null) => (
+      <ReactionRendererContext.Provider value={renderer}>
+        <ReactChip reacts={r} viewer="bob" sender="bob" flash={flash} onUnplayedSeen={() => undefined} />
+      </ReactionRendererContext.Provider>
+    );
+    // I tapped 'wow', 4th on the pill: no icon to play it on.
+    const view = renderWithReactions(chip(four(null), { reactKey: 'wow', size: 'small', nonce: 1 }));
+    showPill(1);
+    expect(renderer.plays).toHaveLength(0);
+    // Alice's tap on 'heart' arrives: it plays and is not stopped by my tap that never drew.
+    view.rerender(chip(four({ reactKey: 'heart', rev: 7 }), { reactKey: 'wow', size: 'small', nonce: 1 }));
+    expect(renderer.plays.map((p) => p.req.reactKey)).toEqual(['heart']);
+    expect(renderer.stopped).toBe(0);
+  });
+});
