@@ -163,11 +163,12 @@ sequenceDiagram
     C-->>UI: onReady(rows), new reacts show as placeholders, deleted ones leave the picker
     C->>Q: enqueue every missing idle = HIGH, every missing animation part = LOW
     loop queue drains, HIGH first, 3 at a time
+        Q->>Q: same sha256 already stored? → skip the GET, go to json_set
         Q->>M: GET /media/{media_id}
         M->>PG: CanReadMedia: part of a builtin (published or retired) or of a custom react I can see
         M-->>Q: 200 bytes, ETag = sha256, immutable
         Q->>Q: size ≤ bytes, sha256 match, format (idle PNG/WebP, animation Lottie JSON)
-        Q->>Q: save file by sha256 (same sha256 already stored → no fetch at all)
+        Q->>Q: save file by sha256
         Q->>LS: json_set(parts, '$.<part>.local_path', p) WHERE key AND rev (0 rows if rev moved)
         Q-->>UI: onReady(rows), the still replaces the placeholder / the part can play
     end
