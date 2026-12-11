@@ -12,7 +12,7 @@ describe('import-reaction-assets script', () => {
   beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), 'reaction-assets-')); });
   afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-  /** A Telegram-like source tree holding 2 of the 6 seeded reacts; like has no effect.json. */
+  /** A Telegram-like source tree holding 2 of the 26 seeded reacts; like has no effect.json. */
   async function source(): Promise<string> {
     const src = path.join(root, 'src');
     const like = { dir: '02_Thumbs_Up', jsons: ['hover', 'center', 'activate'] };
@@ -39,8 +39,8 @@ describe('import-reaction-assets script', () => {
     expect(result.stderr).not.toContain('heart/');
     // One line per seeded key.
     const lines = result.stdout.trim().split('\n');
-    expect(lines).toHaveLength(6);
-    for (const key of ['like', 'heart', 'haha', 'wow', 'sad', 'angry']) expect(lines.some((l) => l.startsWith(`${key}`))).toBe(true);
+    expect(lines).toHaveLength(26);
+    for (const key of ['like', 'heart', 'haha', 'wow', 'sad', 'angry', 'dislike', 'moon']) expect(lines.some((l) => l.startsWith(`${key} <-`))).toBe(true);
   });
 
   it('exits 1 when --src does not exist', () => {

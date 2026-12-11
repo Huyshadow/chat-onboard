@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
@@ -6,10 +6,15 @@ import { ReactionLottie } from './ReactionLottie';
 import { labelOf } from './react-totals';
 
 /**
- * The six seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
+ * The seeded reacts, drawn still (`idle.webp`, or the glyph when this build has no file): what the picker lists
  * until the device keeps a catalogue from the server. Nothing plays on arrival (spec step 8); the author sees one play when the pill is seen (spec 5.6).
  */
 export const FRAME_REACTS = SEEDED_REACTS;
+/** How many builtins the bar shows (the first by id); the chevron's panel lists every one. */
+export const BAR_REACTS = 6;
+/** The panel's grid columns; matches `grid-template-columns` of `.chat-frame-menu[data-wide]` in thread.css. */
+const PANEL_COLUMNS = 6;
+const seededLabel = new Map<string, string>(SEEDED_REACTS.map((r) => [r.key, r.label]));
 
 interface FrameReact { id: string; key: string; label: string; custom?: boolean }
 
@@ -27,7 +32,7 @@ function useFrameReacts(): { list: readonly FrameReact[]; byId: ReadonlyMap<stri
   return useMemo(() => {
     // "All" is the builtins (spec §6.5); my own custom reacts get their own tab, someone else's are drawn, never offered.
     const builtins = stored?.filter((r) => r.ownerId === null && !r.deleted) ?? [];
-    const list = builtins.length ? builtins.map((r) => ({ id: r.id, key: r.key, label: labelOf(r.key) })) : FRAME_REACTS;
+    const list = builtins.length ? builtins.map((r) => ({ id: r.id, key: r.key, label: seededLabel.get(r.key) ?? labelOf(r.key) })) : FRAME_REACTS;
     return { list, byId: new Map(list.map((r) => [r.id, r])) };
   }, [stored]);
 }
@@ -92,12 +97,12 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   const custom = useContext(CustomReacts);
   const mineList = useMyReacts(custom?.me ?? null);
   const [tab, setTab] = useState<'all' | 'mine'>('all');
-  // The bar (six reacts and a chevron) is the way in; the chevron opens the full panel (header, grid, tabs). My reacts only exist there.
+  // The bar (the first BAR_REACTS and a chevron) is the way in; the chevron opens the full panel (header, grid of every builtin, tabs). My reacts only exist there.
   const [expanded, setExpanded] = useState(false);
   // "Manage…": the Replace and Delete badges stay on every tile instead of showing on hover alone.
   const [manage, setManage] = useState(false);
   const wide = !!custom && (expanded || tab === 'mine');
-  const list = tab === 'mine' ? mineList : builtins;
+  const list = tab === 'mine' ? mineList : wide ? builtins : builtins.slice(0, BAR_REACTS);
   const endIntro = (id: string) => setIntro((s) => {
     if (!s.has(id)) return s;
     const next = new Set(s);
@@ -235,8 +240,10 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
               </span>
             </span>
           )}
-          {list.map((r) => (
-            <span key={r.id} className="chat-frame-cell" data-label={r.label}>
+          {list.map((r, i) => (
+            // --i, --col and --row time each react's pop-in: along the bar as it unrolls, diagonally down the panel's grid (thread.css).
+            <span key={r.id} className="chat-frame-cell" data-label={r.label}
+              style={{ '--i': i, '--col': i % PANEL_COLUMNS, '--row': Math.floor(i / PANEL_COLUMNS) } as CSSProperties}>
               <button type="button" role="menuitem" aria-label={r.label}
                 data-playing={playing === r.id || undefined}
                 data-holding={holding === r.id || undefined}

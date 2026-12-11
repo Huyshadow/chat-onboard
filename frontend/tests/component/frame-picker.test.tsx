@@ -4,7 +4,7 @@ import type { ChatViewMessage, ChatViewReacts, ChatViewSnapshot } from '../../sr
 import type { PlayHandle, PlayRequest, PlayResult, ReactionRenderer } from '../../src/renderer/lib/reaction-anim/core/renderer';
 import { ReactionRendererContext } from '../../src/renderer/features/chat/presentation/reactions/renderer-context';
 import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
-import { FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
+import { BAR_REACTS, FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
@@ -82,7 +82,7 @@ describe('react picker on a message', () => {
     const { tap } = renderThread([message()]);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
     const menu = screen.getByRole('menu', { name: 'Pick a reaction' });
-    expect(within(menu).getAllByRole('menuitem')).toHaveLength(FRAME_REACTS.length);
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(BAR_REACTS);
     const heart = within(menu).getByRole('menuitem', { name: FRAME_REACTS[1]!.label });
     fireEvent.click(heart);
     fireEvent.click(heart);
@@ -130,6 +130,17 @@ describe('react picker on a message', () => {
     expect(screen.getByRole('menuitem', { name: 'Remove my reactions' }).textContent).toBe('Remove my reactions');
   });
 
+  it('the bar shows the first six builtins; the panel lists every one, and a pick there is one tap', () => {
+    const { tap } = renderThread([message()]);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.getAttribute('aria-label'))).toEqual(FRAME_REACTS.slice(0, BAR_REACTS).map((r) => r.label));
+    expect(screen.queryByRole('menuitem', { name: 'Whale' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.getAttribute('aria-label'))).toEqual(FRAME_REACTS.map((r) => r.label));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Whale' }));
+    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'whale', op: 'add' });
+  });
+
   it('offers "Remove my reactions" only when I have some, and sends a clear', () => {
     renderThread([message({ reacts: reacts([{ userId: 'bob', reactKey: 'heart', count: 2 }]) })]);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
@@ -143,14 +154,14 @@ describe('react picker on a message', () => {
   });
 
   it('lists the stored catalogue once the device keeps one; a key without a glyph is a neutral frame', () => {
-    const CLAP = '00000000-0000-7000-8000-000000000009';
+    const NUDGE = '00000000-0000-7000-8000-000000000099';
     const builtin = (id: string, key: string) => ({ id, key, name: key, ownerId: null, rev: 1, deleted: false, stillMediaId: null });
-    const { tap } = renderThread([message()], [builtin(HEART, 'heart'), builtin(CLAP, 'clap')]);
+    const { tap } = renderThread([message()], [builtin(HEART, 'heart'), builtin(NUDGE, 'nudge')]);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
     const items = within(screen.getByRole('menu', { name: 'Pick a reaction' })).getAllByRole('menuitem');
-    expect(items.map((i) => [i.getAttribute('aria-label'), i.textContent])).toEqual([['Heart', '❤️'], ['Clap', '◻️']]);
+    expect(items.map((i) => [i.getAttribute('aria-label'), i.textContent])).toEqual([['Heart', '❤️'], ['Nudge', '◻️']]);
     fireEvent.click(items[1]!);
-    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'clap', op: 'add' });
+    expect(tap).toHaveBeenCalledWith(TARGET, { reactKey: 'nudge', op: 'add' });
   });
 
   it('the like button shows my most tapped react once I have one (Zalo PC)', () => {
@@ -337,8 +348,9 @@ describe('react icons (static idle.webp, glyph fallback)', () => {
     expect([...chip.querySelectorAll('[data-react-key]')].map((i) => i.getAttribute('data-react-key'))).toEqual(['heart', 'haha']);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
     const items = within(screen.getByRole('menu', { name: 'Pick a reaction' })).getAllByRole('menuitem');
-    expect(items.map((i) => i.textContent)).toEqual(FRAME_REACTS.map((r) => r.glyph));
-    expect(items.map((i) => i.querySelector('[data-react-key]')?.getAttribute('data-react-key'))).toEqual(FRAME_REACTS.map((r) => r.key));
+    const bar = FRAME_REACTS.slice(0, BAR_REACTS);
+    expect(items.map((i) => i.textContent)).toEqual(bar.map((r) => r.glyph));
+    expect(items.map((i) => i.querySelector('[data-react-key]')?.getAttribute('data-react-key'))).toEqual(bar.map((r) => r.key));
     expect(document.querySelector('img')).toBeNull();
   });
 

@@ -282,8 +282,8 @@ export function conversationTitleOf(r: ConversationRecord, members: MemberRecord
 }
 
 /**
- * The six seeded reacts (backend migrations, ids ...0001-0006): what the picker lists and the engine knows until the
- * device keeps a catalogue from the server.
+ * The seeded reacts (backend migrations 001: ids ...0001-0006, 007: ...0007-0026): what the picker lists and the engine
+ * knows until the device keeps a catalogue from the server. The first six are the picker's bar; the panel lists them all.
  */
 export const SEEDED_REACTS = [
   { id: '00000000-0000-7000-8000-000000000001', key: 'like', label: 'Like', glyph: '👍' },
@@ -292,6 +292,26 @@ export const SEEDED_REACTS = [
   { id: '00000000-0000-7000-8000-000000000004', key: 'wow', label: 'Wow', glyph: '😮' },
   { id: '00000000-0000-7000-8000-000000000005', key: 'sad', label: 'Sad', glyph: '😢' },
   { id: '00000000-0000-7000-8000-000000000006', key: 'angry', label: 'Angry', glyph: '😠' },
+  { id: '00000000-0000-7000-8000-000000000007', key: 'dislike', label: 'Dislike', glyph: '👎' },
+  { id: '00000000-0000-7000-8000-000000000008', key: 'fire', label: 'Fire', glyph: '🔥' },
+  { id: '00000000-0000-7000-8000-000000000009', key: 'adore', label: 'Adore', glyph: '🥰' },
+  { id: '00000000-0000-7000-8000-000000000010', key: 'clap', label: 'Clap', glyph: '👏' },
+  { id: '00000000-0000-7000-8000-000000000011', key: 'thinking', label: 'Thinking', glyph: '🤔' },
+  { id: '00000000-0000-7000-8000-000000000012', key: 'mindblown', label: 'Mind blown', glyph: '🤯' },
+  { id: '00000000-0000-7000-8000-000000000013', key: 'scream', label: 'Scream', glyph: '😱' },
+  { id: '00000000-0000-7000-8000-000000000014', key: 'party', label: 'Party', glyph: '🎉' },
+  { id: '00000000-0000-7000-8000-000000000015', key: 'vomit', label: 'Vomit', glyph: '🤮' },
+  { id: '00000000-0000-7000-8000-000000000016', key: 'poo', label: 'Poo', glyph: '💩' },
+  { id: '00000000-0000-7000-8000-000000000017', key: 'pray', label: 'Pray', glyph: '🙏' },
+  { id: '00000000-0000-7000-8000-000000000018', key: 'ok', label: 'OK', glyph: '👌' },
+  { id: '00000000-0000-7000-8000-000000000019', key: 'peace', label: 'Peace', glyph: '🕊️' },
+  { id: '00000000-0000-7000-8000-000000000020', key: 'clown', label: 'Clown', glyph: '🤡' },
+  { id: '00000000-0000-7000-8000-000000000021', key: 'yawn', label: 'Yawn', glyph: '🥱' },
+  { id: '00000000-0000-7000-8000-000000000022', key: 'woozy', label: 'Woozy', glyph: '🥴' },
+  { id: '00000000-0000-7000-8000-000000000023', key: 'loveeyes', label: 'Love eyes', glyph: '😍' },
+  { id: '00000000-0000-7000-8000-000000000024', key: 'whale', label: 'Whale', glyph: '🐳' },
+  { id: '00000000-0000-7000-8000-000000000025', key: 'heartfire', label: 'Heart on fire', glyph: '❤️‍🔥' },
+  { id: '00000000-0000-7000-8000-000000000026', key: 'moon', label: 'Moon', glyph: '🌚' },
 ] as const;
 
 /**
