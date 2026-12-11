@@ -11,7 +11,7 @@ import { createReceiveBudget } from '../../src/renderer/lib/reaction-anim/core/r
 import { ScrollGateContext, StartPacerContext, createScrollGate, createStartPacer, type ScrollGate, type StartPacer } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
-import { RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
+import { RECEIVE_PLAY_MAX_MS, RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
@@ -269,8 +269,10 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       const { renderer, budget, seen } = mountFlood();
+      // The taps waited off screen most of their TTL; the plays started when seen stay well inside RECEIVE_PLAY_MAX_MS.
+      act(() => { vi.advanceTimersByTime(RECEIVE_PLAY_TTL_MS - 1_000); });
       showPill(1);
-      act(() => { vi.advanceTimersByTime(RECEIVE_PLAY_TTL_MS + 1); });
+      act(() => { vi.advanceTimersByTime(1_001); });
       await act(async () => renderer.plays[0]!.finish('ended'));
       expect(renderer.plays).toHaveLength(2);
       expect(seen.mock.calls.map((c) => c[0])).toEqual([11, 12, 13]);
@@ -387,6 +389,36 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     expect(budget.stats().active.small).toBe(1);
     view.unmount();
     expect(budget.stats().active.small).toBe(0);
+  });
+
+  it('a received play that never ends (a hung worker) is stopped after RECEIVE_PLAY_MAX_MS and gives its slot back', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const budget = createReceiveBudget({ small: 1, big: 1 });
+      const renderer = new FakeRenderer();
+      const page = (r: ChatViewReacts) => (
+        <ReceiveBudgetContext.Provider value={budget}>
+          <ReactionRendererContext.Provider value={renderer}>
+            <ReactChip reacts={r} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
+          </ReactionRendererContext.Provider>
+        </ReceiveBudgetContext.Provider>
+      );
+      const view = renderWithReactions(page(reacts({ reactKey: 'heart', rev: 7, at: Date.now() })));
+      showPill(1);
+      expect(renderer.plays).toHaveLength(1);
+      // The play's done never resolves, as when its worker stops answering without an error.
+      act(() => { vi.advanceTimersByTime(RECEIVE_PLAY_MAX_MS - 1); });
+      expect(renderer.stopped).toBe(0);
+      expect(budget.stats().active.small).toBe(1);
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(renderer.stopped).toBe(1);
+      expect(budget.stats().active.small).toBe(0);
+      // The pill is not stuck: its next tap plays.
+      view.rerender(page(reacts({ reactKey: 'heart', rev: 8, at: Date.now() })));
+      expect(renderer.plays).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

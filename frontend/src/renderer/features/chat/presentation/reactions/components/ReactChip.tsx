@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { RECEIVE_PLAY_TTL_MS } from '@shared/limits';
+import { RECEIVE_PLAY_MAX_MS, RECEIVE_PLAY_TTL_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
 import { capCount } from '@renderer/features/chat/presentation/shared/model';
 import { usePillSeen } from '../usePillSeen';
@@ -41,7 +41,8 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * to REACTION_RECEIVE_COOLDOWN_MS (2 s) when they are busy or the page's share is nearly full (receive-rules.ts, step 18).
  * Scroll rules (receive-rules.ts): no play starts while the thread scrolls fast (9b), the pill must stay half seen a moment
  * first (9c), the pills that may play start one at a time, REACTION_START_STAGGER_MS apart (stagger), and a play whose pill
- * has left the screen stops (19).
+ * has left the screen stops (19). A received play still running after RECEIVE_PLAY_MAX_MS is stopped the same way: its renderer
+ * never answered (a worker that hangs without an error), and the pill would hold its slot and play nothing more.
  * REACTION_RECEIVE_PLAY=restart is the old behavior (a newer revision stops the play and starts at once); REACTION_RECEIVE_LIMIT=0 lifts the share;
  * REACTION_SCROLL_RULES=0 and REACTION_ADAPTIVE_REST=0 are the rules before 9b/9c/19 and the load-based rest.
  */
@@ -180,6 +181,13 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     const t = setTimeout(done, Math.max(0, offSince + offscreenStopMs - Date.now()));
     return () => clearTimeout(t);
   }, [scrollRules, running, offSince, offscreenStopMs, done]);
+  // A play whose done never resolves: stopped like 19, so its slot goes back and the pill plays its next tap.
+  const nonce = play?.nonce ?? null;
+  useEffect(() => {
+    if (nonce === null) return;
+    const t = setTimeout(done, RECEIVE_PLAY_MAX_MS);
+    return () => clearTimeout(t);
+  }, [nonce, done]);
   return { play, done };
 }
 
