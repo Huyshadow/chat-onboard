@@ -42,6 +42,11 @@ export interface ReactsApi {
    * (a PNG, at most MAX_REACT_STILL_FETCH) so a broken file stays a placeholder instead of a broken image.
    */
   still(react: CatalogueReact): Promise<string>;
+  /**
+   * GET /media/<mediaId>: one part's bytes, read up to `min(maxBytes, 10 MB)`. A longer body rejects (unavailable), a 4xx
+   * rejects with its kind; the caller checks the bytes against the catalogue (`checkPart`) and logs the reason.
+   */
+  part(mediaId: string, maxBytes: number): Promise<Uint8Array>;
 }
 
 /** The most stored other-owner keys one sync asks about (the server's cap is 500). */

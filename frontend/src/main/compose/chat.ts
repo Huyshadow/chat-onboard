@@ -3,7 +3,7 @@ import { copyFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, type BrowserWindow, MessageChannelMain, powerMonitor, protocol, safeStorage, webContents } from 'electron';
-import { chatAttach, chatConversationTitles, chatPresence, chatCreateConversation, chatLogin, chatLogout, chatOpenPort, chatSearchUsers, chatTryAgain, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
+import { chatAttach, chatConversationTitles, chatPresence, chatReactPartText, chatCreateConversation, chatLogin, chatLogout, chatOpenPort, chatSearchUsers, chatTryAgain, chatResetData, chatSaveAttachment, chatStatus } from '@shared/ipc/channels/chat';
 import { chatChanged, chatReactEvent, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress } from '@shared/ipc/events';
 import type { Logger } from '@platform/logger';
 import { createAuthClient } from '@chat/adapters/auth/auth-client';
@@ -21,6 +21,8 @@ import { spawnDbWorker } from '../adapters/db/spawn-db';
 import { createPortBroker } from '../adapters/ports/port-broker';
 import { spawnChatWorker } from '../adapters/chat/spawn-chat';
 import { chatDirFor, makeChatHandlers } from '../adapters/ipc/handlers/chat';
+import { makeReactPartTextHandler } from '../adapters/ipc/handlers/react-parts';
+import { readReactPart, reactPartsDir } from '@chat/adapters/media/desktop-react-parts';
 import { registerMediaProtocol } from '../adapters/media/media-protocol';
 import { markAsDownloaded } from '../adapters/security/quarantine';
 import type { SettingsService } from '../adapters/settings/settings-service';
@@ -96,7 +98,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
       return saved ? { chatDir: chatDirFor(userDataDir, saved), user: saved.user, device: saved.device } : null;
     },
   });
-  registerMediaProtocol({ protocol, resolve: media.resolve, resolveReactStill: media.resolveReactStill, log });
+  registerMediaProtocol({ protocol, resolve: media.resolve, resolveReactStill: media.resolveReactStill, resolveReactPart: (sha256) => readReactPart(reactPartsDir(userDataDir), sha256), log });
   // A window that closed leaves the tracker, so the broker drops it the next time it looks.
   const ports = createPortBroker({
     hosts: { chat: host, db },
@@ -148,6 +150,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
       [chatCreateConversation.name]: chat.createConversation,
       [chatConversationTitles.name]: chat.conversationTitles,
       [chatPresence.name]: chat.presence,
+      [chatReactPartText.name]: makeReactPartTextHandler(reactPartsDir(userDataDir)),
       [chatAttach.name]: chat.attach,
       [chatSaveAttachment.name]: chat.saveAttachment,
       [chatOpenPort.name]: chat.openPort,

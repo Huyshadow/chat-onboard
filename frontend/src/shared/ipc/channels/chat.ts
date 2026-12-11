@@ -202,6 +202,19 @@ export const chatConversationTitles = defineChannel({
   log: [],
 });
 
+/**
+ * A saved Lottie part's JSON (react asset sync). `media:` bytes are not script-readable, so the page asks main, which reads
+ * only `userData/reacts/<sha256>`: the request is the part's `r/<sha256>` path and nothing else.
+ */
+export const chatReactPartText = defineChannel({
+  name: CHANNELS.chatReactPartText,
+  request: z.object({ localPath: z.string().regex(/^r\/[0-9a-f]{64}$/) }).strict(),
+  response: z.object({ text: z.string() }).strict(),
+  errors: ['E_NOT_FOUND'],
+  timeoutMs: 3_000,
+  log: [],
+});
+
 /** Which of these accounts are online. The account service only answers for people who share a conversation with the caller. */
 export const chatPresence = defineChannel({
   name: CHANNELS.chatPresence,
