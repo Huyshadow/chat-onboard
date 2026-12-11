@@ -1,4 +1,4 @@
-import type { AppliedReact, ConversationRecord, LogRow, MemberRecord, MessageReacts, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
+import type { AppliedReact, ConversationRecord, LogRow, MemberRecord, MessageReacts, ReactPartName, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
 import type { StoredReactRow } from '@shared/domain/react-state';
 
 /**
@@ -61,6 +61,8 @@ export interface ReactionCache {
   reactsRev(): Promise<number>;
   /** Records a downloaded still for `reactKey` at `rev`; false when the stored row moved on meanwhile. */
   setReactStill(reactKey: string, rev: number, staticPath: string): Promise<boolean>;
+  /** Records the saved file of one `part` of `reactKey` at `rev`; false when the stored row moved on (rev) or has no such part. */
+  setReactPart(reactKey: string, rev: number, part: ReactPartName, localPath: string): Promise<boolean>;
   /** My custom react uploads (ERD `react_uploads`), newest first. */
   reactUploads(): Promise<ReactUploadRecord[]>;
   saveReactUpload(row: ReactUploadRecord): Promise<void>;

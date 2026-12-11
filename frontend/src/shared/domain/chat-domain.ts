@@ -317,6 +317,22 @@ export const SEEDED_REACTS = [
   { id: '00000000-0000-7000-8000-000000000026', key: 'moon', label: 'Moon', glyph: '🌚' },
 ] as const;
 
+/** The files of a react version, by part (react asset sync): `idle` plays at rest, the rest are the picker / send / effect art. */
+export const REACT_PART_NAMES = ['idle', 'hover', 'center', 'around', 'effect', 'activate'] as const;
+export type ReactPartName = (typeof REACT_PART_NAMES)[number];
+
+/** One part as the server lists it: `mediaId` is GET /media/<id>; the bytes must match `sha256` and `bytes`. */
+export interface ReactPartRef {
+  mediaId: string;
+  sha256: string;
+  bytes: number;
+}
+
+/** A part on the device: the server's reference plus `localPath` once the bytes are saved (absent = not downloaded yet). */
+export interface ReactPart extends ReactPartRef {
+  localPath?: string;
+}
+
 /**
  * One react of the device's catalogue (v1 ERD `reacts`, spec §6.5), keyed by `reactKey`: `message_reacts.react_key`
  * joins it. Builtins have `ownerId` null; custom reacts are their owner's. `rev` is +1 on every replace (re-download);
@@ -336,6 +352,8 @@ export interface ReactRecord {
   staticPath: string | null;
   animationPath: string | null;
   sha256: string;
+  /** The files of this version by part; a part's `localPath` is kept across an upsert of the same rev and dropped when the rev moves. */
+  parts: Partial<Record<ReactPartName, ReactPart>>;
 }
 
 /** The catalogue row as the view shows it: a custom react's downloaded still (`media/<id>`) becomes its media id. */
