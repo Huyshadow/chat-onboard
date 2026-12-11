@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -152,8 +153,8 @@ func TestUpsertReactsUpdates(t *testing.T) {
 	got, _ := st.Reacts(ctx)
 	for _, g := range got {
 		if g.Key == a.Key {
-			a.ID = g.ID // the id of the first insert is kept
-			if g != a {
+			a.ID = g.ID                   // the id of the first insert is kept
+			if !reflect.DeepEqual(g, a) { // Asset holds a map now, so no ==
 				t.Fatalf("stored = %+v, want %+v", g, a)
 			}
 			return
