@@ -33,6 +33,24 @@
 4. **Bundled bar file vs server replace** — server sha256 differs from the bundled one: the bundled file is not drawn, the new one downloads (Task 8 test `server replace beats bundled`).
 5. **Offline first launch** — no catalogue row yet: bar 6 draw from bundle, other keys show the placeholder, nothing throws (Task 8 test `bundled before first sync`, Task 10 live).
 
+## Time estimate (11 Dec, rough, from past stacks)
+
+About 1 working day of agent time if smooth, up to 2 if live e2e is flaky. Split into two sessions: server (Tasks 1–4), then client (Tasks 5–10).
+
+| Task | Rough time |
+|---|---|
+| 1. Migration 008 | 30 min |
+| 2. Loader writes part media | 45 min |
+| 3. Catalogue parts + CanReadMedia | 30–45 min |
+| 4. Manifest + loader in dev/e2e (needs 008 approved for dev) | 45 min |
+| 5. Client parts storage | 1 h |
+| 6. Part check + part files | 1 h |
+| 7. Download queue | 1 h |
+| 8. Bundled bar reacts | 45 min |
+| 9. Renderer | 45 min |
+| 10. Live e2e + KR/storm | 1.5–3 h |
+| Whole-branch review + fixes | 1 h |
+
 ---
 
 ## File map
