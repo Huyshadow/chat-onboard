@@ -70,4 +70,14 @@ describe('web react part store', () => {
     await expect(parts.save(SHA, bytes)).rejects.toThrow('denied');
     expect(warn).toHaveBeenCalledWith('react.part_write_failed', expect.objectContaining({ sha256: SHA.slice(0, 12), bytes: bytes.byteLength }));
   });
+
+  it('emits react.part_write_failed to the observer with a stack_hash and no error text', async () => {
+    const events: { event: string; [k: string]: unknown }[] = [];
+    const idb = new IDBFactory();
+    idb.open = () => { throw new Error('denied'); };
+    const parts = createWebReactParts({ idb, urls: fakeUrls(), observe: { emit: (event, fields) => events.push({ event, ...fields }) } });
+    await expect(parts.save(SHA, bytes)).rejects.toThrow('denied');
+    expect(events).toEqual([{ event: 'react.part_write_failed', sha256: SHA.slice(0, 12), bytes: bytes.byteLength, stack_hash: expect.stringMatching(/^[0-9a-f]+$/) }]);
+    expect(JSON.stringify(events)).not.toContain('denied');
+  });
 });

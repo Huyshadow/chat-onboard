@@ -87,7 +87,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     ...(deps.createDifference && { createDifference: deps.createDifference }),
     ...(observe && { observe }),
     reactFiles: createDesktopReactFiles({ makeMedia, upload, hash, getToken }),
-    reactParts: (identity) => (identity.reactPartsDir ? createDesktopReactParts({ dir: identity.reactPartsDir, log: deps.log }) : null),
+    reactParts: (identity, observer) => (identity.reactPartsDir ? createDesktopReactParts({ dir: identity.reactPartsDir, log: deps.log, observe: observer }) : null),
     reactUploadsChanged: () => deps.post({ type: 'reactLibraryChanged' }),
     reactsChanged: () => deps.post({ type: 'reactLibraryChanged' }),
     attachments: {
