@@ -151,7 +151,7 @@ export const dalMessageReacts = dalChannel('dal:messageReacts', MessageAt, Messa
 export const dalMarkReactionPlayed = dalChannel('dal:markReactionPlayed',
   z.object({ convId: ConvId, seq: z.number().int().positive(), rev: Revision }).strict(), z.object({ saved: z.literal(true) }).strict());
 const AppliedReactWire = z
-  .object({ conv: ConvId, serverId: z.number().int().positive(), rev: Revision, added: z.array(z.string().min(1).max(64)).max(MAX_REACT_ROWS), mismatch: z.number().int().positive().optional() })
+  .object({ conv: ConvId, serverId: z.number().int().positive(), rev: Revision, added: z.array(z.string().min(1).max(64)).max(MAX_REACT_ROWS), mismatch: z.number().int().positive().optional(), cleared: z.literal(true).optional() })
   .strict() satisfies z.ZodType<DomainAppliedReact>;
 /**
  * One page of the react log (a chat's rows after its cursor): the rows of GET /reacts/log. `key` may be "": a clear-all that removed

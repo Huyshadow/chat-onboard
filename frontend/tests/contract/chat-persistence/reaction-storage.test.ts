@@ -382,14 +382,14 @@ describe.each([
     expect(await h.store.dueReactChats(1_800_000_000_000, 10)).toEqual([{ conv: 1, lastReactSyncAt: 1_700_000_000_000 }]);
   });
 
-  it('returns added emojis only when asked to play: a count others raised, nothing for a clear, my own tap or a seq already played', async () => {
+  it('returns added emojis only when asked to play: a count others raised, nothing for a clear (marked cleared), my own tap or a seq already played', async () => {
     const h = await setup();
     await h.append(1, [other(42)], 42);
     // Not asked to play (the first pull of a chat): nothing animates.
     expect(await h.store.applyReactLog(1, [add(1, 'tom', '👍')], 1)).toEqual([{ conv: 1, serverId: 42, rev: 1, added: [] }]);
     expect(await h.store.applyReactLog(1, [add(2, 'tom', '👍')], 2, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 2, added: ['👍'] }]);
     expect(await h.store.applyReactLog(1, [add(3, 'tom', '😂')], 3, { play: true })).toMatchObject([{ added: ['😂'] }]);
-    expect(await h.store.applyReactLog(1, [clear(4, 'tom', 2, '👍')], 4, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 4, added: [] }]);
+    expect(await h.store.applyReactLog(1, [clear(4, 'tom', 2, '👍')], 4, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 4, added: [], cleared: true }]);
     // My own tap draws itself: it never plays from the log.
     expect(await h.store.applyReactLog(1, [add(5, 'bob', '👍')], 5, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 5, added: [] }]);
     await h.store.markReactionPlayed(1, 42, 9);

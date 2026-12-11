@@ -42,6 +42,8 @@ export interface FoldResult {
   up: string[];
   /** Clears that asked for more than the rows held (clamped to 0): the log lost its older rows, or a client bug. */
   mismatches: number;
+  /** The newest row applied removed a tap (anyone's): an older add must not play after it. */
+  cleared?: true;
 }
 
 const byUserThenKeyRows = (a: StoredReactRow, b: StoredReactRow) =>
@@ -65,6 +67,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
   const before = new Map(total);
   let cur = rev;
   let mismatches = 0;
+  let cleared = false;
   const byOthers = new Set<string>();
   const ordered = [...rows].sort((a, b) => a.seq - b.seq);
   for (const r of ordered) {
@@ -73,6 +76,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
     if (r.key === '') continue;
     const had = total.get(r.key) ?? 0;
     if (r.op === 'add') {
+      cleared = false;
       total.set(r.key, had + 1);
       if (r.user !== me) byOthers.add(r.key);
       if (r.user === me) mine.set(r.key, (mine.get(r.key) ?? 0) + 1);
@@ -92,6 +96,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
     if (mine.has(r.key)) named += mine.get(r.key)!;
     for (const w of who.values()) if (w.reactKey === r.key) named += w.count;
     const take = ownTake + Math.min(r.amount - ownTake, Math.max(0, had - named));
+    if (take > 0) cleared = true;
     if (take < r.amount) mismatches += 1;
     if (ownTake < r.amount && take === r.amount) mismatches += 1;
     total.set(r.key, had - take);
@@ -115,7 +120,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
   }
   out.sort(byUserThenKeyRows);
   const up = [...byOthers].filter((key) => (total.get(key) ?? 0) > (before.get(key) ?? 0)).sort();
-  return { rows: out, rev: cur, up, mismatches };
+  return { rows: out, rev: cur, up, mismatches, ...(cleared && { cleared: true as const }) };
 }
 
 /**

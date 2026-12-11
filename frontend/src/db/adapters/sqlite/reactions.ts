@@ -95,7 +95,7 @@ export function createReactLogWriter(db: DatabaseSync, me: string) {
       setRev.run(fold.rev, convId, msg);
       // R5/R6: only an emoji others raised, and only above the seq already played, may play; a clear adds nothing.
       const added = opts.play && fold.rev > row.reaction_played_rev ? fold.up : [];
-      applied.push({ conv: convId, serverId: msg, rev: fold.rev, added, ...(fold.mismatches > 0 && { mismatch: fold.mismatches }) });
+      applied.push({ conv: convId, serverId: msg, rev: fold.rev, added, ...(fold.mismatches > 0 && { mismatch: fold.mismatches }), ...(fold.cleared && { cleared: true as const }) });
     }
     return applied;
   };

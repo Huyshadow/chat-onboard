@@ -58,7 +58,7 @@ export function writeReactLog(
         messages.put({ ...fresh(row), reactionRev: fold.rev, reactionPlayedRev: row.reactionPlayedRev ?? 0 } satisfies MessageRow);
         // R5/R6: only an emoji others raised, and only above the seq already played, may play; a clear adds nothing.
         const added = play && fold.rev > (row.reactionPlayedRev ?? 0) ? fold.up : [];
-        applied.push({ conv: convId, serverId: msg, rev: fold.rev, added, ...(fold.mismatches > 0 && { mismatch: fold.mismatches }) });
+        applied.push({ conv: convId, serverId: msg, rev: fold.rev, added, ...(fold.mismatches > 0 && { mismatch: fold.mismatches }), ...(fold.cleared && { cleared: true as const }) });
         // A recalled message never counts for the chat list's line.
         if (row.sender === me && !row.recalled) followFold(tx, keyRange, me, convId, msg, record, () => run(i + 1));
         else run(i + 1);
