@@ -250,7 +250,16 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   const bump = useCountBump(total);
   // My own tap's play first; otherwise the receiver's play of another member's tap. My tap ends a received play on this pill
   // (it is never drawn, so its slot would be held and a newer received tap would wait on it).
-  const mine = flash && flash.nonce !== ended ? flash : null;
+  const asked = flash && flash.nonce !== ended ? flash : null;
+  // A small tap on an emoji the pill counts but does not show (past its CHIP_ICONS icons) has no icon to play on: it is over at once,
+  // else it would never end and would cut off every received play on this pill. Not counted yet (my first tap on its way): it waits.
+  const offPill = asked?.size === 'small' && totals.some((t) => t.key === asked.reactKey)
+    && !totals.slice(0, CHIP_ICONS).some((t) => t.key === asked.reactKey);
+  const mine = offPill ? null : asked;
+  const offPillNonce = offPill ? asked.nonce : null;
+  useEffect(() => {
+    if (offPillNonce !== null) setEnded(offPillNonce);
+  }, [offPillNonce]);
   const shadowed = mine !== null && playing.play !== null;
   const endReceived = playing.done;
   useEffect(() => {
