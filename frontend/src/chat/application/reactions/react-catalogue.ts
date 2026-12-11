@@ -1,4 +1,5 @@
 import type { ReactPart, ReactPartName, ReactPartRef, ReactRecord } from '@shared/domain/chat-domain';
+import { noopObserver, type ReactObserver } from '@shared/observe/event';
 import { createPartQueue, type PartQueue, type PartQueueDeps } from './part-queue';
 import type { ReactionCache } from './reaction-cache';
 
@@ -60,6 +61,8 @@ export interface ReactCatalogueDeps {
    */
   parts?: Omit<PartQueueDeps, 'store' | 'log' | 'onSaved'>;
   log: PartQueueDeps['log'];
+  /** `react.*` events for the collector (the log lines stay); default: `noopObserver`. */
+  observe?: ReactObserver;
 }
 
 export interface ReactCatalogue {
@@ -88,6 +91,7 @@ export const recordOf = (r: CatalogueReact): ReactRecord => ({
 });
 
 export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
+  const observe = deps.observe ?? noopObserver;
   const listeners = new Set<(rows: ReactRecord[]) => void>();
   let known = new Map<string, ReactRecord>();
   let list: ReactRecord[] = [];
@@ -125,7 +129,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     });
   };
   const queue: PartQueue | null = deps.parts
-    ? createPartQueue({ ...deps.parts, store: deps.store, log: deps.log, onSaved: partSaved })
+    ? createPartQueue({ ...deps.parts, store: deps.store, log: deps.log, observe, onSaved: partSaved })
     : null;
 
   const missing = (r: ReactRecord) => (Object.entries(r.parts) as [ReactPartName, ReactPart][]).filter(([, p]) => p.localPath === undefined);
@@ -183,6 +187,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       const fields = { since_rev: since, rev: page.rev, reacts: page.reacts.length, queued, ms: Date.now() - started };
       if (queued > 0) deps.log.info('react.catalog_synced', fields);
       else deps.log.debug('react.catalog_synced', fields);
+      observe.emit('react.catalog_synced', fields);
     },
 
     need(reactKey) {

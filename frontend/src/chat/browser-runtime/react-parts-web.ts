@@ -1,10 +1,14 @@
 import type { Logger } from '@platform/logger';
 import type { ReactPartFiles } from '@chat/application/reactions/react-part-files';
+import { errorFields } from '@shared/observe/counts-hash';
+import { noopObserver, type ReactObserver } from '@shared/observe/event';
 import { MAX_REACT_PART_BYTES, reactPartLocalPath, reactPartSha } from '@shared/react-part-path';
 
 // The web side of the react part files (react asset sync): IndexedDB store `reactParts`, keyed by sha256. It is its own
 // small database, not a store of the chat one: raising CHAT_DB_VERSION wipes the browser's chat on upgrade, and parts
 // are a cache the server can always give again.
+
+const PART_WRITE_ERROR = { type: 'part_write_failed', component: 'react-parts', retryable: true };
 
 export const REACT_PARTS_DB = 'chat-react-parts';
 export const REACT_PARTS_DB_VERSION = 1;
@@ -14,6 +18,8 @@ export interface WebReactPartsDeps {
   idb: IDBFactory;
   urls?: Pick<typeof URL, 'createObjectURL'>;
   log?: Pick<Logger, 'warn'>;
+  /** `react.part_write_failed` for the collector too (the error as `stack_hash`, never its text). */
+  observe?: ReactObserver;
 }
 
 const PNG = [0x89, 0x50, 0x4e, 0x47];
@@ -24,7 +30,7 @@ const request = <T>(r: IDBRequest<T>): Promise<T> => new Promise((resolve, rejec
   r.onerror = () => reject(r.error);
 });
 
-export function createWebReactParts({ idb, urls = URL, log }: WebReactPartsDeps): ReactPartFiles {
+export function createWebReactParts({ idb, urls = URL, log, observe = noopObserver }: WebReactPartsDeps): ReactPartFiles {
   let opened: Promise<IDBDatabase> | null = null;
   // One object URL per sha256 for the life of the page (a pill draws it many times); `has` / `save` make it.
   const made = new Map<string, string>();
@@ -89,6 +95,7 @@ export function createWebReactParts({ idb, urls = URL, log }: WebReactPartsDeps)
         await done;
       } catch (err) {
         log?.warn('react.part_write_failed', { sha256: sha256.slice(0, 12), bytes: bytes.byteLength, err });
+        observe.emit('react.part_write_failed', { sha256: sha256.slice(0, 12), bytes: bytes.byteLength, stack_hash: errorFields(err, PART_WRITE_ERROR).stack_hash });
         throw err;
       }
       urlFor(sha256, blob);

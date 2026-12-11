@@ -1,4 +1,5 @@
 import type { ReactPartName, ReactPartRef } from '@shared/domain/chat-domain';
+import { noopObserver, type ReactObserver } from '@shared/observe/event';
 import { MAX_REACT_PART_BYTES, reactPartLocalPath } from '@shared/react-part-path';
 import { checkPart } from './part-check';
 import type { ReactPartFiles } from './react-part-files';
@@ -26,6 +27,8 @@ export interface PartQueueDeps {
   /** `cb` is called each time the connection comes back; returns the unsubscribe. */
   onOnline(cb: () => void): () => void;
   log: PartQueueLog;
+  /** Where the same events go for the collector / live page / Loki (the log line carries the level; the event does not). Default: `noopObserver`. */
+  observe?: ReactObserver;
   /** Downloads at once (default 3). */
   concurrency?: number;
   /** The wait before retry number `attempt` (1-based; default 1 s * 2^(attempt - 1), at most 60 s). */
@@ -76,6 +79,12 @@ function failureOf(err: unknown): { status: number | null; retryable: boolean } 
 }
 
 export function createPartQueue(deps: PartQueueDeps): PartQueue {
+  const observe = deps.observe ?? noopObserver;
+  /** One event: a log line at `level` and the same name and fields to the observer. */
+  const emit = (level: 'debug' | 'info' | 'warn', event: string, fields: Record<string, unknown>): void => {
+    deps.log[level](event, fields);
+    observe.emit(event, fields);
+  };
   const concurrency = Math.max(1, deps.concurrency ?? DEFAULT_PART_CONCURRENCY);
   const backoff = deps.backoffMs ?? defaultBackoffMs;
   const jobs = new Map<string, Job>();
@@ -121,14 +130,14 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     if (!deps.online()) {
       if (!paused && pending() > 0) {
         paused = true;
-        deps.log.info('react.queue_paused', { pending: pending() });
+        emit('info', 'react.queue_paused', { pending: pending() });
       }
       notify();
       return;
     }
     if (paused) {
       paused = false;
-      deps.log.info('react.queue_resumed', { pending: pending() });
+      emit('info', 'react.queue_resumed', { pending: pending() });
     }
     while (running < concurrency) {
       const next = ready().sort(before)[0];
@@ -156,7 +165,7 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
       const verdict = checkPart(part, ref, body);
       if (verdict !== 'ok') {
         const reason = verdict === 'too_big' ? 'size' : verdict;
-        deps.log.warn('react.part_rejected', { ...ids(job), reason, bytes: body.byteLength });
+        emit('warn', 'react.part_rejected', { ...ids(job), reason, bytes: body.byteLength });
         throw new Rejected(reason);
       }
       bytes = body.byteLength;
@@ -166,10 +175,10 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     if (stopped) return;
     if (!recorded) {
       // The react moved to a newer rev (or is gone) while this was downloading: the file is kept (a later rev may reuse it), the row is not touched.
-      deps.log.debug('react.part_stale', { key: reactKey, rev, part });
+      emit('debug', 'react.part_stale', { key: reactKey, rev, part });
       return;
     }
-    deps.log.debug('react.part_saved', { ...ids(job), bytes, ms: Date.now() - started, skipped_get: skippedGet });
+    emit('debug', 'react.part_saved', { ...ids(job), bytes, ms: Date.now() - started, skipped_get: skippedGet });
     deps.onSaved(reactKey);
   }
 
@@ -200,8 +209,8 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
       const retryMs = retries ? backoff(job.attempts) : null;
       const fields = { ...ids(job), status, attempt: job.attempts, retry_ms: retryMs };
       // First tries are routine (a flaky link); a part that keeps failing is worth a warning.
-      if (job.attempts > 3) deps.log.warn('react.part_failed', fields);
-      else deps.log.info('react.part_failed', fields);
+      if (job.attempts > 3) emit('warn', 'react.part_failed', fields);
+      else emit('info', 'react.part_failed', fields);
     }
     if (retries) {
       job.state = 'waiting';

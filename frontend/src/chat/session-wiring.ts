@@ -17,7 +17,7 @@ import { createCustomReactClient, createReactsClient, ReactsError, type ReactsAp
 import { createReactLogClient } from './adapters/server/react-log-api';
 import { createReactPuller, type ReactLogPort, type ReactPuller } from './application/reactions/react-pull';
 import { createReactSyncSchedule, type ReactSyncSchedule } from './application/reactions/react-sync-schedule';
-import { createReactObserver, noopObserver, type ObserveSwitch } from './application/reactions/react-observe';
+import { createReactObserver, noopObserver, type ObserveSwitch, type ReactObserver } from './application/reactions/react-observe';
 import { createReceiveProbe } from './application/observe/receive-observe';
 import { createDalProbe, observeApply } from './application/observe/dal-observe';
 import { createHttpSink, type HttpSink, type HttpSinkOptions } from '@shared/observe/sink';
@@ -110,7 +110,7 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
    * Where this identity keeps the downloaded react parts (by sha256): desktop files, web IndexedDB. Absent (or null): the
    * catalogue is stored but no part is downloaded.
    */
-  reactParts?(identity: SessionIdentity): ReactPartFiles | null;
+  reactParts?(identity: SessionIdentity, observe: ReactObserver): ReactPartFiles | null;
   /** My react uploads changed (newest first). */
   reactUploadsChanged?(rows: ReactUploadRecord[]): void;
   /** The react catalogue was saved from the server's answer: the whole stored catalogue, for the picker. */
@@ -238,9 +238,12 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       if (!reactsApi) throw new ReactsError('unavailable', null);
       return reactsApi;
     };
+    // The events also go to the collector (HTTP, batched, never throws); the sink is built only when observing is on.
+    const observeSink = deps.observe ? (deps.createObserveSink ?? createHttpSink)({ ...(deps.observe.url && { url: deps.observe.url }), warn: (event, fields) => deps.log.warn(event, fields), onRefused: (info) => observer.emit('observe.refused', info) }) : null;
+    const observer = deps.observe ? createReactObserver({ log: deps.log, user: () => user, device, runId: deps.observe.runId, ...(observeSink && { sink: (e) => observeSink.push(e) }) }) : noopObserver;
     // The part downloads wait for a connection that has the reacts client (HELLO_OK named the HTTP base) and resume when one comes.
     const onlineListeners = new Set<() => void>();
-    const reactPartFiles = deps.reactParts?.(identity) ?? null;
+    const reactPartFiles = deps.reactParts?.(identity, observer) ?? null;
     const catalogue = createReactCatalogue({
       user,
       api: { list: (since, keys) => reactsNow().list(since, keys), byKey: (key) => reactsNow().byKey(key) },
@@ -257,6 +260,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         },
       }),
       log: deps.log,
+      observe: observer,
     });
     const offline = () => new ReactsError('unavailable', null);
     const files = deps.reactFiles;
@@ -325,9 +329,6 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       }
       deps.post({ type: 'reactEvent', event });
     };
-    // The events also go to the collector (HTTP, batched, never throws); the sink is built only when observing is on.
-    const observeSink = deps.observe ? (deps.createObserveSink ?? createHttpSink)({ ...(deps.observe.url && { url: deps.observe.url }), warn: (event, fields) => deps.log.warn(event, fields), onRefused: (info) => observer.emit('observe.refused', info) }) : null;
-    const observer = deps.observe ? createReactObserver({ log: deps.log, user: () => user, device, runId: deps.observe.runId, ...(observeSink && { sink: (e) => observeSink.push(e) }) }) : noopObserver;
     // ui.recv rows and receive_p95: a message another member sent, as it arrives.
     const receiveProbe = deps.observe ? createReceiveProbe({ observe: observer, me: () => user, now: () => Date.now(), setTimer: schedule }) : null;
     // The DAL writer queue's depth (`perf.sample.dal_q`, once a second) and each applied page (`apply.batch`); harness only.

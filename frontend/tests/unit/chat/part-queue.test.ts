@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPartQueue, defaultBackoffMs, type PartQueueDeps } from '../../../src/chat/application/reactions/part-queue';
 import type { ReactPartName, ReactPartRef } from '../../../src/shared/domain/chat-domain';
+import { noopObserver, type ReactObserver } from '../../../src/shared/observe/event';
 
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const text = (s: string) => new TextEncoder().encode(s);
@@ -25,6 +26,8 @@ function setup(over: Partial<PartQueueDeps> & { bodies?: Map<string, Uint8Array>
     info: (event, f) => lines.push({ level: 'info', event, ...f }),
     warn: (event, f) => lines.push({ level: 'warn', event, ...f }),
   };
+  const seen: { event: string; [k: string]: unknown }[] = [];
+  const observe: ReactObserver = { emit: (event, fields) => seen.push({ event, ...fields }) };
   const bodies = over.bodies ?? new Map<string, Uint8Array>();
   const started: string[] = [];
   const release = new Map<string, () => void>();
@@ -61,15 +64,17 @@ function setup(over: Partial<PartQueueDeps> & { bodies?: Map<string, Uint8Array>
     online: () => online,
     onOnline: (cb) => { onlineCbs.add(cb); return () => onlineCbs.delete(cb); },
     log,
+    observe,
     onSaved: (k) => saved.push(k),
     ...over,
   });
   return {
-    queue, lines, bodies, fetchPart, started, release, files, disk, setReactPart, saved,
+    queue, lines, seen, bodies, fetchPart, started, release, files, disk, setReactPart, saved,
     peak: () => peak,
     setOnline(v: boolean) { online = v; },
     fireOnline() { for (const cb of [...onlineCbs]) cb(); },
     events: (name: string) => lines.filter((l) => l.event === name),
+    observed: (name: string) => seen.filter((l) => l.event === name),
   };
 }
 
@@ -339,5 +344,86 @@ describe('part queue', () => {
     t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
     await flush();
     expect(t.fetchPart).toHaveBeenCalledTimes(1);
+  });
+
+  // Every event also reaches the observer (Loki's `event` label, the live page) with the log line's fields, minus the level.
+  describe('observer', () => {
+    const fieldsOf = (e: { level: string; event: string; [k: string]: unknown }) => { const { level: _l, ...rest } = e; return rest; };
+
+    it('react.part_saved', async () => {
+      const t = setup();
+      const p = part(1);
+      t.bodies.set('m1', p.body);
+      t.queue.enqueue('like', 3, 'idle', p.ref, 'high');
+      await t.queue.settled();
+      expect(t.observed('react.part_saved')).toEqual([expect.objectContaining({ key: 'like', rev: 3, part: 'idle', media_id: 'm1', sha256: p.ref.sha256.slice(0, 12), bytes: p.body.byteLength, skipped_get: false, ms: expect.any(Number) })]);
+      expect(t.observed('react.part_saved')[0]).not.toHaveProperty('level');
+    });
+
+    it('react.part_rejected', async () => {
+      const t = setup();
+      const p = part(1);
+      const wrong = p.body.slice();
+      wrong[wrong.length - 1] = 0xff;
+      t.bodies.set('m1', wrong);
+      t.queue.enqueue('like', 2, 'idle', p.ref, 'high');
+      await flush();
+      expect(t.observed('react.part_rejected')).toEqual([expect.objectContaining({ key: 'like', rev: 2, part: 'idle', reason: 'sha256', bytes: wrong.byteLength, media_id: 'm1' })]);
+      t.queue.stop();
+    });
+
+    it('react.part_failed', async () => {
+      const t = setup();
+      t.queue.enqueue('like', 1, 'idle', part(1).ref, 'high');
+      await flush();
+      expect(t.observed('react.part_failed')).toEqual([expect.objectContaining({ key: 'like', rev: 1, part: 'idle', status: 503, attempt: 1, retry_ms: 1000 })]);
+      t.queue.stop();
+    });
+
+    it('react.part_stale', async () => {
+      const t = setup();
+      const p = part(1);
+      t.bodies.set('m1', p.body);
+      t.setReactPart.mockResolvedValueOnce(false);
+      t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+      await t.queue.settled();
+      expect(t.observed('react.part_stale')).toEqual([{ event: 'react.part_stale', key: 'like', rev: 1, part: 'idle' }]);
+    });
+
+    it('react.queue_paused and react.queue_resumed', async () => {
+      const t = setup();
+      const p = part(1);
+      t.bodies.set('m1', p.body);
+      t.setOnline(false);
+      t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+      await flush();
+      expect(t.observed('react.queue_paused')).toEqual([{ event: 'react.queue_paused', pending: 1 }]);
+      t.setOnline(true);
+      t.fireOnline();
+      await t.queue.settled();
+      expect(t.observed('react.queue_resumed')).toEqual([{ event: 'react.queue_resumed', pending: 1 }]);
+    });
+
+    it('every observed event matches its log line (same name, same fields)', async () => {
+      const t = setup();
+      const p = part(1);
+      t.bodies.set('m1', p.body);
+      t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+      t.queue.enqueue('fail', 1, 'hover', part(2, 'hover').ref, 'low'); // 503
+      await flush();
+      expect(t.seen.length).toBeGreaterThan(1);
+      expect(t.seen).toEqual(t.lines.map(fieldsOf));
+      t.queue.stop();
+    });
+  });
+
+  it('works with noopObserver', async () => {
+    const t = setup({ observe: noopObserver });
+    const p = part(1);
+    t.bodies.set('m1', p.body);
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await t.queue.settled();
+    expect(t.saved).toEqual(['like']);
+    expect(t.seen).toEqual([]);
   });
 });

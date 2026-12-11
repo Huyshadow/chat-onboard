@@ -72,6 +72,17 @@ describe('desktop react part files', () => {
     await expect(blocked.save(sha(bytes), bytes)).rejects.toThrow();
     expect(warn).toHaveBeenCalledWith('react.part_write_failed', expect.objectContaining({ sha256: sha(bytes).slice(0, 12), bytes: bytes.byteLength }));
   });
+
+  it('emits react.part_write_failed to the observer with a stack_hash and no error text or path', async () => {
+    const { root } = setup();
+    const events: { event: string; [k: string]: unknown }[] = [];
+    const dir = path.join(root, 'file', 'reacts');
+    const blocked = createDesktopReactParts({ dir, observe: { emit: (event, fields) => events.push({ event, ...fields }) } });
+    await (await import('node:fs/promises')).writeFile(path.join(root, 'file'), 'x');
+    await expect(blocked.save(sha(bytes), bytes)).rejects.toThrow();
+    expect(events).toEqual([{ event: 'react.part_write_failed', sha256: sha(bytes).slice(0, 12), bytes: bytes.byteLength, stack_hash: expect.stringMatching(/^[0-9a-f]+$/) }]);
+    expect(JSON.stringify(events)).not.toContain(root);
+  });
 });
 
 describe('chat:reactPartText', () => {

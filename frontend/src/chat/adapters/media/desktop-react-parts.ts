@@ -4,6 +4,10 @@ import path from 'node:path';
 import type { Logger } from '@platform/logger';
 import { MAX_REACT_PART_BYTES, reactPartLocalPath, reactPartSha } from '@shared/react-part-path';
 import type { ReactPartFiles } from '@chat/application/reactions/react-part-files';
+import { errorFields } from '@shared/observe/counts-hash';
+import { noopObserver, type ReactObserver } from '@shared/observe/event';
+
+const PART_WRITE_ERROR = { type: 'part_write_failed', component: 'react-parts', retryable: true };
 
 /** `userData/reacts`: shared by every identity on this machine, since a part is named by its content. */
 export const reactPartsDir = (userDataDir: string): string => path.join(userDataDir, 'reacts');
@@ -30,9 +34,11 @@ export async function readReactPart(dir: string, ref: string): Promise<Uint8Arra
 export interface DesktopReactPartsDeps {
   dir: string;
   log?: Pick<Logger, 'warn'>;
+  /** `react.part_write_failed` for the collector too (the error as `stack_hash`, never its text). */
+  observe?: ReactObserver;
 }
 
-export function createDesktopReactParts({ dir, log }: DesktopReactPartsDeps): ReactPartFiles {
+export function createDesktopReactParts({ dir, log, observe = noopObserver }: DesktopReactPartsDeps): ReactPartFiles {
   return {
     async has(sha256) {
       if (reactPartSha(sha256) !== sha256) return false;
@@ -51,6 +57,7 @@ export function createDesktopReactParts({ dir, log }: DesktopReactPartsDeps): Re
         await fs.rename(temp, target);
       } catch (err) {
         log?.warn('react.part_write_failed', { sha256: sha256.slice(0, 12), bytes: bytes.byteLength, err });
+        observe.emit('react.part_write_failed', { sha256: sha256.slice(0, 12), bytes: bytes.byteLength, stack_hash: errorFields(err, PART_WRITE_ERROR).stack_hash });
         throw err;
       } finally {
         await fs.rm(temp, { force: true }).catch(() => undefined);

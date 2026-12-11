@@ -80,12 +80,13 @@ function setup(opts: { concurrency?: number } = {}) {
     info: (event: string, f?: Record<string, unknown>) => lines.push({ level: 'info', event, ...f }),
     warn: (event: string, f?: Record<string, unknown>) => lines.push({ level: 'warn', event, ...f }),
   };
+  const seen: { event: string; [k: string]: unknown }[] = [];
   const gets: string[] = [];
   const disk = new Set<string>();
   let online = true;
   const onlineCbs = new Set<() => void>();
   const catalogue = createReactCatalogue({
-    user: 'me', api: server.api, store, log: recorder,
+    user: 'me', api: server.api, store, log: recorder, observe: { emit: (event, fields) => seen.push({ event, ...fields }) },
     parts: {
       fetch: async (mediaId) => {
         gets.push(mediaId);
@@ -106,7 +107,7 @@ function setup(opts: { concurrency?: number } = {}) {
   });
   const stored = async (key: string) => (await store.reacts()).find((r) => r.reactKey === key);
   return {
-    server, store, catalogue, stored, gets, lines, disk,
+    server, store, catalogue, stored, gets, lines, seen, disk,
     events: (name: string) => lines.filter((l) => l.event === name),
     setOnline(v: boolean) { online = v; if (v) for (const cb of [...onlineCbs]) cb(); },
   };
@@ -309,6 +310,9 @@ describe('react catalogue', () => {
     const synced = t.events('react.catalog_synced');
     expect(synced[0]).toMatchObject({ level: 'info', since_rev: 0, rev: 1, reacts: 1, queued: 2, ms: expect.any(Number) });
     expect(synced[1]).toMatchObject({ level: 'debug', since_rev: 1, rev: 1, reacts: 0, queued: 0 });
+    // The observer hears the same two events with the same fields (and no level).
+    const observed = t.seen.filter((e) => e.event === 'react.catalog_synced');
+    expect(observed).toEqual(synced.map(({ level: _l, ...rest }) => rest));
   });
 
   it('works with no parts dependency (nothing is downloaded)', async () => {
