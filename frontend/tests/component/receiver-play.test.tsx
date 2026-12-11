@@ -282,6 +282,38 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     }
   });
 
+  it('a small tap on an emoji the pill does not show (past its 3 icons) is marked played without a play or a slot', () => {
+    const budget = createReceiveBudget({ small: 2, big: 1 });
+    const renderer = new FakeRenderer();
+    const seen = vi.fn();
+    assets.urls.set('like/center.json', '/assets/like/center.json');
+    const four = (unplayed: ChatViewReacts['unplayed']): ChatViewReacts => ({
+      rows: [
+        { userId: 'alice', reactKey: 'heart', count: 4 }, { userId: 'alice', reactKey: 'like', count: 3 },
+        { userId: 'alice', reactKey: 'haha', count: 2 }, { userId: 'carol', reactKey: 'wow', count: 1 },
+      ],
+      pending: false, failed: false, unplayed,
+    });
+    const page = (r: ChatViewReacts) => (
+      <ReceiveBudgetContext.Provider value={budget}>
+        <ReactionRendererContext.Provider value={renderer}>
+          <ReactChip reacts={r} viewer="bob" sender="bob" onUnplayedSeen={seen} />
+        </ReactionRendererContext.Provider>
+      </ReceiveBudgetContext.Provider>
+    );
+    const view = renderWithReactions(page(four({ reactKey: 'wow', rev: 21 })));
+    showPill(1);
+    // 'wow' is 4th: no icon to draw on, so nothing would ever end the play and the pill would hold its slot.
+    expect(renderer.plays).toHaveLength(0);
+    expect(seen.mock.calls.map((c) => c[0])).toEqual([21]);
+    expect(budget.stats().active.small).toBe(0);
+    // The pill is not stuck: a newer tap on a shown emoji plays.
+    view.rerender(page(four({ reactKey: 'like', rev: 22 })));
+    expect(renderer.plays).toHaveLength(1);
+    expect(renderer.plays[0]!.req).toMatchObject({ reactKey: 'like' });
+    expect(seen.mock.calls.map((c) => c[0])).toEqual([21, 22]);
+  });
+
   it('a pill in line that unmounts leaves the line', async () => {
     const budget = createReceiveBudget({ small: 1, big: 1 });
     const renderer = new FakeRenderer();
