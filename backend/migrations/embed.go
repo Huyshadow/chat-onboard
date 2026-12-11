@@ -44,6 +44,12 @@ var ReactLogDrop string
 //go:embed 007_more_builtin_reacts.sql
 var MoreBuiltinReacts string
 
+// ReactParts adds reacts.parts (the files of a react version, by part name) with a GIN index, and
+// backfills custom reacts from still_media_id / media_id. Idempotent, so it runs on every migrate.
+//
+//go:embed 008_react_parts.sql
+var ReactParts string
+
 // LegacySQL is the historical schema prefix. Keep these files intact so upgrade tests can apply
 // the exact schema that existed before reaction totals were removed.
 var LegacySQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactLog + "\n" + ReactLogWatermark
@@ -51,7 +57,7 @@ var LegacySQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactL
 // SQL applies the historical schema and cutover only until 006 has removed react_ops.rev. A later
 // run sees the final schema and skips the whole historical prefix, avoiding temporary DDL and
 // preserving the final conv_events view and its grants. The unique outer dollar tag lets the
-// embedded files keep their own DO $$ blocks. The seeds after it (007 on) are idempotent and always run.
+// embedded files keep their own DO $$ blocks. The statements after it (007 on) are idempotent and always run.
 var SQL = `DO $chat_migrate$
 BEGIN
     IF NOT (EXISTS (SELECT 1 FROM information_schema.columns
@@ -61,4 +67,4 @@ BEGIN
         EXECUTE $chat_schema$` + LegacySQL + "\n" + ReactLogDrop + `$chat_schema$;
     END IF;
 END $chat_migrate$;
-` + MoreBuiltinReacts
+` + MoreBuiltinReacts + "\n" + ReactParts
