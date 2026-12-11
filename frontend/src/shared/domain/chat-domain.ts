@@ -167,6 +167,8 @@ export interface AppliedReact {
   added: string[];
   /** Clears in this write that asked for more than the rows held (clamped to 0): the observer's `react.clear_mismatch`. */
   mismatch?: number;
+  /** The newest row this write applied removed a tap: an older unplayed add must not play after it. */
+  cleared?: true;
 }
 
 /** One row of the react log (`GET /reacts/log`): who did what to which message. `seq` orders the rows of a chat; `at` is the commit time (ISO). */
@@ -235,8 +237,9 @@ export type ReactEvent =
   /**
    * v11: a log pull stored newer reaction states (a seq-ordered fold of the log rows). `added` lists the emojis whose count went up (empty for a clear: it
    * never plays) and `effect` is `big` when the REACT_SIGNAL for that seq said so (long press). The Page plays only what is added.
+   * `cleared`: the newest row applied was a removal, so an older add still waiting to play is dropped.
    */
-  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big'; /** Harness only: when the SIGNAL that caused this reached the chat process (Date.now()), for `ms_since_signal`. */ signalAt?: number }[] }
+  | { type: 'reactsApplied'; applied: { conv: number; serverId: number; rev: number; added: string[]; effect?: 'big'; cleared?: true; /** Harness only: when the SIGNAL that caused this reached the chat process (Date.now()), for `ms_since_signal`. */ signalAt?: number }[] }
   /**
    * R4: a pull answer's states that are newer than what the device holds, sent before the store has written them, as the rows the
    * chat view draws (`rows`: what `reactViewRows` makes of the stored rows). The Page draws them under the rev rule (a state older

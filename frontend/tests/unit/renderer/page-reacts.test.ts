@@ -415,8 +415,9 @@ describe('restart and logout', () => {
 });
 
 describe('the author\'s pill: unplayed comes from pulls (R5, R6), live only', () => {
-  const applied = (...items: { rev: number; added: string[]; effect?: 'big'; serverId?: number }[]): ReactEvent => ({
-    type: 'reactsApplied', applied: items.map((i) => ({ conv: 1, serverId: i.serverId ?? 3, rev: i.rev, added: i.added, ...(i.effect && { effect: i.effect }) })),
+  const applied = (...items: { rev: number; added: string[]; effect?: 'big'; cleared?: true; serverId?: number }[]): ReactEvent => ({
+    type: 'reactsApplied',
+    applied: items.map((i) => ({ conv: 1, serverId: i.serverId ?? 3, rev: i.rev, added: i.added, ...(i.effect && { effect: i.effect }), ...(i.cleared && { cleared: true as const }) })),
   });
   const play = (t: ReturnType<typeof setup>) => t.reacts.view(mine(3), db(['alice', 'heart', 1]), 9)?.unplayed;
 
@@ -450,6 +451,21 @@ describe('the author\'s pill: unplayed comes from pulls (R5, R6), live only', ()
     await ready(t);
     t.reacts.event(applied({ rev: 8, added: [] }));
     expect(play(t)).toBeUndefined();
+  });
+
+  it('a newer removal drops an older unplayed add: the newest change plays nothing, with no fall back', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.event(applied({ rev: 5, added: ['heart'] }));
+    t.reacts.event(applied({ rev: 6, added: [], cleared: true }));
+    expect(play(t)).toBeUndefined();
+    // An older removal leaves a newer add alone.
+    t.reacts.event(applied({ rev: 8, added: ['wow'] }));
+    t.reacts.event(applied({ rev: 7, added: [], cleared: true }));
+    expect(play(t)).toEqual({ reactKey: 'wow', rev: 8, at: expect.any(Number) });
+    // A newer write that removed nothing (my own tap, a sync that may not play) leaves it alone too.
+    t.reacts.event(applied({ rev: 9, added: [] }));
+    expect(play(t)).toEqual({ reactKey: 'wow', rev: 8, at: expect.any(Number) });
   });
 
   it('plays the big effect the SIGNAL carried, and a newer rev replaces an unplayed older one', async () => {

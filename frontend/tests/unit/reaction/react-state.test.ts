@@ -20,6 +20,16 @@ describe('react state rows', () => {
     expect(() => checkLogRow({ ...add(1, 'bob'), key: '', op: 'clear', amount: 1 })).toThrow('invalid react row');
   });
 
+  it('reports cleared when the newest row it applied removed a tap, so an older add does not play after it', () => {
+    const clear = (seq: number, user: string, key = 'heart'): LogRow => ({ seq, msg: 1, user, key, op: 'clear', amount: 1, at });
+    expect(foldLogRows([], 0, [add(1, 'ann'), clear(2, 'ann')], 'bob').cleared).toBe(true);
+    // Any member's removal counts, mine too: it is the newest change on the message.
+    expect(foldLogRows([], 0, [add(1, 'ann'), add(2, 'bob', 'wow'), clear(3, 'bob', 'wow')], 'bob').cleared).toBe(true);
+    // An add after the removal is the newest change.
+    expect(foldLogRows([], 0, [add(1, 'ann'), clear(2, 'ann'), add(3, 'carol', 'wow')], 'bob').cleared).toBeUndefined();
+    expect(foldLogRows([], 0, [add(1, 'ann')], 'bob').cleared).toBeUndefined();
+  });
+
   it('my row counts my taps, so the unnamed rest is only the others\' taps', () => {
     const { rows } = foldLogRows([], 0, taps(3, 'bob'), 'bob');
     expect(reactViewRows(rows)).toEqual([{ userId: 'bob', reactKey: 'heart', count: 3 }]);

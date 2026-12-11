@@ -294,7 +294,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
       postReactionChange({
         type: 'reactsApplied',
         applied: applied.map((a) => ({
-          conv: a.conv, serverId: a.serverId, rev: a.rev, added: a.added,
+          conv: a.conv, serverId: a.serverId, rev: a.rev, added: a.added, ...(a.cleared && { cleared: true as const }),
           ...(effects.has(`${a.conv}:${a.serverId}`) && { effect: 'big' as const }),
           // Harness only (the puller names it while observing): when the SIGNAL reached this process, for the page's `ms_since_signal`.
           ...(signalAt?.has(`${a.conv}:${a.serverId}`) && { signalAt: signalAt.get(`${a.conv}:${a.serverId}`)! }),
