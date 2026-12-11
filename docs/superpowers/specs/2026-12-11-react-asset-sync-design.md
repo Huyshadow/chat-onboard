@@ -8,8 +8,11 @@ Postgres until the user approves it.
 The server is the single source of truth for every react file. Today the 26 builtin reacts are
 bundled into the app (`src/renderer/assets/reactions/<key>/`, filled by
 `scripts/import-reaction-assets.mjs`), so a new or changed builtin needs an app release, and their
-`content_sha256` is a placeholder of 64 zeros. After this change the app ships **no** react files:
-it syncs the catalogue, downloads each part once, checks its sha256, and keeps it on the device.
+`content_sha256` is a placeholder of 64 zeros. After this change the app bundles only the 6 bar
+reacts (`like`, `heart`, `haha`, `wow`, `sad`, `angry`, all parts) so the bar works on first launch
+and offline. The other 20 builtins and every custom react are pulled: the app syncs the catalogue,
+downloads each part once, checks its sha256, and keeps it on the device. The server still lists all
+26 with real hashes, so it can replace a bar react too.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -18,8 +21,9 @@ Goals
   rev, no app release.
 - Each part is downloaded once per (react, rev), checked against its real sha256, stored on the
   device and reused offline.
-- The picker and pills look right within seconds of the first sync; animations follow in the
-  background.
+- The 6 bar reacts draw and animate on first launch with no network.
+- The other reacts look right in the picker and pills within seconds of the first sync; animations
+  follow in the background.
 - Retired or deleted reacts disappear from the picker but still draw on old messages, on this
   device and on a new one.
 - Web and desktop both.
@@ -34,7 +38,8 @@ Anti-goals (a failure even if it "works")
 - A file whose bytes do not match its sha256 is drawn.
 - A tap waits on the network: until the animation part is on the device, the tap shows the still.
 - Two parts finishing at once overwrite each other's local path.
-- Any bundled react file left in the build as a hidden fallback.
+- Any bundled react file other than the 6 bar reacts left in the build as a hidden fallback.
+- A bundled file drawn when the server lists a different sha256 for that part.
 
 ## 3. Constraints
 
@@ -61,8 +66,8 @@ When the app downloads each part (picked: **C**, 11 Dec).
   time; a react a pill needs right now jumps to the front; until its part arrives the tap shows
   the still. Same bytes as A, usable almost immediately.
 
-First launch with no network: no bundled starter set (rejected because the server is the only
-source); pills and picker show the existing placeholder until the stills arrive.
+First launch with no network: the 6 bar reacts come bundled (decided 11 Dec), so the bar works;
+the other 20 show the existing placeholder until their stills arrive.
 
 ## 5. Decided design
 
@@ -128,10 +133,18 @@ source); pills and picker show the existing placeholder until the stills arrive.
 - Storage: files keyed by sha256 so identical bytes are stored once — desktop under
   `userData/reacts/<sha256>`, web in an IndexedDB blob store; the renderer gets a URL per part
   (file URL / object URL).
-- Renderer: `reaction-assets.ts` stops using `import.meta.glob` and reads parts from the catalogue
-  store; a part without `local_path` plays as the still (or placeholder without idle).
-- The bundled `src/renderer/assets/reactions` and its import script step leave the app build
-  (the script stays only as the loader's source preparer, if still useful).
+- Bundled bar reacts: the build keeps `src/renderer/assets/reactions/<key>/` for the 6 bar keys
+  only, with a small generated manifest (`key → part → sha256`). *(My call)* They act as storage
+  that is already full: on start the client marks a bundled part as downloaded (`local_path` = the
+  bundled URL) when its sha256 equals the one the server lists, so the queue skips it. Before the
+  first sync (no server row yet) the bundled parts are used as they are. If the server replaces a
+  bar react, the sha256 differs and that part downloads like any other; the bundled file is no
+  longer drawn.
+- Renderer: `reaction-assets.ts` keeps `import.meta.glob` for the 6 bar keys only and otherwise
+  reads parts from the catalogue store; a part without `local_path` plays as the still (or
+  placeholder without idle).
+- The other 20 builtins leave `src/renderer/assets/reactions`; the import script copies only the 6
+  bar keys into the app and also prepares the loader's manifest for all 26.
 
 ### 5.5 Sequences
 
@@ -253,7 +266,10 @@ sequenceDiagram
   builtin/retired/custom parts, catalogue returns `parts`.
 - Client unit: queue priority and `need()` bump, sha256 mismatch rejected, concurrent `json_set`
   on two parts keeps both, rev guard drops a stale download, offline pause/resume.
-- Live e2e: clean install, no bundled files; first sync → picker draws stills, tap before the
+- Client unit: a bundled part with a matching server sha256 is never fetched; a mismatching one
+  is fetched and the bundled file is not drawn.
+- Live e2e: clean install, network off → the 6 bar reacts draw and animate, the other 20 show
+  placeholders; build contains only the 6 bar keys. Network on, first sync → picker draws stills, tap before the
   animation arrives shows the still, after the queue drains a tap animates; replace a builtin on
   the server → app refetches only that react; retire → hidden in picker, still drawn on an old
   message on a fresh device. KR1 and bench:storm unchanged.
