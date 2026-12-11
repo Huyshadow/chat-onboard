@@ -35,7 +35,8 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * the latest. A play also needs a slot of the page's share; with none free it is dropped (marked played, the count shows it),
  * except the pill's latest: a refused pill keeps its newest tap (not marked played; a newer tap on it replaces it, so the ones
  * between never play) and gets in line; when a slot frees for it, that latest tap plays. REACTION_RECEIVE_LATEST=0 drops them all.
- * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen.
+ * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen, and so is a small tap on
+ * an emoji past the pill's CHIP_ICONS icons: it has no icon to play on, so nothing would end it and the pill would keep its slot.
  * After a received play ends the pill rests before the next: under a flood every pull brings a newer tap, and without the rest
  * every pill would animate without a break. The rest follows the load when the play ends: 300 ms when the workers are calm, up
  * to REACTION_RECEIVE_COOLDOWN_MS (2 s) when they are busy or the page's share is nearly full (receive-rules.ts, step 18).
@@ -81,6 +82,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const reactKey = unplayed?.reactKey ?? null;
   const big = unplayed?.effect === 'big';
   const at = unplayed?.at;
+  const onPill = reactKey !== null && totalsOf(reacts).slice(0, CHIP_ICONS).some((t) => t.key === reactKey);
   const config = useReactionConfig();
   const { receivePlay, receiveLatest, receiveCooldownMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
   const gate = useScrollGate(config.scrollSpeedLimitPxS);
@@ -102,8 +104,8 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     /** Starts the play or drops it; false when the pill waits in line with its latest tap (not marked played). */
     const start = () => {
       const size: PlaySize = big ? 'big' : 'small';
-      // Stale: it arrived long before anyone could see it; the count already shows it.
-      const stale = at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS;
+      // Stale: it arrived long before anyone could see it; the count already shows it. A small tap off the pill has no icon to play on.
+      const stale = (at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS) || (size === 'small' && !onPill);
       const given = handedSlot.current;
       handedSlot.current = null;
       // The slot of the play this one replaces (restart) goes first, so the pill can take it again.
@@ -156,7 +158,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
       clearTimeout(timer);
       giveUp?.();
     };
-  }, [seen, seenSince, reactKey, rev, big, at, waits, handed, budget, receiveLatest, latest, free, giveBack, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
+  }, [seen, seenSince, reactKey, rev, big, at, onPill, waits, handed, budget, receiveLatest, latest, free, giveBack, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
   useEffect(() => () => {
     free();
     giveBack();
