@@ -76,9 +76,8 @@ function setup(blobs: Map<string, Blob>) {
     now: () => 0,
   });
   const start = (item: OutboxEntry) => { outbox.set(item.clientMsgId, item); manager.startOne(BASE, item); };
-  const settle = async () => {
-    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
-  };
+  // Until the upload has an outcome: hashing runs on the thread pool, so a fixed number of ticks is not enough under load.
+  const settle = () => vi.waitFor(() => { if (uploaded.length + failed.length === 0) throw new Error('upload still running'); }, { timeout: 5_000, interval: 5 });
   return { fake, start, uploaded, failed, settle, lines };
 }
 
