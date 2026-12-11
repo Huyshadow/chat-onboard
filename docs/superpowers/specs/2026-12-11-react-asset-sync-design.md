@@ -1,6 +1,6 @@
 # React asset sync — design (11 Dec 2026)
 
-Status: draft for approval. The database change in §5.1 is a **proposal**; nothing is applied to
+Status: approved 11 Dec. The database change in §5.1 is a **proposal**; nothing is applied to
 Postgres until the user approves it.
 
 ## 1. Intent
@@ -88,7 +88,9 @@ the other 20 show the existing placeholder until their stills arrive.
   replaced by the queue.
 - Replace keeps today's row model *(answered by the schema)*: a changed file is a new
   `(react_key, asset_version)` row, the old row is retired; `CatalogueReact.rev` is that version.
-  Old messages point at the old `react_id`, whose parts stay readable.
+  Old messages point at the old `react_id`, but the client keeps one version per `react_key` (the
+  newest), so after a replace **old messages draw the new picture too** (decided 11 Dec, option a).
+  The old row's parts stay readable on the server; no client fetches them.
 
 ### 5.2 Server behaviour
 
