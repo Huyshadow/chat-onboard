@@ -147,3 +147,13 @@ describe('the web Worker protocol carries the harness switch and the ACK time', 
     expect(viaIpc.success && viaIpc.data.type === 'ack' && 'ack_enqueued_ms' in viaIpc.data.ack && viaIpc.data.ack.ack_enqueued_ms).toBe(1_800_000_000_050);
   });
 });
+
+it('the desktop and web relays retain the operation IDs attached to a pulled state', () => {
+  const event = { type: 'reactsPulled', conv: 1, msgs: [{
+    msg: 2, rev: 5, rows: [{ userId: 'bob', reactKey: 'heart', count: 1 }],
+    ownOps: [{ id: 'r1', seq: 5 }],
+  }] };
+  const message = { type: 'reactEvent', event };
+  expect(ReactEventWire.parse(event)).toEqual(event);
+  expect(FromWorker.parse(message)).toEqual(message);
+});

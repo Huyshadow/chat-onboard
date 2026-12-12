@@ -18,6 +18,7 @@ const WireRow = z.object({
   user: z.string().min(1).max(64),
   key: Key,
   op: z.enum(['add', 'clear']),
+  client_react_id: z.string().min(1).max(64).optional(),
   // A negative amount would add to a count by clearing it; the server never sends one.
   amount: Safe,
   at: z.string().max(64).refine((t) => Number.isFinite(Date.parse(t)), 'invalid time'),
@@ -49,7 +50,10 @@ export function createReactLogClient(opts: ReactsClientOptions): ReactLogApi {
       if (out.status === 'RESYNC_REQUIRED') return { status: 'RESYNC_REQUIRED', since: out.since ?? since, logStartSeq: out.log_start_seq, lastSeq: out.last_seq };
       return {
         status: 'OK',
-        rows: out.rows.map((r): LogRow => ({ seq: r.seq, msg: r.msg, user: r.user, key: r.key, op: r.op, amount: r.amount, at: r.at })),
+        rows: out.rows.map((r): LogRow => ({
+          seq: r.seq, msg: r.msg, user: r.user, key: r.key, op: r.op, amount: r.amount, at: r.at,
+          ...(r.client_react_id && { clientReactId: r.client_react_id }),
+        })),
         lastSeq: out.last_seq, logStartSeq: out.log_start_seq, more: out.more,
       };
     },

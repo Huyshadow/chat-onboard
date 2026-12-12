@@ -41,9 +41,14 @@ func minLogSeq(t *testing.T) int64 {
 // getLog calls GET /reacts/log as user and returns the status code and the raw body (also on a non-2xx).
 func getLog(t *testing.T, base, query, user string) (int, []byte) {
 	t.Helper()
+	return getLogAs(t, base, query, user, "pc")
+}
+
+func getLogAs(t *testing.T, base, query, user, device string) (int, []byte) {
+	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, base+"/reacts/log"+query, nil)
 	req.Header.Set(proto.HeaderUser, user)
-	req.Header.Set(proto.HeaderDevice, "pc")
+	req.Header.Set(proto.HeaderDevice, device)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +135,22 @@ func TestHandlerLogShape(t *testing.T) {
 	}
 	if reply.LastSeq != int64(last["seq"].(float64)) || reply.LogStartSeq != since+1 {
 		t.Errorf("last_seq %d, log_start_seq %d; want %v and %d", reply.LastSeq, reply.LogStartSeq, last["seq"], since+1)
+	}
+
+	// The sender can reconcile its own adds and clears before the TCP ACK. Other devices see the same counts.
+	query := fmt.Sprintf("?conv=1&since=%d", since)
+	for _, tt := range []struct {
+		device             string
+		wantAdd, wantClear any
+	}{{"pc", "lg-r1", "lg-r3"}, {"laptop", nil, nil}} {
+		status, body := getLogAs(t, srv.URL, query, "bob", tt.device)
+		var got logReply
+		if err := json.Unmarshal(body, &got); err != nil || status != http.StatusOK || len(got.Rows) != 3 {
+			t.Fatalf("log for bob/%s = %d %s, error %v", tt.device, status, body, err)
+		}
+		if got.Rows[0]["client_react_id"] != tt.wantAdd || got.Rows[2]["client_react_id"] != tt.wantClear {
+			t.Errorf("log for bob/%s = %s, want first ADD ID %v and CLEAR ID %v", tt.device, body, tt.wantAdd, tt.wantClear)
+		}
 	}
 
 	// An empty answer still has the empty array, not null.

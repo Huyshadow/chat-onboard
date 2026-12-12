@@ -219,7 +219,7 @@ describe('page view = DB set + overlay', () => {
     expect(t.reacts.tap(theirs(3), heart)).toBe(true);
   });
 
-  it('what the page read is what I have: a clear of a react I do not have is not sent', async () => {
+  it('sends an explicit clear even when the page has not seen that reaction', async () => {
     const t = setup();
     await ready(t);
     // Read at rev 4: I have heart, not wow.
@@ -228,7 +228,10 @@ describe('page view = DB set + overlay', () => {
     t.reacts.tap(theirs(3), { reactKey: 'heart', op: 'clear' });
     t.clock.advance(500);
     // The page read one tap of mine on heart: the clear carries that count as its hint.
-    expect(t.sent).toEqual([{ convId: 1, ops: [{ client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart', amount: 1 }] }]);
+    expect(t.sent).toEqual([{ convId: 1, ops: [
+      { client_react_id: 'r1', msg: 3, op: 'clear', emoji: 'wow', amount: 0 },
+      { client_react_id: 'r2', msg: 3, op: 'clear', emoji: 'heart', amount: 1 },
+    ] }]);
   });
 
   it('an ACKed tap whose row the page has not read yet still counts as mine: the clear is sent, with the tap in its amount', async () => {
@@ -568,8 +571,50 @@ describe('a pulled state is drawn before the store has it (R4)', () => {
   it('my taps on their way still lie on top of it', async () => {
     const t = setup();
     await ready(t);
-    t.reacts.event(pulled(4, ['bob', 'heart', 1]));
     t.reacts.tap(theirs(3), heart);
+    t.clock.advance(500);
+    // The pull has a tap from my other device and no match for this in-flight ADD.
+    t.reacts.event(pulled(4, ['bob', 'heart', 1]));
     expect(rowsOf(t.reacts.view(theirs(3), db(['', 'heart', 1]), 2))).toEqual(['bob heart 2']);
+  });
+
+  it('draws a pulled add from this device once, even before its ACK', async () => {
+    const t = setup();
+    await ready(t);
+    t.reacts.tap(theirs(3), heart);
+    t.clock.advance(500);
+    const stored = db(['bob', 'heart', 1]);
+    t.reacts.event({ type: 'reactsPulled', conv: 1, msgs: [{
+      msg: 3, rev: 5, rows: stored.rows, ownOps: [{ id: 'r1', seq: 5 }],
+    }] });
+    expect(rowsOf(t.reacts.view(theirs(3), db(), 4))).toEqual(['bob heart 1']);
+    expect(rowsOf(t.reacts.view(theirs(3), stored, 5))).toEqual(['bob heart 1']);
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], 5) });
+    expect(t.reacts.view(theirs(3), stored, 5)?.pending).toBe(false);
+  });
+
+  it.each(['heart', null])('keeps the other device’s later add visible before ACK of CLEAR %s', async (reactKey) => {
+    const t = setup();
+    await ready(t);
+    const message = theirs(3);
+    const initial = db(['bob', 'heart', 1]);
+    t.reacts.view(message, initial, 4);
+    t.reacts.tap(message, { reactKey, op: 'clear' });
+    t.clock.advance(500);
+    expect(t.sent[0]?.ops[0]).toMatchObject({ client_react_id: 'r1', op: 'clear' });
+    expect(rowsOf(t.reacts.view(message, initial, 4))).toEqual([]);
+    if (reactKey === null) {
+      t.reacts.event({ type: 'reactsPulled', conv: 1, msgs: [{
+        msg: 3, rev: 5, rows: initial.rows, ownOps: [{ id: 'r1#like', seq: 5 }],
+      }] });
+      expect(rowsOf(t.reacts.view(message, initial, 4))).toEqual([]);
+    }
+    t.reacts.event({ type: 'reactsPulled', conv: 1, msgs: [{
+      msg: 3, rev: 7, rows: initial.rows, ownOps: [{ id: 'r1', seq: 6 }],
+    }] });
+    expect(rowsOf(t.reacts.view(message, initial, 4))).toEqual(['bob heart 1']);
+    expect(rowsOf(t.reacts.view(message, initial, 7))).toEqual(['bob heart 1']);
+    t.reacts.event({ type: 'ack', ack: okAck(['r1'], 6) });
+    expect(t.reacts.view(message, initial, 7)?.pending).toBe(false);
   });
 });

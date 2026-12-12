@@ -55,7 +55,6 @@ interface Rig {
   log: string[];
   changed: number[];
   traces: [string, LaneState][];
-  mine: Map<string, Set<string>>;
   /** My taps of an emoji as the local DB has them, by `${conv}:${msg}:${emoji}`; what a clear's amount hint starts from. */
   taps: Map<string, number>;
   set(over: { transmit?: boolean; random?: number }): void;
@@ -69,7 +68,6 @@ function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
   const log: string[] = [];
   const changed: number[] = [];
   const traces: Rig['traces'] = [];
-  const mine = new Map<string, Set<string>>();
   const taps = new Map<string, number>();
   const knobs = { transmit: true, random: 0.5 };
   let n = 0;
@@ -80,7 +78,6 @@ function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
       log.push(`transmit:${conv}:${ops.map((o) => o.client_react_id).join(',')}`);
       return knobs.transmit;
     },
-    mine: (conv, serverId) => mine.get(`${conv}:${serverId}`) ?? new Set(),
     mineCount: (conv, serverId, emoji) => taps.get(`${conv}:${serverId}:${emoji}`) ?? 0,
     pull: async () => { log.push('pull'); },
     overlayChanged: (conv) => changed.push(conv),
@@ -90,7 +87,7 @@ function setup(over: Partial<ReactLaneDeps> = {}, preload?: PendingOp[]): Rig {
   };
   const lane = createReactLane(deps);
   const rig: Rig = {
-    lane, clock, pending, storage, sent, log, changed, traces, mine, taps,
+    lane, clock, pending, storage, sent, log, changed, traces, taps,
     set(o) {
       if (o.transmit !== undefined) knobs.transmit = o.transmit;
       if (o.random !== undefined) knobs.random = o.random;
@@ -133,7 +130,6 @@ describe('sender lane: batches', () => {
 
   it('a long press keeps its effect on the wire, a clear all has no emoji', () => {
     t.lane.tap(add(1, 100, '❤️', { effect: 'big' }));
-    t.mine.set('1:100', new Set(['❤️']));
     t.lane.tap(clear(1, 100));
     t.clock.advance(500);
     // The clear-all drops the add before it, so only the clear goes out.
@@ -166,7 +162,6 @@ describe('sender lane: batches', () => {
   });
 
   it('a merge that drops ops removes them from pending and the overlay (A4)', () => {
-    t.mine.set('1:100', new Set());
     t.lane.tap(add(1, 100, '❤️'));
     t.lane.tap(clear(1, 100, '❤️'));
     expect(t.lane.overlay(1, 100)).toEqual([{ reactKey: '❤️', op: 'add', delta: 1 }, { reactKey: '❤️', op: 'clear', delta: 0 }]);
@@ -374,7 +369,6 @@ describe('sender lane: a clear carries my tap count as a hint', () => {
   it('amount = the DB count of mine + the ACKed ops it still holds', () => {
     const t = setup();
     t.taps.set('1:100:❤️', 2);
-    t.mine.set('1:100', new Set(['❤️']));
     t.lane.tap(add(1, 100, '❤️'));
     t.clock.advance(500);
     t.lane.onAck(ok(1, ['r1'], 9)); // my third tap is ACKed, its row not applied yet
@@ -388,12 +382,10 @@ describe('sender lane: a clear carries my tap count as a hint', () => {
 
   it('a clear of everything on the message has no amount, and a lane without a count source sends none', () => {
     const t = setup();
-    t.mine.set('1:100', new Set(['❤️']));
     t.lane.tap(clear(1, 100));
     t.clock.advance(500);
     expect(t.sent[0]!.ops).toEqual([{ client_react_id: 'r1', msg: 100, op: 'clear' }]);
     const bare = setup({ mineCount: undefined });
-    bare.mine.set('1:100', new Set(['❤️']));
     bare.lane.tap(clear(1, 100, '❤️'));
     bare.clock.advance(500);
     expect(bare.sent[0]!.ops).toEqual([{ client_react_id: 'r1', msg: 100, op: 'clear', emoji: '❤️' }]);
@@ -402,7 +394,6 @@ describe('sender lane: a clear carries my tap count as a hint', () => {
   it('a resend carries the same amount, byte for byte', () => {
     const t = setup();
     t.taps.set('1:100:❤️', 4);
-    t.mine.set('1:100', new Set(['❤️']));
     t.lane.tap(clear(1, 100, '❤️'));
     t.clock.advance(500);
     t.taps.set('1:100:❤️', 0); // the DB moved on meanwhile

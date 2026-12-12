@@ -10,7 +10,7 @@ import type { Acked, Chat, InFlight } from './react-lane-types';
  * resend after a reconnect.
  */
 export function createSender(S: LaneCtx) {
-  const { d, observe, mono, chats, ops, run, enter, unsent, finish, mineOf, backoff } = S;
+  const { d, observe, mono, chats, ops, run, enter, unsent, finish, backoff } = S;
 const wireOf = (p: PendingOp): ReactOpWire => ({
   client_react_id: p.clientReactId,
   msg: p.serverId!,
@@ -49,7 +49,7 @@ const wireOf = (p: PendingOp): ReactOpWire => ({
     const replay = waiting.filter((o) => o.restored && o.p.attempted === true);
     const { kept, dropped } = replay.length > 0
       ? { kept: replay.map((o) => o.p), dropped: [] }
-      : mergePending(waiting.map((o) => o.p), mineOf(c));
+      : mergePending(waiting.map((o) => o.p));
     for (const p of dropped) {
       const o = ops.get(p.clientReactId)!;
       enter(o, 'A3');
