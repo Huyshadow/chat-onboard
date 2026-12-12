@@ -4,7 +4,7 @@ import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { labelOf } from './react-totals';
-import { useReactionRenderer } from '../renderer-context';
+import { useReactionConfig, useReactionRenderer } from '../renderer-context';
 import type { ReactionRenderer } from '@renderer/lib/reaction-anim/core/renderer';
 
 /**
@@ -131,6 +131,8 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   const { list: builtins } = useFrameReacts();
   const custom = useContext(CustomReacts);
   const mineList = useMyReacts(custom?.me ?? null);
+  // REACTION_MY_REACTS: the "My reacts" tab is off for now; the panel keeps its "All" tab.
+  const { myReacts } = useReactionConfig();
   const [tab, setTab] = useState<'all' | 'mine'>('all');
   // The bar (the first BAR_REACTS and a chevron) is the way in; the chevron opens the full panel (header, grid of every builtin, tabs). My reacts only exist there.
   const [expanded, setExpanded] = useState(false);
@@ -388,9 +390,11 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                   <button type="button" role="tab" aria-label="All" title="All" aria-selected={tab === 'all'} onClick={() => setTab('all')}>
                     <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.5" /><rect x="9" y="2" width="5" height="5" rx="1.5" /><rect x="2" y="9" width="5" height="5" rx="1.5" /><rect x="9" y="9" width="5" height="5" rx="1.5" /></svg>
                   </button>
-                  <button type="button" role="tab" aria-label="My reacts" title="My reacts" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="3" /><path d="M2.5 14c.5-3 2.8-4.5 5.5-4.5s5 1.5 5.5 4.5z" /></svg>
-                  </button>
+                  {myReacts && (
+                    <button type="button" role="tab" aria-label="My reacts" title="My reacts" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="3" /><path d="M2.5 14c.5-3 2.8-4.5 5.5-4.5s5 1.5 5.5 4.5z" /></svg>
+                    </button>
+                  )}
                 </span>
               )}
               <button type="button" className="chat-frame-more" aria-label={wide ? 'Fewer reacts' : 'More reacts'} aria-expanded={wide}

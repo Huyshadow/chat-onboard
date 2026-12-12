@@ -1,5 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
+import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
 import type { ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
@@ -7,6 +9,9 @@ import { renderSvgStill } from '../../src/renderer/lib/reaction-anim/engines/svg
 
 vi.mock('../../src/renderer/lib/reaction-anim/engines/svg-still', () => ({ renderSvgStill: vi.fn() }));
 afterEach(cleanup);
+// REACTION_MY_REACTS is off by default; these tests are about the tab, so they turn it on.
+beforeEach(() => setReactionConfig({ ...DEFAULT_REACTION_CONFIG, myReacts: true }));
+afterEach(() => setReactionConfig());
 
 const snapshot: ChatViewSnapshot = {
   state: 'online', user: 'alice', server: 'server', node: 'server', conversations: [2],
@@ -33,7 +38,7 @@ function openMine() {
 
 it('lets a signed-in browser thread submit a custom react and dismiss a rejected upload', async () => {
   const act = vi.fn(async () => true);
-  render(thread(snapshot, act));
+  renderWithReactions(thread(snapshot, act));
 
   openMine();
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss Bad react' }));
@@ -49,7 +54,7 @@ it('lets a signed-in browser thread submit a custom react and dismiss a rejected
 });
 
 it('shows the chosen file with its size and takes a file dropped on the zone', () => {
-  render(thread(snapshot));
+  renderWithReactions(thread(snapshot));
   openMine();
   fireEvent.click(screen.getByRole('menuitem', { name: 'Add custom react' }));
   const zone = screen.getByTestId('react-drop');
@@ -63,7 +68,7 @@ it('shows the chosen file with its size and takes a file dropped on the zone', (
 });
 
 it('leaves an open custom react dialog behind when another account becomes current', () => {
-  const { rerender } = render(thread(snapshot));
+  const { rerender } = renderWithReactions(thread(snapshot));
   openMine();
   fireEvent.click(screen.getByRole('menuitem', { name: 'Add custom react' }));
   expect(screen.getByRole('dialog')).toBeTruthy();

@@ -6,7 +6,7 @@ describe('parseReactionConfig', () => {
     expect(parseReactionConfig({})).toEqual({
       renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receiveLatest: true, receivePlay: 'trailing', receiveCooldownMs: 2000,
       scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
-      adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true, workerClock: 'raf',
+      adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true, myReacts: false, workerClock: 'raf',
     });
   });
 

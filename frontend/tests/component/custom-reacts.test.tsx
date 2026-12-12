@@ -1,6 +1,8 @@
 // v1/5 Task 4: the "My reacts" tab, the "+" tile and the custom react dialog (spec §6.5).
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
+import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 import type { ChatViewReact } from '../../src/shared/domain/chat-view';
 import { FramePicker } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { CustomReacts, FrameCatalogue, ReactIcon, ReactStillUrl } from '../../src/renderer/features/chat/presentation/reactions/components/ReactIcon';
@@ -15,6 +17,9 @@ vi.mock('../../src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer', (
 }));
 vi.mock('../../src/renderer/lib/reaction-anim/engines/svg-still', () => ({ renderSvgStill: vi.fn() }));
 afterEach(cleanup);
+// REACTION_MY_REACTS is off by default; these tests are about the tab, so they turn it on.
+beforeEach(() => setReactionConfig({ ...DEFAULT_REACTION_CONFIG, myReacts: true }));
+afterEach(() => setReactionConfig());
 
 const MEDIA = '00000000-0000-4000-8000-00000000000a';
 const react = (id: string, key: string, over: Partial<ChatViewReact> = {}): ChatViewReact => ({
@@ -29,7 +34,7 @@ const catalogue: ChatViewReact[] = [
 ];
 
 function renderPicker(onAdd = vi.fn(), onTap = vi.fn()) {
-  render(
+  renderWithReactions(
     <ReactStillUrl.Provider value={(id) => `/api/media/${id}`}>
       <FrameCatalogue.Provider value={catalogue}>
         <CustomReacts.Provider value={{ me: 'me', onAdd }}>
@@ -43,6 +48,14 @@ function renderPicker(onAdd = vi.fn(), onTap = vi.fn()) {
 }
 
 describe('custom reacts in the picker', () => {
+  it('REACTION_MY_REACTS=0 (the default): the panel has no My reacts tab', () => {
+    setReactionConfig();
+    renderPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    expect(screen.getByRole('tab', { name: 'All' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'My reacts' })).toBeNull();
+  });
+
   it('My reacts tab lists only mine, hides deleted', () => {
     const { menu, onTap } = renderPicker();
     const items = () => within(menu()).getAllByRole('menuitem').map((i) => i.getAttribute('aria-label'));
@@ -65,7 +78,7 @@ describe('custom reacts in the picker', () => {
   });
 
   it('a custom react not downloaded yet (or unknown) draws a placeholder', () => {
-    render(
+    renderWithReactions(
       <FrameCatalogue.Provider value={[react('x', 'pending', { ownerId: 'bob' })]}>
         <ReactIcon reactKey="pending" size={16} />
         <ReactIcon reactKey="never-heard" size={16} />
@@ -86,7 +99,7 @@ describe('custom react dialog', () => {
 
   it('SVG/JSON only', async () => {
     const onSubmit = vi.fn();
-    render(<CustomReactDialog onSubmit={onSubmit} onClose={() => undefined} />);
+    renderWithReactions(<CustomReactDialog onSubmit={onSubmit} onClose={() => undefined} />);
     expect((screen.getByLabelText(/^File/) as HTMLInputElement).accept).toBe(CUSTOM_REACT_ACCEPT);
     choose(/^File/, file('photo.jpg', 'image/jpeg'));
     expect(screen.getByRole('alert').textContent).toBe('Pick an SVG or Lottie JSON file.');
@@ -110,7 +123,7 @@ describe('custom react dialog', () => {
 
   it('renders a Lottie still automatically and submits it with the animation', async () => {
     const onSubmit = vi.fn();
-    render(<CustomReactDialog replacesKey="c1" onSubmit={onSubmit} onClose={() => undefined} />);
+    renderWithReactions(<CustomReactDialog replacesKey="c1" onSubmit={onSubmit} onClose={() => undefined} />);
     const json = file('dance.json', 'application/json');
     const still = file('dance.png', 'image/png');
     vi.mocked(renderLottieStill).mockResolvedValueOnce(still);
@@ -123,7 +136,7 @@ describe('custom react dialog', () => {
   it('keeps the dialog open when the still cannot be rendered', async () => {
     const onSubmit = vi.fn();
     vi.mocked(renderLottieStill).mockRejectedValueOnce(new Error('invalid animation'));
-    render(<CustomReactDialog onSubmit={onSubmit} onClose={() => undefined} />);
+    renderWithReactions(<CustomReactDialog onSubmit={onSubmit} onClose={() => undefined} />);
     choose(/^File/, file('broken.json', 'application/json'));
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Could not render a preview from this Lottie file.');
@@ -132,7 +145,7 @@ describe('custom react dialog', () => {
 
   it('checks the UTF-8 name length before uploading', () => {
     const onSubmit = vi.fn();
-    render(<CustomReactDialog onSubmit={onSubmit} onClose={() => undefined} />);
+    renderWithReactions(<CustomReactDialog onSubmit={onSubmit} onClose={() => undefined} />);
     choose(/^File/, file('party.svg', 'image/svg+xml'));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: '猫'.repeat(22) } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
