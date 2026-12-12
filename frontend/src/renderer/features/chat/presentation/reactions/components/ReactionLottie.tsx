@@ -52,15 +52,17 @@ const partOf = (file: ReactionClipFile): ReactPartName => file.slice(0, -'.json'
 /**
  * The files a clip plays, bottom first, and at which size; null when the device has none of what the clip needs (a part that is not
  * downloaded: no animation, the still stays). A long press stacks `effect` under `activate` in one group; without `effect` it plays
- * `center` big. A bundled part plays from the build's URL; a downloaded one carries its `localPath` (its JSON is read before the play).
+ * `center` big. A bundled part plays from the build's URL; a downloaded one carries its `localPath` (its JSON is read before the play),
+ * or, when `workerReads` (web, a renderer that `readsParts`), plays as `src` = its `r/<sha256>` and the animation worker reads it.
  * `lacking` collects every part looked for and not there (`react.part_missing`).
  */
 function filesOf(
-  reactKey: string, clip: ReactionClip, row: ChatViewReact | undefined, source: ReactPartSource, lacking: ReactPartName[],
+  reactKey: string, clip: ReactionClip, row: ChatViewReact | undefined, source: ReactPartSource, lacking: ReactPartName[], workerReads: boolean,
 ): { size: 'small' | 'big'; files: ClipFile[] } | null {
   const file = (name: ReactionClipFile): ClipFile | null => {
     const part = partOf(name);
     const localPath = row?.parts?.[part];
+    if (workerReads && localPath !== undefined && !localPath.startsWith('bundled:')) return { file: name, src: localPath };
     // A downloaded part: its URL names it (a cache key), the web page may not have one yet, so the path is the fallback name.
     const src = localPath !== undefined && !localPath.startsWith('bundled:')
       ? source.url(localPath) ?? localPath
@@ -131,7 +133,7 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
     const lacking: ReactPartName[] = [];
     let plan: ReturnType<typeof filesOf>;
     try {
-      plan = filesOf(reactKey, clip, row, source.current, lacking);
+      plan = filesOf(reactKey, clip, row, source.current, lacking, source.current.workerReads === true && renderer.readsParts === true);
     } catch {
       fail('play threw');
       return;

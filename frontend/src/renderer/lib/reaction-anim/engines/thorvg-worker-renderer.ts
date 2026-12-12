@@ -93,6 +93,8 @@ export type WorkerRendererKind = 'thorvg-worker' | 'thorvg-main' | 'lottie-worke
 
 export class ThorvgWorkerRenderer implements ReactionRenderer {
   readonly kind: WorkerRendererKind;
+  // Every player it runs (worker or in-page) is given `readPart` (part-reader.ts).
+  readonly readsParts = true;
   private readonly makeWorker: () => WorkerPort;
   private readonly reducedMotion: () => boolean;
   private readonly dpr: () => number;

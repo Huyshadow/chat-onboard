@@ -69,7 +69,7 @@ function playCanvas() {
   return { canvas, copies, ops };
 }
 
-function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?: number; raf?: FakeRaf } = {}) {
+function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?: number; raf?: FakeRaf; readPart?: (sha256: string) => Promise<string> } = {}) {
   const replies: WorkerReply[] = [];
   const fetch = vi.fn(async (_src: string) => ok('{"v":"5.7"}'));
   const player = createLottiePlayer({
@@ -80,6 +80,7 @@ function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?
     offscreen: (width, height) => ({ width, height }) as unknown as OffscreenCanvas,
     ...(opts.maxLoaded !== undefined && { maxLoaded: opts.maxLoaded }),
     ...(opts.raf && { raf: opts.raf.request, cancelRaf: opts.raf.cancel }),
+    ...(opts.readPart && { readPart: opts.readPart }),
   });
   const canvases: ReturnType<typeof playCanvas>[] = [];
   const play = (id: number, over: Partial<Extract<WorkerRequest, { type: 'play' }>> = {}) => {
@@ -157,6 +158,45 @@ describe('reaction lottie worker', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(FakeLottie.made[0]!.config).toMatchObject({ data: '{"v":"5.7","own":true}' });
     expect(replies[0]).toMatchObject({ type: 'ended', id: 1 });
+  });
+
+  describe('a downloaded part the worker reads itself (web, readPart)', () => {
+    const SHA = 'ab'.repeat(32);
+    it('src r/<sha256> with no data is read by readPart once per worker, never fetched', async () => {
+      const readPart = vi.fn(async (_sha: string) => '{"v":"5.7","part":true}');
+      const { replies, fetch, play } = setup({ readPart });
+      play(1, { src: `r/${SHA}` });
+      await vi.advanceTimersByTimeAsync(1100);
+      play(2, { src: `r/${SHA}` });
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(readPart.mock.calls).toEqual([[SHA]]);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(FakeLottie.made[0]!.config).toMatchObject({ data: '{"v":"5.7","part":true}' });
+      expect(replies.map((r) => [r.type, r.id])).toEqual([['ended', 1], ['ended', 2]]);
+    });
+
+    it('a part not in the cache fails the play and is read again next time', async () => {
+      const readPart = vi.fn().mockRejectedValueOnce(new Error('react part not cached')).mockResolvedValue('{"v":"5.7"}');
+      const { replies, play } = setup({ readPart });
+      play(1, { src: `r/${SHA}` });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(replies[0]).toMatchObject({ type: 'failed', id: 1 });
+      play(2, { src: `r/${SHA}` });
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(readPart).toHaveBeenCalledTimes(2);
+      expect(replies[1]).toMatchObject({ type: 'ended', id: 2 });
+    });
+
+    it('data from the page still wins, and any other src is fetched', async () => {
+      const readPart = vi.fn(async () => '{"v":"5.7"}');
+      const { fetch, play } = setup({ readPart });
+      play(1, { src: `r/${SHA}`, data: '{"v":"5.7","own":true}' });
+      play(2, { src: '/a/hover.json' });
+      play(3, { src: 'r/not-a-sha' });
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(readPart).not.toHaveBeenCalled();
+      expect(fetch.mock.calls.map(([src]) => src)).toEqual(['/a/hover.json', 'r/not-a-sha']);
+    });
   });
 
   it('a failed fetch reports failed and is not cached', async () => {

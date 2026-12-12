@@ -1,4 +1,5 @@
 import { createLottiePlayer } from './lottie-player';
+import { cachePartReader, globalCaches } from './part-reader';
 import { RawLottie } from '../engines/raw-lottie';
 
 // raw-worker (renderer benchmark): the animation worker's player with our own Lottie player (raw-lottie.ts) as the engine,
@@ -7,6 +8,7 @@ import { RawLottie } from '../engines/raw-lottie';
 const player = createLottiePlayer({
   create: (config) => new RawLottie(config),
   fetch: (src) => fetch(src),
+  readPart: cachePartReader(globalCaches()),
   post: (reply, transfer) => self.postMessage(reply, { transfer: transfer ?? [] }),
   now: () => performance.now(),
   raf: (callback) => self.requestAnimationFrame(callback),
