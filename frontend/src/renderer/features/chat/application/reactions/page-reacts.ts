@@ -99,14 +99,13 @@ function withOverlay(rows: ChatViewReacts['rows'], me: string, entries: readonly
 export function createPageReacts(d: PageReactsDeps): PageReacts {
   const listeners = new Set<(convId: number) => void>();
   const notify = (convId: number) => { for (const l of listeners) l(convId); };
-  // What I have on each message, for the merge ("clear with nothing to remove is dropped") and a clear's amount hint: the rows the page
-  // read from the store, each at its rev (the seq of the last log row applied), so an older read never replaces a newer one.
-  const mineByMsg = new Map<string, { rev: number; emojis: Set<string>; counts: Map<string, number> }>();
+  // Counts the page last read for each message, used as a hint when sending a clear.
+  const mineByMsg = new Map<string, { rev: number; counts: ReadonlyMap<string, number> }>();
   const setMine = (convId: number, serverId: number, rev: number, taps: ReadonlyMap<string, number>) => {
     const k = revKey(convId, serverId);
     const held = mineByMsg.get(k);
     if (held && held.rev > rev) return;
-    mineByMsg.set(k, { rev, emojis: new Set(taps.keys()), counts: new Map(taps) });
+    mineByMsg.set(k, { rev, counts: taps });
   };
   // view() reads the lane's overlay after telling it what the page read; the lane's own "changed" must not notify from inside a render.
   let inView = 0;
@@ -163,7 +162,6 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
         d.transmit(convId, ops);
         return true;
       },
-      mine: (convId, serverId) => mineByMsg.get(revKey(convId, serverId))?.emojis ?? new Set<string>(),
       mineCount: (convId, serverId, emoji) => mineByMsg.get(revKey(convId, serverId))?.counts.get(emoji) ?? 0,
       pull: () => d.pull?.() ?? Promise.resolve(),
       overlayChanged: (convId) => { if (inView === 0) notify(convId); },
@@ -224,6 +222,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
         }
         case 'reactsPulled': {
           for (const m of e.msgs) {
+            for (const op of m.ownOps ?? []) lane?.pulledOp(e.conv, m.msg, op.id, op.seq);
             const k = revKey(e.conv, m.msg);
             if (m.rev > (pulledByMsg.get(k)?.rev ?? 0)) pulledByMsg.set(k, { rev: m.rev, rows: m.rows });
           }
@@ -310,7 +309,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
           inView -= 1;
         }
       }
-      const entries = lane?.overlay(m.convId, m.seq, clientId) ?? [];
+      const entries = lane?.overlay(m.convId, m.seq, clientId, dbRev) ?? [];
       const sending = lane?.sendingMark(m.convId, m.seq, clientId) ?? false;
       const play = m.seq === null ? undefined : unplayed.get(revKey(m.convId, m.seq));
       if (!db && entries.length === 0 && !sending && !play) return undefined;

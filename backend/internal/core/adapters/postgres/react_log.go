@@ -77,7 +77,7 @@ func (f *Frames) Log(ctx context.Context, user string, conv, since int64, limit 
 	}
 
 	rows, err := tx.Query(ctx,
-		`SELECT id, server_id, user_id, COALESCE(react_key, ''), op, COALESCE(count, 0), created_at FROM react_ops
+		`SELECT id, server_id, user_id, COALESCE(react_key, ''), op, COALESCE(count, 0), created_at, device_id, client_react_id FROM react_ops
 		  WHERE conv_id = $1 AND id > $2 AND status = 'ok' AND txid < pg_snapshot_xmin(pg_current_snapshot())
 		  ORDER BY id LIMIT $3`, conv, since, limit+1)
 	if err != nil {
@@ -89,7 +89,7 @@ func (f *Frames) Log(ctx context.Context, user string, conv, since int64, limit 
 		var op string
 		var amount int32
 		var at time.Time
-		if err := rows.Scan(&r.Seq, &r.ServerID, &r.User, &r.Key, &op, &amount, &at); err != nil {
+		if err := rows.Scan(&r.Seq, &r.ServerID, &r.User, &r.Key, &op, &amount, &at, &r.Device, &r.ClientReactID); err != nil {
 			rows.Close()
 			return reaction.LogPage{}, err
 		}

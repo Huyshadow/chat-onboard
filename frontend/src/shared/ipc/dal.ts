@@ -161,6 +161,7 @@ const AppliedReactWire = z
 const LogRowWire = z
   .object({
     seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), msg: z.number().int().positive(), user: UserId, key: z.string().max(64),
+    clientReactId: z.string().min(1).max(64).optional(),
     op: z.enum(['add', 'clear']), amount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), at: z.string().max(64),
   })
   .strict();

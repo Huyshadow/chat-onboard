@@ -31,7 +31,6 @@ function rig(extra: Partial<ReactLaneDeps> = {}) {
     random: () => 0.5,
     setTimer: clock.schedule,
     transmit: () => accept,
-    mine: () => new Set(),
     pull: async () => undefined,
     overlayChanged: () => undefined,
     newId: () => `r${++n}`,

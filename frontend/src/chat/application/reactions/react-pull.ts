@@ -1,4 +1,4 @@
-import type { AppliedReact, LogPage, ReactCount, ReactSignal, ReactView } from '@shared/domain/chat-domain';
+import type { AppliedReact, LogPage, ReactPulledMessage, ReactSignal, ReactView } from '@shared/domain/chat-domain';
 import { foldLogRows, reactViewRows } from '@shared/domain/react-state';
 import { REACT_BACKOFF_MAX_MS, REACT_PULL_MAX_MSGS, REACT_PULL_MIN_INTERVAL_MS, REACT_PULL_RETRY_MS } from '@shared/limits';
 import { createReactQueues, type ReactQueues } from './react-queues';
@@ -83,7 +83,7 @@ export interface ReactPullDeps {
    * R4, the draw: the folded state of the messages a page moves, as the rows the chat view draws, handed over the moment the page
    * arrives and not after its save. The save runs beside the draw; the window keeps the state until the store shows the same or a newer rev.
    */
-  early?(conv: number, msgs: { msg: number; rev: number; rows: ReactCount[] }[]): void;
+  early?(conv: number, msgs: ReactPulledMessage[]): void;
   /** A pull or its store write failed. */
   failed?(conv: number, err: unknown): void;
   /** Sync events for the test harness (signal_recv, signal_skipped, pull_start/end, verify, diverged, apply.batch, converged, resync_required, restore, clear_mismatch, error). Absent: nothing is emitted. */
@@ -268,12 +268,17 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       }
       for (const r of rows) seen.set(r.msg, r.seq);
       if (deps.early) {
-        // A message this device does not store is not drawn, and a seq it already holds is not news: the store's rule, in memory.
+        // Fold only stored messages. An operation ID can reconcile an overlay even if the store already has that row.
         const held = await deps.store.reactStates(conv, [...msgs]);
-        const drawn: { msg: number; rev: number; rows: ReactCount[] }[] = [];
+        const drawn: ReactPulledMessage[] = [];
         for (const h of held) {
-          const fold = foldLogRows(h.rows, h.rev, rows.filter((r) => r.msg === h.msg), me);
-          if (fold.rev > h.rev) drawn.push({ msg: h.msg, rev: fold.rev, rows: reactViewRows(fold.rows) });
+          const messageRows = rows.filter((r) => r.msg === h.msg);
+          const fold = foldLogRows(h.rows, h.rev, messageRows, me);
+          const ownOps = messageRows.flatMap((r) => r.user === me && r.clientReactId
+            ? [{ id: r.clientReactId, seq: r.seq }] : []);
+          if (fold.rev > h.rev || ownOps.length > 0) {
+            drawn.push({ msg: h.msg, rev: fold.rev, rows: reactViewRows(fold.rows), ...(ownOps.length > 0 && { ownOps }) });
+          }
         }
         if (drawn.length > 0) deps.early(conv, drawn);
       }

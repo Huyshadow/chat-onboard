@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
 import { MAX_REACT_BYTES, type ReactEvent, type ReactOpWire } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState, ReactLast } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_LOG_ROWS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from './limits';
 import { WebChatSnapshot, WebMessage, WebReactLast, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -30,11 +30,12 @@ const ReactAckMsg = z.discriminatedUnion('status', [
 // A pulled message's rows as the chat view draws them (R4: the page draws them before the store has them); the same shape as the desktop's.
 const ReactPulledMsg = z.object({
   msg: Id, rev: Id,
+  ownOps: z.optional(z.array(z.object({ id: Text(64), seq: Id })).check(z.maxLength(MAX_LOG_ROWS))),
   rows: z.array(z.object({ userId: z.string().check(z.maxLength(64)), reactKey: Text(64), count: Id })).check(z.maxLength(MAX_REACT_ROWS)),
 });
 // What the Worker's engine tells the page's reaction lane (see ReactEvent in the domain); the same shapes as the desktop's.
 const ReactEventMsg = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('reactsPulled'), conv: Id, msgs: z.array(ReactPulledMsg).check(z.maxLength(MAX_REACT_VIEW_MSGS)) }),
+  z.object({ type: z.literal('reactsPulled'), conv: Id, msgs: z.array(ReactPulledMsg).check(z.maxLength(MAX_LOG_ROWS)) }),
   z.object({ type: z.literal('ack'), ack: ReactAckMsg }),
   z.object({ type: z.literal('caughtUp') }),
   z.object({ type: z.literal('messageAcked'), clientMsgId: Text(64), serverId: Id }),

@@ -29,7 +29,6 @@ function rig(observe?: ReactObserver) {
     random: () => 0.5,
     setTimer: clock.schedule,
     transmit: (_conv, ops) => { sent.push(ops.map((o) => o.client_react_id)); return accept; },
-    mine: () => new Set(),
     pull: async () => undefined,
     overlayChanged: () => undefined,
     newId: () => `r${++n}`,
@@ -127,7 +126,7 @@ describe('observation off', () => {
       const lane = createReactLane({
         device: 'd1',
         pending: createPendingReacts(memoryStorage(), 'k'), now: () => START + clock.now(), random: () => 0.5, setTimer: clock.schedule,
-        transmit: () => { log.info('chat.transmit'); return true; }, mine: () => new Set(),
+        transmit: () => { log.info('chat.transmit'); return true; },
         pull: async () => undefined, overlayChanged: () => undefined, newId: () => `r${++n}`,
         ...(observe && { observe }),
       });

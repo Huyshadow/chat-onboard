@@ -21,7 +21,7 @@ describe('lane queue counts (the live page\'s react_q)', () => {
       device: 'd1',
       pending: createPendingReacts(memoryStorage(), 'k'),
       now: () => 1_800_000_000_000 + clock.now(), random: () => 0.5, setTimer: clock.schedule,
-      transmit: () => true, mine: () => new Set(),
+      transmit: () => true,
       pull: async () => undefined, overlayChanged: () => undefined, newId: () => `r${++n}`,
     });
     expect(lane.counts()).toEqual({ pending: 0, inflight: 0 });
