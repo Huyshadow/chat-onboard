@@ -1,4 +1,4 @@
-/** Where the downloaded parts of the react catalogue are kept, by sha256 (desktop: files; web: IndexedDB). */
+/** Where the downloaded parts of the react catalogue are kept, by sha256 (desktop: files; web: Cache Storage). */
 export interface ReactPartFiles {
   has(sha256: string): Promise<boolean>;
   /** Stores the bytes under their sha256 (a second save of the same sha256 is harmless) and returns the `localPath`. */

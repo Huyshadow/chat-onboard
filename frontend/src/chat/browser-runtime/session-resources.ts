@@ -19,7 +19,7 @@ import { postReacts } from './posts';
 import { openStore, signOut } from './tenure';
 
 export function buildSessionResources(rt: RuntimeContext, h: Holding, record: ChatSessionRecord) {
-  // Downloaded react parts live in their own IndexedDB database, by sha256 (react-parts-web.ts); one store per session.
+  // Downloaded react parts live in the origin's Cache Storage, by sha256 (react-parts-web.ts); one store per session.
   const attachments: AttachmentWiring<BlobSourceRegistry> = {
     sources: () => h.sources,
     inspect: (sources, isCurrent) => async (file) => {
@@ -79,7 +79,7 @@ export function buildSessionResources(rt: RuntimeContext, h: Holding, record: Ch
         if (row.filePath !== null) await h.store?.deleteReactBlobs([row.filePath, stillPathOf(row.filePath)]);
       },
     },
-    reactParts: (_identity, observe) => createWebReactParts({ idb: rt.deps.idb, log: rt.log, observe }),
+    reactParts: (_identity, observe) => (rt.deps.caches ? createWebReactParts({ caches: rt.deps.caches, log: rt.log, observe }) : null),
     reactUploadsChanged: (rows) => {
       if (rt.state.holding === h) rt.post({ type: 'reactUploads', items: rows.map(reactUploadViewOf) });
     },

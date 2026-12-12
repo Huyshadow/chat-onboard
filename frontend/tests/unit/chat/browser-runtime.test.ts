@@ -17,6 +17,7 @@ import type { ChatViewMessage } from '../../../src/shared/domain/chat-view';
 import { CHAT_PAGE } from '../../../src/shared/limits';
 import type { FromWorker, ToWorker } from '../../../src/shared/web-worker-protocol';
 import { MAX_UPLOAD_BYTES } from '../../../src/shared/media';
+import { fakeCaches } from '../../helpers/fake-caches';
 import { fakeServer } from '../../helpers/fake-cs';
 import { fakeZlM3 } from '../../helpers/fake-zl-m3';
 
@@ -102,6 +103,7 @@ type MediaRequest = { method: string; path: string; signal: AbortSignal };
 
 async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<string>; deviceId?: () => Promise<string>; history?: Parameters<typeof fakeServer>[1]; reactsFetch?: typeof fetch } = {}) {
   const base = new IDBFactory();
+  const parts = fakeCaches();
   const opened: string[] = [];
   // Counts opens by name; everything else is the real fake-indexeddb.
   const idb = {
@@ -150,6 +152,7 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
       locks: lock.locks,
       idb,
       keyRange: IDBKeyRange,
+      caches: parts.caches,
       connect: (socketPort, host) => {
         const socket = nodeConnect(socketPort, host);
         sockets.push(socket);
@@ -227,7 +230,7 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
   const lockName = `chat:${USER}@${relayServer}`;
   const attach = (p: Peer) => p.send({ type: 'attach', user: USER });
   const dbNames = () => opened.filter((n) => n !== 'chat-session');
-  return { base, opened, history, server, relayServer, lock, lockName, logs, peer, attach, storedMessages, deletable, blockWrites, dbNames, openGate, sockets, zl, media, outboxRows };
+  return { base, parts, opened, history, server, relayServer, lock, lockName, logs, peer, attach, storedMessages, deletable, blockWrites, dbNames, openGate, sockets, zl, media, outboxRows };
 }
 
 describe('browser runtime', () => {
@@ -252,17 +255,7 @@ describe('browser runtime', () => {
     const t = await setup({ reactsFetch });
     const p = t.peer();
     t.attach(p);
-    const kept = async () => {
-      // Opening a missing database would create it empty at version 1 and the runtime would never get its store.
-      if (!(await t.base.databases()).some((d) => d.name === 'chat-react-parts')) return false;
-      const request = t.base.open('chat-react-parts');
-      const db = await new Promise<IDBDatabase>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
-      try {
-        if (!db.objectStoreNames.contains('reactParts')) return false;
-        const get = db.transaction('reactParts', 'readonly').objectStore('reactParts').get(sha);
-        return await new Promise<boolean>((resolve, reject) => { get.onsuccess = () => resolve(get.result !== undefined); get.onerror = () => reject(get.error); });
-      } finally { db.close(); }
-    };
+    const kept = async () => t.parts.keys('chat-react-parts').includes(`/react-parts/${sha}`);
     for (let n = 0; n < 800 && !(await kept()); n++) await sleep(5);
     expect(await kept()).toBe(true);
     expect(gets).toEqual(['/api/media/part-1']);

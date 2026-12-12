@@ -12,6 +12,11 @@ export interface ReactPartSource {
   text(localPath: string): Promise<string>;
   /** `cb` once, when `url(localPath)` will answer (web: the part was read from the page's database). Returns the cancel. Absent: `url` is always ready. */
   whenUrlReady?(localPath: string, cb: () => void): () => void;
+  /**
+   * Web: the animation worker reads a part's JSON itself from Cache Storage, so a renderer that `readsParts` is given the part's
+   * `r/<sha256>` and no text (the page reads nothing and copies nothing per play). Absent: the page reads `text` and sends it.
+   */
+  workerReads?: boolean;
   /** The page wanted `part` of `key` and the device has none: `react.part_missing`, at most once per key and part per session. */
   missing(key: string, part: ReactPartName): void;
 }
