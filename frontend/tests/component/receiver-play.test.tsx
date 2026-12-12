@@ -282,11 +282,12 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     }
   });
 
-  it('a small tap on an emoji the pill does not show (past its 3 icons) is marked played without a play or a slot', () => {
+  it('a small tap on an emoji the pill does not show (past its 3 icons) floats over the pill, and its end frees the slot', async () => {
     const budget = createReceiveBudget({ small: 2, big: 1 });
     const renderer = new FakeRenderer();
     const seen = vi.fn();
     assets.urls.set('like/center.json', '/assets/like/center.json');
+    assets.urls.set('wow/center.json', '/assets/wow/center.json');
     const four = (unplayed: ChatViewReacts['unplayed']): ChatViewReacts => ({
       rows: [
         { userId: 'alice', reactKey: 'heart', count: 4 }, { userId: 'alice', reactKey: 'like', count: 3 },
@@ -303,15 +304,16 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     );
     const view = renderWithReactions(page(four({ reactKey: 'wow', rev: 21 })));
     showPill(1);
-    // 'wow' is 4th: no icon to draw on, so nothing would ever end the play and the pill would hold its slot.
-    expect(renderer.plays).toHaveLength(0);
+    // 'wow' is 4th: it plays above the pill; the pill keeps its 3 icons.
+    expect(renderer.plays.map((p) => p.req.reactKey)).toEqual(['wow']);
+    expect(view.getByTestId('reaction-float')).toBeTruthy();
+    expect(view.container.querySelectorAll('.chat-react-chip [data-react-key]')).toHaveLength(3);
     expect(seen.mock.calls.map((c) => c[0])).toEqual([21]);
+    expect(budget.stats().active.small).toBe(1);
+    // Its play ends: the float goes and the slot is free, so the pill is not stuck.
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    expect(view.queryByTestId('reaction-float')).toBeNull();
     expect(budget.stats().active.small).toBe(0);
-    // The pill is not stuck: a newer tap on a shown emoji plays.
-    view.rerender(page(four({ reactKey: 'like', rev: 22 })));
-    expect(renderer.plays).toHaveLength(1);
-    expect(renderer.plays[0]!.req).toMatchObject({ reactKey: 'like' });
-    expect(seen.mock.calls.map((c) => c[0])).toEqual([21, 22]);
   });
 
   it('a pill in line that unmounts leaves the line', async () => {
@@ -899,8 +901,9 @@ describe('receiver in the browser thread', () => {
 });
 
 describe('my own tap on an emoji the pill does not show', () => {
-  it('a small tap past the pill\'s 3 icons plays nothing and does not cut off a received play on that pill', () => {
+  it('a small tap past the pill\'s 3 icons floats over the pill, and once it ends a received play on that pill plays', async () => {
     const renderer = new FakeRenderer();
+    assets.urls.set('wow/center.json', '/assets/wow/center.json');
     const four = (unplayed: ChatViewReacts['unplayed']): ChatViewReacts => ({
       rows: [
         { userId: 'alice', reactKey: 'heart', count: 4 }, { userId: 'alice', reactKey: 'like', count: 3 },
@@ -913,13 +916,15 @@ describe('my own tap on an emoji the pill does not show', () => {
         <ReactChip reacts={r} viewer="bob" sender="bob" flash={flash} onUnplayedSeen={() => undefined} />
       </ReactionRendererContext.Provider>
     );
-    // I tapped 'wow', 4th on the pill: no icon to play it on.
+    // I tapped 'wow', 4th on the pill: it plays above the pill.
     const view = renderWithReactions(chip(four(null), { reactKey: 'wow', size: 'small', nonce: 1 }));
     showPill(1);
-    expect(renderer.plays).toHaveLength(0);
-    // Alice's tap on 'heart' arrives: it plays and is not stopped by my tap that never drew.
+    expect(renderer.plays.map((p) => p.req.reactKey)).toEqual(['wow']);
+    expect(view.getByTestId('reaction-float')).toBeTruthy();
+    // My play ends; Alice's tap on 'heart' arrives and plays on its icon.
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    expect(view.queryByTestId('reaction-float')).toBeNull();
     view.rerender(chip(four({ reactKey: 'heart', rev: 7 }), { reactKey: 'wow', size: 'small', nonce: 1 }));
-    expect(renderer.plays.map((p) => p.req.reactKey)).toEqual(['heart']);
-    expect(renderer.stopped).toBe(0);
+    expect(renderer.plays.map((p) => p.req.reactKey)).toEqual(['wow', 'heart']);
   });
 });

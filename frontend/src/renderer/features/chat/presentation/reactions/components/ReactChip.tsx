@@ -36,7 +36,7 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * except the pill's latest: a refused pill keeps its newest tap (not marked played; a newer tap on it replaces it, so the ones
  * between never play) and gets in line; when a slot frees for it, that latest tap plays. REACTION_RECEIVE_LATEST=0 drops them all.
  * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen, and so is a small tap on
- * an emoji past the pill's CHIP_ICONS icons: it has no icon to play on, so nothing would end it and the pill would keep its slot.
+ * an emoji the pill no longer counts. A small tap on an emoji counted past the pill's CHIP_ICONS icons plays over the pill (`.chat-react-float`).
  * After a received play ends the pill rests before the next: under a flood every pull brings a newer tap, and without the rest
  * every pill would animate without a break. The rest follows the load when the play ends: 300 ms when the workers are calm, up
  * to REACTION_RECEIVE_COOLDOWN_MS (2 s) when they are busy or the page's share is nearly full (receive-rules.ts, step 18).
@@ -83,7 +83,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const reactKey = unplayed?.reactKey ?? null;
   const big = unplayed?.effect === 'big';
   const at = unplayed?.at;
-  const onPill = reactKey !== null && totalsOf(reacts).slice(0, CHIP_ICONS).some((t) => t.key === reactKey);
+  const counted = reactKey !== null && totalsOf(reacts).some((t) => t.key === reactKey);
   const config = useReactionConfig();
   const { receivePlay, receiveLatest, receiveCooldownMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
   const gate = useScrollGate(config.scrollSpeedLimitPxS);
@@ -105,8 +105,8 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     /** Starts the play or drops it; false when the pill waits in line with its latest tap (not marked played). */
     const start = () => {
       const size: PlaySize = big ? 'big' : 'small';
-      // Stale: it arrived long before anyone could see it; the count already shows it. A small tap off the pill has no icon to play on.
-      const stale = (at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS) || (size === 'small' && !onPill);
+      // Stale: it arrived long before anyone could see it; the count already shows it. A small tap the pill does not count has nothing to play on.
+      const stale = (at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS) || (size === 'small' && !counted);
       const given = handedSlot.current;
       handedSlot.current = null;
       // The slot of the play this one replaces (restart) goes first, so the pill can take it again.
@@ -159,7 +159,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
       clearTimeout(timer);
       giveUp?.();
     };
-  }, [seen, seenSince, reactKey, rev, big, at, onPill, waits, handed, budget, receiveLatest, latest, free, giveBack, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
+  }, [seen, seenSince, reactKey, rev, big, at, counted, waits, handed, budget, receiveLatest, latest, free, giveBack, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
   useEffect(() => () => {
     free();
     giveBack();
@@ -209,6 +209,32 @@ function useCountBump(total: number): number {
   return bump;
 }
 
+/** How long a floated play's still icon fades out after its play ended (thread.css `chat-react-float-out`). */
+const FLOAT_LEAVE_MS = 220;
+
+/**
+ * The floated play that just ended: its still icon stays FLOAT_LEAVE_MS while it fades out, so the float does not blink away.
+ * It holds no slot and no renderer: the play's end already freed them.
+ */
+function useFloatLeave(floating: ReactFlash | null): ReactFlash | null {
+  const [leaving, setLeaving] = useState<ReactFlash | null>(null);
+  const last = useRef<ReactFlash | null>(null);
+  useEffect(() => {
+    if (floating) {
+      last.current = floating;
+      setLeaving(null);
+      return;
+    }
+    const ended = last.current;
+    last.current = null;
+    if (!ended) return;
+    setLeaving(ended);
+    const t = setTimeout(() => setLeaving(null), FLOAT_LEAVE_MS);
+    return () => clearTimeout(t);
+  }, [floating]);
+  return leaving;
+}
+
 /**
  * A message's reacts on its bubble: the most tapped icons and the sum of everyone's taps (every number on screen is
  * a sum of taps). It only shows: a click opens the reactions dialog, hovering shows nothing, and pressing an icon sends
@@ -250,16 +276,8 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   const bump = useCountBump(total);
   // My own tap's play first; otherwise the receiver's play of another member's tap. My tap ends a received play on this pill
   // (it is never drawn, so its slot would be held and a newer received tap would wait on it).
-  const asked = flash && flash.nonce !== ended ? flash : null;
-  // A small tap on an emoji the pill counts but does not show (past its CHIP_ICONS icons) has no icon to play on: it is over at once,
-  // else it would never end and would cut off every received play on this pill. Not counted yet (my first tap on its way): it waits.
-  const offPill = asked?.size === 'small' && totals.some((t) => t.key === asked.reactKey)
-    && !totals.slice(0, CHIP_ICONS).some((t) => t.key === asked.reactKey);
-  const mine = offPill ? null : asked;
-  const offPillNonce = offPill ? asked.nonce : null;
-  useEffect(() => {
-    if (offPillNonce !== null) setEnded(offPillNonce);
-  }, [offPillNonce]);
+  // Not counted yet (my first tap on its way): it waits for the pill to count it.
+  const mine = flash && flash.nonce !== ended ? flash : null;
   const shadowed = mine !== null && playing.play !== null;
   const endReceived = playing.done;
   useEffect(() => {
@@ -274,6 +292,12 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
     const r = chip.current.getBoundingClientRect();
     setBurstAt({ nonce: bigNonce, x: r.left + r.width / 2, y: r.top + r.height / 2 });
   }, [bigNonce, drawn]);
+  // A small play on an emoji the pill counts but does not show (past its CHIP_ICONS icons) floats over the pill's total instead:
+  // the pill keeps its width and its top icons, and the play still ends, so it never holds the pill's slot.
+  const shown = totals.slice(0, CHIP_ICONS);
+  const floating = live?.size === 'small' && !shown.some((t) => t.key === live.reactKey) && totals.some((t) => t.key === live.reactKey)
+    ? live : null;
+  const leaving = useFloatLeave(floating);
   if (total === 0 && !reacts.failed && !reacts.sending) return null;
   const end = (nonce: number) => () => (nonce < 0 ? playing.done() : setEnded(nonce));
   const words = totals.map((t) => `${labelOf(t.key)} ${t.count}`).join(', ');
@@ -283,11 +307,22 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
       {total > 0 && (
         <button ref={chip} type="button" className="chat-react-chip" aria-haspopup="dialog" aria-expanded={open}
           aria-label={`Reactions: ${words}${reacts.pending ? ', sending' : ''}`} onClick={() => setOpen(true)}>
-          {totals.slice(0, CHIP_ICONS).map((t) => live?.size === 'small' && live.reactKey === t.key
+          {shown.map((t) => live?.size === 'small' && live.reactKey === t.key
             ? <ReactionLottie key={`${t.key}:${live.nonce}`} reactKey={t.key} size={CHIP_ICON_PX} clip="tap" onDone={end(live.nonce)} />
             : <ReactIcon key={t.key} reactKey={t.key} size={CHIP_ICON_PX} />)}
           <span key={bump} className={bump > 0 ? 'chat-react-total chat-react-bump' : 'chat-react-total'} data-testid="react-total">{capCount(total)}</span>
         </button>
+      )}
+      {floating && total > 0 && (
+        <span className="chat-react-float" data-testid="reaction-float" aria-hidden="true">
+          <ReactionLottie key={`${floating.reactKey}:${floating.nonce}`} reactKey={floating.reactKey} size={CHIP_ICON_PX} clip="tap"
+            onDone={end(floating.nonce)} />
+        </span>
+      )}
+      {!floating && leaving && total > 0 && (
+        <span key={leaving.nonce} className="chat-react-float chat-react-float-out" aria-hidden="true">
+          <ReactIcon reactKey={leaving.reactKey} size={CHIP_ICON_PX} />
+        </span>
       )}
       {reacts.failed && <small className="chat-meta chat-failed"> Not saved</small>}
       {/* A8: a tap kept from before a restart is being resent; it is not in the database yet and is not counted. It has no

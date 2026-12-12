@@ -29,6 +29,7 @@
 //   REACTION_REST_BUSY_THRESHOLD=<0..1>       default 0.7; workers this busy (or more) rest the most
 //   REACTION_REST_BUDGET_THRESHOLD=<0..1>     default 0.75; the page's received share this used (24 of 32 small) rests the most
 //   REACTION_COUNT_BUMP=0|1                   default 1; a pill's count grows with a short CSS bump (no renderer, no worker, no share)
+//   REACTION_MY_REACTS=0|1                    default 0; the picker's "My reacts" tab (custom react upload); off = the panel shows the builtins only
 //
 //   REACTION_WORKER_CLOCK=raf|timeout         default raf: a worker play draws on the worker's requestAnimationFrame (display frames,
 //                                             still at most 60 fps); timeout = a 60 fps timer per play (8 Dec bench: raf ~25% less
@@ -74,6 +75,8 @@ export interface ReactionConfig {
   restBusyThreshold: number;
   restBudgetThreshold: number;
   countBump: boolean;
+  /** The picker's "My reacts" tab (my custom reacts, upload and manage); off for now. */
+  myReacts: boolean;
   /** What paces a worker play's frames: a 60 fps timer, or the worker's requestAnimationFrame. */
   workerClock: WorkerClock;
 }
@@ -87,7 +90,7 @@ export type ReceivePlay = (typeof RECEIVE_PLAYS)[number];
 export const DEFAULT_REACTION_CONFIG: ReactionConfig = {
   renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receiveLatest: true, receivePlay: 'trailing', receiveCooldownMs: 2000,
   scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
-  adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true,
+  adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true, myReacts: false,
   workerClock: 'raf',
 };
 
@@ -122,6 +125,7 @@ const KEYS: { [K in keyof ReactionConfig]: Key } = {
   restBusyThreshold: share('REACTION_REST_BUSY_THRESHOLD'),
   restBudgetThreshold: share('REACTION_REST_BUDGET_THRESHOLD'),
   countBump: flag('REACTION_COUNT_BUMP'),
+  myReacts: flag('REACTION_MY_REACTS'),
   workerClock: { env: 'REACTION_WORKER_CLOCK', read: (t) => t, valid: (v) => WORKER_CLOCKS.includes(v as WorkerClock), says: WORKER_CLOCKS.join(' or ') },
 };
 const FIELDS = Object.keys(KEYS) as (keyof ReactionConfig)[];
