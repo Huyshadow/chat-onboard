@@ -133,7 +133,7 @@ the other 20 show the existing placeholder until their stills arrive.
   (desktop through the `media:` protocol, web through `blob:` object URLs). ThorVG workers receive
   the Lottie JSON as data, not a URL, so no `connect-src` change *(builder confirms for web)*.
 - Storage: files keyed by sha256 so identical bytes are stored once — desktop under
-  `userData/reacts/<sha256>`, web in an IndexedDB blob store; the renderer gets a URL per part
+  `userData/reacts/<sha256>`, web in the origin's Cache Storage (`chat-react-parts`); the renderer gets a URL per part
   (file URL / object URL).
 - Bundled bar reacts: the build keeps `src/renderer/assets/reactions/<key>/` for the 6 bar keys
   only, with a small generated manifest (`key → part → sha256`). *(My call)* They act as storage

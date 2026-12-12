@@ -11,6 +11,8 @@ export interface BrowserRuntimeDeps {
   locks: LockManager;
   idb: IDBFactory;
   keyRange: typeof IDBKeyRange;
+  /** Where downloaded react parts are kept (Cache Storage). Absent outside a secure context: parts are then never downloaded and pills draw their placeholder. */
+  caches?: CacheStorage;
   connect: Connect;
   /** The chat servers the bridge relays to, in the order it lists them; the client starts at its device's index and fails over. */
   servers: ChatAddress[];

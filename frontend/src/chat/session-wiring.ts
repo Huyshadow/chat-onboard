@@ -108,7 +108,7 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
     stage?(pick: SelectedReact, identity: SessionIdentity): Promise<PickedReact>;
   };
   /**
-   * Where this identity keeps the downloaded react parts (by sha256): desktop files, web IndexedDB. Absent (or null): the
+   * Where this identity keeps the downloaded react parts (by sha256): desktop files, web Cache Storage. Absent (or null): the
    * catalogue is stored but no part is downloaded.
    */
   reactParts?(identity: SessionIdentity, observe: ReactObserver): ReactPartFiles | null;

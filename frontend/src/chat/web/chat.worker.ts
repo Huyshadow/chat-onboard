@@ -8,6 +8,10 @@ import { chatServersOf, createWebDeviceSource, createWebTokenSource } from './we
 const post = (message: FromWorker) => self.postMessage(message);
 const log = createLogger([(line) => console.log(line)], { worker: 'chat' });
 
+// React parts used to be an IndexedDB database of this name; they live in Cache Storage now. Dropping it frees the space
+// (a blocked delete finishes once the old tab closes).
+indexedDB.deleteDatabase('chat-react-parts');
+
 // Messages that arrive before the bridge config does wait here, in order.
 const queued: unknown[] = [];
 let runtime: BrowserRuntime | null = null;
@@ -39,6 +43,7 @@ readChatServers().then(
       locks: navigator.locks,
       idb: indexedDB,
       keyRange: IDBKeyRange,
+      ...(self.isSecureContext && { caches: self.caches }),
       connect: wsConnect(new URL('/relay', self.location.origin.replace(/^http/, 'ws')).href),
       servers,
       getToken: createWebTokenSource(),

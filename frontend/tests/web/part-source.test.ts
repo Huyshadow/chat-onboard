@@ -1,11 +1,11 @@
 // react asset sync, Task 9: the page's source of downloaded react parts (desktop and web) and its react.part_missing event.
-import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { createWebReactParts } from '../../src/chat/browser-runtime/react-parts-web';
 import { createDesktopPartSource } from '../../src/renderer/features/chat/adapters/desktop/desktop-part-source';
 import { createPartSource } from '../../src/renderer/features/chat/adapters/part-source';
 import { createWebPartSource } from '../../src/renderer/features/chat/adapters/web/web-part-source';
 import type { ReactObserver } from '../../src/shared/observe/event';
+import { fakeCaches } from '../helpers/fake-caches';
 
 const SHA = '12'.repeat(32);
 const idle = { url: () => null, text: async () => '' };
@@ -53,16 +53,16 @@ describe('desktop part source', () => {
 
 describe('web part source', () => {
   const bytes = new TextEncoder().encode('{"v":"5","fr":60,"ip":0,"op":9}');
-  it('answers null until the page has read the part, then the object URL; text comes straight from the database', async () => {
-    const idb = new IDBFactory();
-    // The chat Worker's store saves the part into the shared database; the page's source reads it.
-    const worker = createWebReactParts({ idb, urls: { createObjectURL: () => 'blob:worker' } });
+  it('answers null until the page has read the part, then the object URL; text comes straight from the cache', async () => {
+    const { caches } = fakeCaches();
+    // The chat Worker's store saves the part into the shared cache; the page's source reads it.
+    const worker = createWebReactParts({ caches, urls: { createObjectURL: () => 'blob:worker' } });
     const { sha256 } = await import('@noble/hashes/sha2.js');
     const { bytesToHex } = await import('@noble/hashes/utils.js');
     const sha = bytesToHex(sha256(bytes));
     const localPath = await worker.save(sha, bytes);
 
-    const page = createWebPartSource({ idb, urls: { createObjectURL: () => 'blob:page' } });
+    const page = createWebPartSource({ caches, urls: { createObjectURL: () => 'blob:page' } });
     expect(page.url(localPath)).toBeNull();
     const ready = vi.fn();
     page.whenUrlReady!(localPath, ready);
@@ -71,8 +71,8 @@ describe('web part source', () => {
     await expect(page.text(localPath)).resolves.toBe(new TextDecoder().decode(bytes));
   });
 
-  it('a part that is not in the database never becomes ready, and its text rejects', async () => {
-    const page = createWebPartSource({ idb: new IDBFactory(), urls: { createObjectURL: () => 'blob:page' } });
+  it('a part that is not in the cache never becomes ready, and its text rejects', async () => {
+    const page = createWebPartSource({ caches: fakeCaches().caches, urls: { createObjectURL: () => 'blob:page' } });
     const ready = vi.fn();
     page.whenUrlReady!(`r/${SHA}`, ready);
     await expect(page.text(`r/${SHA}`)).rejects.toThrow();
@@ -80,5 +80,49 @@ describe('web part source', () => {
     expect(ready).not.toHaveBeenCalled();
     expect(page.url(`r/${SHA}`)).toBeNull();
     expect(page.url('r/not-a-sha')).toBeNull();
+  });
+
+  it('reads a clip\'s JSON from the cache once, then answers it from memory', async () => {
+    const { caches } = fakeCaches();
+    const { sha256 } = await import('@noble/hashes/sha2.js');
+    const { bytesToHex } = await import('@noble/hashes/utils.js');
+    const localPath = await createWebReactParts({ caches, urls: { createObjectURL: () => 'blob:worker' } }).save(bytesToHex(sha256(bytes)), bytes);
+    let matches = 0;
+    const counted = {
+      open: async (name: string) => {
+        const c = await caches.open(name);
+        return { match: (key: string) => { matches++; return c.match(key); }, put: c.put.bind(c) };
+      },
+    } as unknown as CacheStorage;
+    const page = createWebPartSource({ caches: counted, urls: { createObjectURL: () => 'blob:page' } });
+    const reads: string[] = [];
+    for (let i = 0; i < 5; i++) reads.push(await page.text(localPath));
+    expect(new Set(reads)).toEqual(new Set([new TextDecoder().decode(bytes)]));
+    expect(matches).toBe(1);
+  });
+
+  it('a missing clip is read again next time, not remembered as missing', async () => {
+    const { caches } = fakeCaches();
+    const page = createWebPartSource({ caches, urls: { createObjectURL: () => 'blob:page' } });
+    const { sha256 } = await import('@noble/hashes/sha2.js');
+    const { bytesToHex } = await import('@noble/hashes/utils.js');
+    const sha = bytesToHex(sha256(bytes));
+    await expect(page.text(`r/${sha}`)).rejects.toThrow();
+    await createWebReactParts({ caches, urls: { createObjectURL: () => 'blob:worker' } }).save(sha, bytes);
+    await expect(page.text(`r/${sha}`)).resolves.toBe(new TextDecoder().decode(bytes));
+  });
+
+  it('says the animation worker reads parts itself only when there is Cache Storage', () => {
+    expect(createWebPartSource({ caches: fakeCaches().caches }).workerReads).toBe(true);
+    expect(createWebPartSource({}).workerReads).toBeUndefined();
+  });
+
+  it('without Cache Storage (not a secure context) no part becomes ready', async () => {
+    const page = createWebPartSource({ urls: { createObjectURL: () => 'blob:page' } });
+    const ready = vi.fn();
+    page.whenUrlReady!(`r/${SHA}`, ready);
+    await expect(page.text(`r/${SHA}`)).rejects.toThrow();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ready).not.toHaveBeenCalled();
   });
 });

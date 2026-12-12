@@ -7,6 +7,7 @@ export interface PartSourceDeps {
   url(localPath: string): string | null;
   text(localPath: string): Promise<string>;
   whenUrlReady?(localPath: string, cb: () => void): () => void;
+  workerReads?: boolean;
   /** The page's observer (undefined while observing is off). */
   observer?(): ReactObserver | undefined;
   /** Where the debug line goes (default: `console.debug`, one JSON line like the page observer's). */
@@ -25,6 +26,7 @@ export function createPartSource(deps: PartSourceDeps): ReactPartSource {
     url: deps.url,
     text: deps.text,
     ...(deps.whenUrlReady && { whenUrlReady: deps.whenUrlReady }),
+    ...(deps.workerReads && { workerReads: true }),
     missing(key: string, part: ReactPartName) {
       const id = `${key}/${part}`;
       if (reported.has(id)) return;

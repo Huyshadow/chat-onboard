@@ -45,7 +45,7 @@ async function start(): Promise<void> {
   const api = createWorkerChatApi(worker);
   // One probe, one set of receive rules and one picker flag for this page, made here and passed down.
   const probe = createPageProbe();
-  const services = createPageServices(probe, createWebPartSource({ idb: indexedDB, probe }));
+  const services = createPageServices(probe, createWebPartSource({ ...(isSecureContext && { caches }), probe }));
   root.render(<ReactionFactoryContext.Provider value={reactions}><PageServicesProvider services={services}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api, probe)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate></PageServicesProvider></ReactionFactoryContext.Provider>);
 }
 
