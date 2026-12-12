@@ -15,6 +15,12 @@ export interface PlayRequest {
   reactKey: string;
   file: ReactionClipFile;
   src: string;
+  /**
+   * The clip's JSON as text, when the page already holds it (a downloaded react part: no network, no `media:` fetch). `src` is then only
+   * its name (cache key). Only the ThorVG worker renderers take it; the bench renderers still fetch `src`. Not needed when the renderer
+   * `readsParts` and `src` is the part's `r/<sha256>`.
+   */
+  data?: string;
   /** CSS pixels; the renderer scales by dpr itself. */
   width: number;
   height: number;
@@ -58,6 +64,11 @@ export const SMALL_CAP = 40;
 
 export interface ReactionRenderer {
   readonly kind: RendererKind;
+  /**
+   * Its player reads a downloaded part itself when `src` is the part's `r/<sha256>` and no `data` comes (web: from Cache Storage, in
+   * the animation worker). Absent: the page must send the JSON as `data`.
+   */
+  readonly readsParts?: boolean;
   /** null = not played (reduced motion, cap reached, renderer unavailable): show the static image. Never throws. */
   play(r: PlayRequest): PlayHandle | null;
   /** Starts what the first play needs (a worker pool) ahead of it, so the first picker open does not pay for it. Optional, idempotent. */

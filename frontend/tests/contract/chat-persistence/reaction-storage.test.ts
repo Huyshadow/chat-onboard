@@ -47,7 +47,7 @@ function sqlite(): Harness & { file: string } {
     reacts: async () => db.reactions.reacts(),
     myReacts: async (owner) => db.reactions.myReacts(owner),
     reactsRev: async () => db.reactions.reactsRev(),
-    setReactStill: async (k, rev, path) => db.reactions.setReactStill(k, rev, path),
+    setReactPart: async (k, rev, part, path) => db.reactions.setReactPart(k, rev, part, path),
     reactUploads: async () => db.reactions.reactUploads(),
     saveReactUpload: async (r) => db.reactions.saveReactUpload(r),
     deleteReactUpload: async (id) => db.reactions.deleteReactUpload(id),
@@ -96,7 +96,7 @@ async function indexeddb(): Promise<Harness> {
     reacts: () => current.reacts(),
     myReacts: (owner) => current.myReacts(owner),
     reactsRev: () => current.reactsRev(),
-    setReactStill: (k, rev, path) => current.setReactStill(k, rev, path),
+    setReactPart: (k, rev, part, path) => current.setReactPart(k, rev, part, path),
     reactUploads: () => current.reactUploads(),
     saveReactUpload: (r) => current.saveReactUpload(r),
     deleteReactUpload: (id) => current.deleteReactUpload(id),
@@ -149,7 +149,7 @@ async function dal(): Promise<Harness> {
     reacts: () => reaction().reacts(),
     myReacts: (owner) => reaction().myReacts(owner),
     reactsRev: () => reaction().reactsRev(),
-    setReactStill: (k, rev, path) => reaction().setReactStill(k, rev, path),
+    setReactPart: (k, rev, part, path) => reaction().setReactPart(k, rev, part, path),
     reactUploads: () => reaction().reactUploads(),
     saveReactUpload: (r) => reaction().saveReactUpload(r),
     deleteReactUpload: (id) => reaction().deleteReactUpload(id),
@@ -210,6 +210,7 @@ const react = (reactId: string, over: Partial<ReactRecord> = {}): ReactRecord =>
   staticPath: `reacts/${reactId}.png`,
   animationPath: `reacts/${reactId}.json`,
   sha256: 'a'.repeat(64),
+  parts: {},
   ...over,
 });
 
@@ -527,14 +528,44 @@ describe.each([
     expect(byKey.get('key-r2')).toEqual(react('r2', { rev: 2, staticPath: null, sha256: 'b'.repeat(64) }));
   });
 
-  it('a downloaded still is recorded only for the stored rev', async () => {
+  const part = (n: number, over: Partial<NonNullable<ReactRecord['parts']['idle']>> = {}) => ({ mediaId: `media-${n}`, sha256: String(n).repeat(64).slice(0, 64), bytes: 100 * n, ...over });
+
+  it('json_set keeps both parts: two setReactPart calls on different parts of one react both survive', async () => {
     const h = await setup();
-    await h.store.upsertReacts([react('r1', { rev: 2, staticPath: null, ownerId: 'bob' })]);
-    expect(await h.store.setReactStill('key-r1', 1, 'media/old')).toBe(false);
-    expect(await h.store.setReactStill('key-missing', 2, 'media/x')).toBe(false);
-    expect(await h.store.setReactStill('key-r1', 2, 'media/new')).toBe(true);
+    await h.store.upsertReacts([react('r1', { parts: { idle: part(1), hover: part(2) } })]);
+    expect(await h.store.setReactPart('key-r1', 1, 'idle', 'p/idle.png')).toBe(true);
+    expect(await h.store.setReactPart('key-r1', 1, 'hover', 'p/hover.png')).toBe(true);
+    const parts = (await h.store.reacts())[0]?.parts;
+    expect(parts).toEqual({ idle: { ...part(1), localPath: 'p/idle.png' }, hover: { ...part(2), localPath: 'p/hover.png' } });
     await h.reopen();
-    expect((await h.store.reacts())[0]?.staticPath).toBe('media/new');
+    expect((await h.store.reacts())[0]?.parts).toEqual(parts);
+  });
+
+  it('stale rev writes nothing: setReactPart for an older rev, a missing react or a part the react has returns false', async () => {
+    const h = await setup();
+    await h.store.upsertReacts([react('r1', { rev: 2, parts: { idle: part(1) } })]);
+    expect(await h.store.setReactPart('key-r1', 1, 'idle', 'p/old.png')).toBe(false);
+    expect(await h.store.setReactPart('key-missing', 2, 'idle', 'p/x.png')).toBe(false);
+    expect(await h.store.setReactPart('key-r1', 2, 'effect', 'p/x.png')).toBe(false);
+    expect((await h.store.reacts())[0]?.parts).toEqual({ idle: part(1) });
+    expect(await h.store.setReactPart('key-r1', 2, 'idle', 'p/new.png')).toBe(true);
+  });
+
+  it('same-rev upsert keeps local paths', async () => {
+    const h = await setup();
+    await h.store.upsertReacts([react('r1', { rev: 2, parts: { idle: part(1), hover: part(2) } })]);
+    await h.store.setReactPart('key-r1', 2, 'idle', 'p/idle.png');
+    await h.store.upsertReacts([react('r1', { rev: 2, name: 'Renamed', parts: { idle: part(1), hover: part(2) } })]);
+    expect((await h.store.reacts())[0]?.parts).toEqual({ idle: { ...part(1), localPath: 'p/idle.png' }, hover: part(2) });
+  });
+
+  it('new-rev upsert clears local paths', async () => {
+    const h = await setup();
+    await h.store.upsertReacts([react('r1', { rev: 2, parts: { idle: part(1) } })]);
+    await h.store.setReactPart('key-r1', 2, 'idle', 'p/idle.png');
+    await h.store.upsertReacts([react('r1', { rev: 3, sha256: 'b'.repeat(64), parts: { idle: part(3) } })]);
+    expect((await h.store.reacts())[0]?.parts).toEqual({ idle: part(3) });
+    expect(await h.store.setReactPart('key-r1', 2, 'idle', 'p/late.png')).toBe(false);
   });
 
   it('My reacts are the owner\'s reacts that are not deleted', async () => {

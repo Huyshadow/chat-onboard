@@ -48,6 +48,16 @@ type CatalogueReact struct {
 	StaticPath    string  `json:"static_path"`
 	AnimationPath *string `json:"animation_path"`
 	SHA256        string  `json:"sha256"`
+	// Parts are the files of this version by part name; always an object, {} when there are none.
+	Parts map[string]ReactPart `json:"parts"`
+}
+
+// ReactPart is one file of a react: GET /media/<media_id> serves the bytes; the client checks
+// them against SHA256 and Bytes.
+type ReactPart struct {
+	MediaID string `json:"media_id"`
+	SHA256  string `json:"sha256"`
+	Bytes   int64  `json:"bytes"`
 }
 
 // ReactCatalogue answers GET /reacts. Rev is the cursor for the next call's since_rev.

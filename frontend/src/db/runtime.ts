@@ -1,6 +1,7 @@
 import type { Logger } from '../platform/logger';
 import { createPortRouter, type PortRouter, type ServedPort } from '../platform/port-router';
 import { IpcError } from '../shared/ipc/errors';
+import type { ReactPartName } from '../shared/domain/chat-domain';
 import { DAL_CHAT_CHANNELS, DAL_WINDOW_CHANNELS, type ChatSnapshot, type ConversationRecord, type ConvMeta, type ReactRecord, type StoredMessage, type WriteOp } from '../shared/ipc/dal';
 import { conversationRecordOf, conversationTitleOf, type ConversationTitleRow, type LogRow, type MemberRecord, type ReactUploadRecord, type ReceiptRow, type SyncPage } from '../shared/domain/chat-domain';
 import { ToDb, type FromDb } from './adapters/control/control-protocol';
@@ -214,9 +215,9 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         reactions.finishReactUpload(uploadId, react);
         return { saved: true };
       }
-      case 'dal:setReactStill': {
-        const { reactKey, rev, staticPath } = req as { reactKey: string; rev: number; staticPath: string };
-        return { saved: reactions.setReactStill(reactKey, rev, staticPath) };
+      case 'dal:setReactPart': {
+        const { reactKey, rev, part, localPath } = req as { reactKey: string; rev: number; part: ReactPartName; localPath: string };
+        return { saved: reactions.setReactPart(reactKey, rev, part, localPath) };
       }
       default: throw new Error('unhandled chat channel');
     }

@@ -12,18 +12,14 @@ import type { ChatSessionRecord } from '../adapters/storage/chat-session-store';
 import { REACT_EXT, REACT_MIME, sniffReact, stillPathOf } from '@chat/application/reactions/react-uploads';
 import { createSessionResources, type AttachmentWiring } from '../session-wiring';
 import { onChat } from './chat-events';
+import { createWebReactParts } from './react-parts-web';
 import type { RuntimeContext } from './context';
 import type { Holding } from './holding';
-import { reactStillKey } from './holding';
 import { postReacts } from './posts';
 import { openStore, signOut } from './tenure';
 
 export function buildSessionResources(rt: RuntimeContext, h: Holding, record: ChatSessionRecord) {
-  // A downloaded still is kept by its media id: the pill draws a blob URL made from it, so it is fetched once per rev.
-  const keepStill = async (mediaId: string, bytes: Uint8Array) => {
-    if (!h.store) throw new Error('react still: no store');
-    await h.store.putReactBlob(reactStillKey(mediaId), new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
-  };
+  // Downloaded react parts live in the origin's Cache Storage, by sha256 (react-parts-web.ts); one store per session.
   const attachments: AttachmentWiring<BlobSourceRegistry> = {
     sources: () => h.sources,
     inspect: (sources, isCurrent) => async (file) => {
@@ -55,12 +51,11 @@ export function buildSessionResources(rt: RuntimeContext, h: Holding, record: Ch
     // cookie and calls the core with that session's Bearer token. No token is handled here.
     createDifference: (_raw, who) => (rt.deps.createDifference ?? ((w) => createDifferenceClient({ base: '/api', ...w })))(who),
     // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
-    createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who, saveStill: keepStill, ...(rt.deps.reactsFetch && { fetch: rt.deps.reactsFetch }) }),
+    createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who, ...(rt.deps.reactsFetch && { fetch: rt.deps.reactsFetch }) }),
     createCustomReacts: (_raw, who) => createCustomReactClient({ base: '/api', ...who }),
     createReactLog: (_raw, who) => createReactLogClient({ base: '/api', ...who, ...(rt.deps.reactsFetch && { fetch: rt.deps.reactsFetch }) }),
     // Custom react files are kept in IndexedDB until ready (Ruling R5: file_path = the blob key).
     reactFiles: {
-      saveStill: (_identity, mediaId, bytes) => keepStill(mediaId, bytes),
       upload: async (row, base, _identity, signal) => {
         const blobs = h.store;
         if (!blobs || row.filePath === null) throw new Error('react upload: no kept file');
@@ -84,6 +79,7 @@ export function buildSessionResources(rt: RuntimeContext, h: Holding, record: Ch
         if (row.filePath !== null) await h.store?.deleteReactBlobs([row.filePath, stillPathOf(row.filePath)]);
       },
     },
+    reactParts: (_identity, observe) => (rt.deps.caches ? createWebReactParts({ caches: rt.deps.caches, log: rt.log, observe }) : null),
     reactUploadsChanged: (rows) => {
       if (rt.state.holding === h) rt.post({ type: 'reactUploads', items: rows.map(reactUploadViewOf) });
     },

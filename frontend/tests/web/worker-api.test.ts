@@ -2,7 +2,6 @@ import type { ReactEvent } from '../../src/shared/domain/chat-domain';
 import { describe, expect, it } from 'vitest';
 import { createWebSessionApplication, WEB_SESSION_LIMITS } from '../../src/chat/application/session/web-session';
 import type { WebSessionEngine } from '../../src/chat/application/session/web-session-ports';
-import { createReactStillUrls } from '../../src/renderer/features/chat/adapters/web/react-still-urls';
 import { createWorkerChatApi } from '../../src/renderer/features/chat/adapters/web/worker-api';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 import type { StoredMessage } from '../../src/shared/domain/chat-domain';
@@ -75,24 +74,6 @@ describe('worker chat api', () => {
     expect((await api.snapshot()).reacts).toEqual(reacts);
     worker.emit({ type: 'status', state: 'off' });
     expect((await api.snapshot()).reacts).toBeUndefined();
-  });
-
-  it('draws a custom react still from the blob URL of the bytes the worker posted, and revokes it on a replace and on sign-out', () => {
-    const made: string[] = [];
-    const revoked: string[] = [];
-    const worker = new FakeWorker();
-    createWorkerChatApi(worker, createReactStillUrls({ createObjectURL: () => { made.push(`blob:${made.length}`); return made.at(-1)!; }, revokeObjectURL: (u) => revoked.push(u) }));
-    const still = (id: string) => ({ mediaId: id, still: new Blob([Uint8Array.of(0x89, 0x50)]) });
-    const row = (stillMediaId: string | null) => ({ id: 'r1', key: 'wave', name: 'wave', ownerId: 'bob', rev: 1, deleted: false, stillMediaId });
-    worker.emit({ type: 'reactStills', items: [still('s1')] });
-    worker.emit({ type: 'reacts', items: [row('s1')] });
-    expect([made, revoked]).toEqual([['blob:0'], []]);
-    // The replaced react has its new still: the old one's URL is gone.
-    worker.emit({ type: 'reactStills', items: [still('s2')] });
-    worker.emit({ type: 'reacts', items: [row('s2')] });
-    expect([made, revoked]).toEqual([['blob:0', 'blob:1'], ['blob:0']]);
-    worker.emit({ type: 'status', state: 'off' });
-    expect(revoked).toEqual(['blob:0', 'blob:1']);
   });
 
   it('loaded() returns messages of every conversation, unsliced, including pending', () => {

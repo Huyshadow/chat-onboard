@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { REACT_PART_NAMES } from '@shared/domain/chat-domain';
 import type { CatalogueReact, ReactsApi } from '@chat/application/reactions/react-catalogue';
 import type { CustomReactApi } from '@chat/application/reactions/react-uploads';
+import { MAX_REACT_PART_BYTES } from '@shared/react-part-path';
 import { deviceIdentity, readCapped } from '../media/media-api';
 
 export type { CatalogueReact, CataloguePage, ReactsApi } from '@chat/application/reactions/react-catalogue';
@@ -32,6 +34,11 @@ export class ReactsError extends Error {
 const KIND_BY_STATUS: Record<number, ReactsErrorKind> = { 400: 'bad_request', 401: 'session_ended', 403: 'forbidden', 404: 'not_found' };
 
 const Key = z.string().min(1).max(64);
+const WirePart = z.object({ media_id: z.string().min(1).max(64), sha256: z.string().regex(/^[0-9a-f]{64}$/), bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
+// An unknown part name fails the whole page (-> 'unavailable'): the picker never draws half a react.
+const WireParts = z.partialRecord(z.enum(REACT_PART_NAMES), WirePart).superRefine((parts, ctx) => {
+  for (const name of Object.keys(parts)) if (!(REACT_PART_NAMES as readonly string[]).includes(name)) ctx.addIssue({ code: 'custom', message: `unknown part ${name}` });
+});
 const WireReact = z.object({
   react_key: Key,
   react_id: z.string().min(1).max(64),
@@ -43,13 +50,12 @@ const WireReact = z.object({
   static_path: z.string().min(1).max(1024),
   animation_path: z.string().min(1).max(1024).nullable(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  parts: WireParts,
 });
 const WireCatalogue = z.object({ reacts: z.array(WireReact).max(5_000), rev: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) });
 
-/** A still is a PNG: an SVG's or a Lottie's client-rendered still, or the file itself of an older PNG / GIF react (≤ 10 MB like its react). */
-export const MAX_REACT_STILL_FETCH = 10 * 1024 * 1024;
-const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-const STILL_PATH = /^media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A media id goes into the URL path: letters, digits and dashes only (the server's are UUIDs). */
+const PART_MEDIA_ID = /^[0-9A-Za-z-]{1,64}$/;
 
 export interface ReactsClientOptions {
   /** HELLO_OK.media (desktop) or the page's `/api` (browser). */
@@ -60,12 +66,12 @@ export interface ReactsClientOptions {
   token?: () => Promise<string>;
   fetch?: typeof fetch;
   timeoutMs?: number;
-  saveStill?(mediaId: string, bytes: Uint8Array): Promise<void>;
 }
 
 export const reactFromWire = (r: z.infer<typeof WireReact>): CatalogueReact => ({
   reactKey: r.react_key, reactId: r.react_id, name: r.name, ownerId: r.owner_id, rev: r.rev, deleted: r.deleted,
   renderer: r.renderer, staticPath: r.static_path, animationPath: r.animation_path, sha256: r.sha256,
+  parts: Object.fromEntries(Object.entries(r.parts).map(([name, p]) => [name, { mediaId: p.media_id, sha256: p.sha256, bytes: p.bytes }])),
 });
 
 export { WireReact };
@@ -125,19 +131,15 @@ export function createReactsClient(opts: ReactsClientOptions): ReactsApi {
       if (!res.ok) return fail(res);
       return reactFromWire(await json(res, WireReact));
     },
-    async still(react) {
-      if (!STILL_PATH.test(react.staticPath)) throw new ReactsError('bad_request', null);
-      const res = await request(`/${react.staticPath}`);
+    async part(mediaId, maxBytes) {
+      if (!PART_MEDIA_ID.test(mediaId)) throw new ReactsError('bad_request', null);
+      const res = await request(`/media/${mediaId}`);
       if (!res.ok) return fail(res);
-      let bytes: Uint8Array;
       try {
-        bytes = await readCapped(res, MAX_REACT_STILL_FETCH);
+        return await readCapped(res, Math.max(0, Math.min(maxBytes, MAX_REACT_PART_BYTES)));
       } catch {
         throw new ReactsError('unavailable', res.status);
       }
-      if (!PNG_MAGIC.every((b, i) => bytes[i] === b)) throw new ReactsError('unavailable', res.status);
-      await opts.saveStill?.(react.staticPath.slice('media/'.length), bytes);
-      return react.staticPath;
     },
   };
 }

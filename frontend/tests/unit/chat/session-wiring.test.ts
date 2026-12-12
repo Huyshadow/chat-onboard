@@ -287,7 +287,7 @@ function reactionStore(NOW: number, over: { gate?: Promise<void> } = {}) {
       reacts: async () => [],
       reactsRev: async () => 0,
       upsertReacts: async () => undefined,
-      setReactStill: async () => false,
+      setReactPart: async () => false,
       markReactionPlayed: async () => undefined,
       markReactStale: async () => undefined,
       knownRevs: async (_conv: number, ids: number[]) => ids.map((msg) => ({ msg, rev: 0 })),
@@ -435,7 +435,7 @@ describe('session wiring: a pull asks the catalogue for the emoji it brings', ()
     const opener = createSessionResources({
       openStore: async () => store as never,
       createDifference: () => fakeDifference(),
-      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey, still: async () => '' }),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey, still: async () => '', part: async () => new Uint8Array() }),
       createReactLog: () => log.api,
       connect: () => { throw new Error('not dialed'); },
       getToken: async () => 'token',
@@ -474,7 +474,7 @@ describe('session wiring: a pull draws before it saves', () => {
     const opener = createSessionResources({
       openStore: async () => store as never,
       createDifference: () => fakeDifference(),
-      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '' }),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '', part: async () => new Uint8Array() }),
       createReactLog: () => log.api,
       connect: () => { throw new Error('not dialed'); },
       getToken: async () => 'token',
@@ -518,7 +518,7 @@ describe('the observe rows of a session (storage side)', () => {
     const opener = createSessionResources({
       openStore: async () => store as never,
       createDifference: () => fakeDifference(),
-      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '' }),
+      createReacts: () => ({ list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '', part: async () => new Uint8Array() }),
       createReactLog: () => log.api,
       connect: () => { throw new Error('not dialed'); },
       getToken: async () => 'token',

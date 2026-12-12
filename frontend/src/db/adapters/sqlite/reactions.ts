@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Logger } from '@platform/logger';
-import type { AppliedReact, ConversationRecord, LogRow, MemberRecord, MessageReacts, ReactCount, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
+import type { AppliedReact, ConversationRecord, LogRow, MemberRecord, MessageReacts, ReactCount, ReactPartName, ReactRecord, ReactUploadRecord } from '@shared/domain/chat-domain';
 import { checkLogRow, foldLogRows, type StoredReactRow } from '@shared/domain/react-state';
 import { aad } from '../crypto/aad';
 import { open, seal } from '../crypto/crypto';
@@ -27,9 +27,10 @@ interface ReactRow {
   static_path: string | null;
   animation_path: string | null;
   sha256: string;
+  parts: string;
 }
 
-const REACT_COLUMNS = 'react_key, react_id, name, owner_id, rev, deleted, renderer, static_path, animation_path, sha256';
+const REACT_COLUMNS = 'react_key, react_id, name, owner_id, rev, deleted, renderer, static_path, animation_path, sha256, parts';
 
 const reactOf = (r: ReactRow): ReactRecord => ({
   reactKey: r.react_key,
@@ -42,6 +43,7 @@ const reactOf = (r: ReactRow): ReactRecord => ({
   staticPath: r.static_path,
   animationPath: r.animation_path,
   sha256: r.sha256,
+  parts: JSON.parse(r.parts) as ReactRecord['parts'],
 });
 
 /** `file_meta` key of the catalogue cursor (the `ids` table is gone since v8): GET /reacts?since_rev= continues from it. */
@@ -138,16 +140,34 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   // A stored row is only replaced by a version at least as new. Its downloaded still stays unless the bytes changed (a
   // replace: rev + 1 with a new sha256), which clears it so the new one is downloaded (§6.5).
   const upsertReact = db.prepare(
-    `INSERT INTO reacts (${REACT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO reacts (${REACT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (react_key) DO UPDATE SET react_id = excluded.react_id, name = excluded.name, owner_id = excluded.owner_id,
        rev = excluded.rev, deleted = excluded.deleted, renderer = excluded.renderer, animation_path = excluded.animation_path,
        static_path = CASE WHEN excluded.sha256 = reacts.sha256 THEN COALESCE(reacts.static_path, excluded.static_path) ELSE excluded.static_path END,
-       sha256 = excluded.sha256
+       sha256 = excluded.sha256, parts = excluded.parts
      WHERE excluded.rev >= reacts.rev`,
   );
+  const selectReactParts = db.prepare('SELECT rev, parts FROM reacts WHERE react_key = ?');
+  // The saved files of a part (`localPath`) stay while the rev is the same (same bytes); a new rev drops them, to be downloaded again.
+  const writeReact = (r: ReactRecord): void => {
+    const old = selectReactParts.get(r.reactKey) as { rev: number; parts: string } | undefined;
+    let parts = r.parts;
+    if (old && old.rev === r.rev) {
+      const kept = JSON.parse(old.parts) as ReactRecord['parts'];
+      parts = {};
+      for (const [name, part] of Object.entries(r.parts) as [ReactPartName, NonNullable<ReactRecord['parts'][ReactPartName]>][]) {
+        const localPath = part.localPath ?? kept[name]?.localPath;
+        parts[name] = localPath === undefined ? part : { ...part, localPath };
+      }
+    }
+    upsertReact.run(r.reactKey, r.reactId, r.name, r.ownerId, r.rev, r.deleted ? 1 : 0, r.renderer, r.staticPath, r.animationPath, r.sha256, JSON.stringify(parts));
+  };
   const selectReacts = db.prepare(`SELECT ${REACT_COLUMNS} FROM reacts ORDER BY react_id`);
   const selectMyReacts = db.prepare(`SELECT ${REACT_COLUMNS} FROM reacts WHERE owner_id = ? AND deleted = 0 ORDER BY react_id`);
-  const setStill = db.prepare('UPDATE reacts SET static_path = ? WHERE react_key = ? AND rev = ?');
+  // json_set on one part's key: a concurrent write to ANOTHER part of the same row is never overwritten. Only an existing part is written.
+  const setPart = db.prepare(
+    "UPDATE reacts SET parts = json_set(parts, '$.' || ? || '.localPath', ?) WHERE react_key = ? AND rev = ? AND json_type(parts, '$.' || ?) IS NOT NULL",
+  );
   const selectUploads = db.prepare('SELECT upload_id, name, file_path, sha256, replaces_key, status, error, created_at FROM react_uploads ORDER BY created_at DESC, upload_id');
   const upsertUpload = db.prepare(
     `INSERT INTO react_uploads (upload_id, name, file_path, sha256, replaces_key, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -321,7 +341,7 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
       transaction(() => {
         for (const r of rows) {
           requireRevision(r.rev);
-          upsertReact.run(r.reactKey, r.reactId, r.name, r.ownerId, r.rev, r.deleted ? 1 : 0, r.renderer, r.staticPath, r.animationPath, r.sha256);
+          writeReact(r);
         }
         if (catalogueRev !== undefined) upsertId.run(REACTS_REV, String(catalogueRev));
       });
@@ -361,14 +381,14 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
     finishReactUpload(uploadId: string, react: ReactRecord): void {
       requireRevision(react.rev);
       transaction(() => {
-        upsertReact.run(react.reactKey, react.reactId, react.name, react.ownerId, react.rev, react.deleted ? 1 : 0, react.renderer, react.staticPath, react.animationPath, react.sha256);
+        writeReact(react);
         deleteUpload.run(uploadId);
       });
     },
 
-    /** Records the downloaded still of `reactKey` at `rev`; false when the row moved on (or is gone) meanwhile. */
-    setReactStill(reactKey: string, rev: number, staticPath: string): boolean {
-      return Number(setStill.run(staticPath, reactKey, rev).changes) > 0;
+    /** Records the saved file of one part at `rev`; false when the row moved on, is gone, or has no such part. */
+    setReactPart(reactKey: string, rev: number, part: ReactPartName, localPath: string): boolean {
+      return Number(setPart.run(part, localPath, reactKey, rev, part).changes) > 0;
     },
   };
 }

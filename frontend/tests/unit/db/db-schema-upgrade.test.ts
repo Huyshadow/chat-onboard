@@ -125,13 +125,13 @@ function oldReactsTable(raw: DatabaseSync) {
     CREATE INDEX message_reacts_at ON message_reacts (conv_id, reacted_at);`);
 }
 describe('SQLite schema v14', () => {
-  it('SCHEMA_VERSION is 14', () => { expect(SCHEMA_VERSION).toBe(14); });
+  it('SCHEMA_VERSION is 15', () => { expect(SCHEMA_VERSION).toBe(15); });
   it('creates the v1 ERD tables on a new file', () => {
     const file = newDir();
     openChatDatabase({ file, key: randomBytes(32), log }).close();
     const raw = new DatabaseSync(file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
       expect(tables(raw)).toEqual(V14_TABLES);
       const cols = (t: string) => (raw.prepare(`PRAGMA table_info(${t})`).all() as { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }[]);
       expect(cols('account_store').map((c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk])).toEqual([
@@ -156,7 +156,7 @@ describe('SQLite schema v14', () => {
       // v11 (v1/5a): the ERD's reacts, keyed by react_key, with the owner index for "My reacts".
       expect(cols('reacts').map((c) => [c.name, c.notnull, c.pk])).toEqual([
         ['react_key', 1, 1], ['static_path', 0, 0], ['animation_path', 0, 0], ['owner_id', 0, 0], ['name', 1, 0], ['rev', 1, 0],
-        ['deleted', 1, 0], ['renderer', 1, 0], ['sha256', 1, 0], ['react_id', 1, 0],
+        ['deleted', 1, 0], ['renderer', 1, 0], ['sha256', 1, 0], ['react_id', 1, 0], ['parts', 1, 0],
       ]);
       expect(cols('react_uploads').map((c) => [c.name, c.notnull, c.pk])).toEqual([
         ['upload_id', 1, 1], ['name', 1, 0], ['file_path', 0, 0], ['sha256', 1, 0], ['replaces_key', 0, 0], ['status', 1, 0], ['error', 0, 0], ['created_at', 1, 0],
@@ -176,7 +176,7 @@ describe('SQLite schema v14', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
       expect(tables(raw)).toEqual(V14_TABLES);
       expect((raw.prepare('PRAGMA table_info(conv_state)').all() as { name: string }[]).map((c) => c.name)).not.toContain('read_seq');
       expect(raw.prepare('SELECT COUNT(*) AS n FROM conv_receipts').get()).toEqual({ n: 0 });
@@ -190,7 +190,7 @@ describe('SQLite schema v14', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
       expect(tables(raw)).toEqual(V14_TABLES);
       const cols = (t: string) => (raw.prepare(`PRAGMA table_info(${t})`).all() as { name: string; type: string; notnull: number; pk: number }[]);
       expect(cols('message_reacts').map((c) => [c.name, c.type, c.notnull, c.pk])).toEqual([
@@ -213,7 +213,7 @@ describe('SQLite schema v14', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
       expect(tables(raw)).toEqual(V14_TABLES);
       expect(raw.prepare('SELECT COUNT(*) AS n FROM reacts').get()).toEqual({ n: 0 });
       expect((raw.prepare('PRAGMA table_info(reacts)').all() as { name: string; pk: number }[]).filter((c) => c.pk === 1).map((c) => c.name)).toEqual(['react_key']);
@@ -234,7 +234,7 @@ describe('SQLite schema v14', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
       expect(tables(raw)).toEqual(V14_TABLES);
       for (const t of ['messages', 'conv_state', 'drafts', 'account_store']) expect(raw.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
     } finally { raw.close(); }
@@ -252,11 +252,21 @@ describe('SQLite schema v14', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
       expect(tables(raw)).toEqual(V14_TABLES);
       for (const t of ['messages', 'conv_state', 'drafts', 'account_store', 'conv_receipts']) expect(raw.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
     } finally { raw.close(); }
   });
+  it('wipes a v14 file (no migration): reacts is recreated with the parts column', () => {
+    const f = oldFile(14);
+    const db = f.open();
+    try {
+      expect(db.load()).toEqual({ convs: [] });
+      db.reactions.upsertReacts([{ reactKey: 'k', reactId: 'r', name: 'n', ownerId: null, rev: 1, deleted: false, renderer: 'svg', staticPath: null, animationPath: null, sha256: 'a'.repeat(64), parts: { idle: { mediaId: 'm', sha256: 'b'.repeat(64), bytes: 1 } } }]);
+      expect(db.reactions.reacts()[0]?.parts).toEqual({ idle: { mediaId: 'm', sha256: 'b'.repeat(64), bytes: 1 } });
+    } finally { db.close(); }
+  });
+
   /** A real v12 file: a current file with the v13 column taken out and the version put back, with counts and revs the way v12 kept them. */
   function v12File() {
     const file = newDir(); const key = randomBytes(32);
@@ -274,6 +284,16 @@ describe('SQLite schema v14', () => {
     raw.close();
     return { file, key, open: () => openChatDatabase({ file, key, log, account }) };
   }
+  it('a v12 file without reacts.parts gets the column on its way up (existing reacts get {})', () => {
+    const f = v12File();
+    const pre = new DatabaseSync(f.file);
+    pre.exec('ALTER TABLE reacts DROP COLUMN parts');
+    pre.exec("INSERT INTO reacts (react_key, static_path, animation_path, owner_id, name, rev, deleted, renderer, sha256, react_id) VALUES ('k', NULL, NULL, NULL, 'n', 1, 0, 'svg', '" + 'a'.repeat(64) + "', 'r')");
+    pre.close();
+    const db = f.open();
+    try { expect(db.reactions.reacts()[0]?.parts).toEqual({}); } finally { db.close(); }
+  });
+
   it('upgrades a v12 file to v13 in place: messages kept, react_last_seq 0, revs reset, counts cleared, every sent message stale', () => {
     const f = v12File();
     for (let i = 0; i < 2; i++) {
@@ -285,7 +305,7 @@ describe('SQLite schema v14', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
       expect(tables(raw)).toEqual(V14_TABLES);
       expect(raw.prepare('SELECT conv_id, react_last_seq FROM conv_state ORDER BY conv_id').all()).toEqual([{ conv_id: 1, react_last_seq: 0 }, { conv_id: 2, react_last_seq: 0 }]);
       expect(raw.prepare("SELECT dflt_value, \"notnull\" FROM pragma_table_info('conv_state') WHERE name = 'react_last_seq'").get()).toEqual({ dflt_value: '0', notnull: 1 });
@@ -344,7 +364,7 @@ describe('SQLite schema v14', () => {
     }
     const raw = new DatabaseSync(f.file);
     try {
-      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 14 });
+      expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 15 });
       expect(tables(raw)).toEqual(V14_TABLES);
       expect(raw.prepare('SELECT conv_id, server_id FROM message_reacts ORDER BY conv_id, server_id').all()).toEqual([
         { conv_id: 1, server_id: 1 }, { conv_id: 1, server_id: 2 }, { conv_id: 1, server_id: 3 }, { conv_id: 1, server_id: 9 },

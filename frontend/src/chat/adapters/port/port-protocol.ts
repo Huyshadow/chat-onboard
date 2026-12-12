@@ -12,6 +12,8 @@ export const ChatIdentity = z
     user: ChatName,
     device: ChatName,
     reactUploadDir: z.string().min(1).max(4096).optional(),
+    /** `userData/reacts`: the downloaded react parts, shared by every identity on this machine. */
+    reactPartsDir: z.string().min(1).max(4096).optional(),
     // Loopback addresses only; the client starts at a device-specific one and fails over along the list.
     servers: z.array(z.object({ host: z.enum(['127.0.0.1', '::1']), port: z.number().int().min(1).max(65_535) }).strict()).min(1).max(8),
   })

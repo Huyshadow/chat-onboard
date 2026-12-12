@@ -30,6 +30,10 @@ export class ObservedRenderer implements ReactionRenderer {
     return this.inner.kind;
   }
 
+  get readsParts(): boolean | undefined {
+    return this.inner.readsParts;
+  }
+
   play(r: PlayRequest): PlayHandle | null {
     this.requested += 1;
     const handle = this.inner.play(r);

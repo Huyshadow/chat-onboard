@@ -1,3 +1,4 @@
+import { REACT_PART_NAMES } from '../domain/chat-domain';
 import type { ReceiptRow as DomainReceiptRow, ConversationRecord as DomainConversationRecord, ConvMeta as DomainConvMeta, MemberRecord as DomainMemberRecord, MessageReacts as DomainMessageReacts, ReactCount as DomainReactCount, ReactRecord as DomainReactRecord, ReactUploadRecord as DomainReactUploadRecord, AppliedReact as DomainAppliedReact, StoredAttachment as DomainStoredAttachment, StoredMessage as DomainStoredMessage, PersistedOutboxAttachment, PersistedUnsentRow, WriteOp as DomainWriteOp } from '../domain/chat-domain';
 import { z } from 'zod';
 import { chatConversations, chatMessages, chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch } from './channels/chat';
@@ -118,6 +119,10 @@ export const ConversationRecord = z
   .strict() satisfies z.ZodType<ConversationRecord>;
 export type ConversationRecord = DomainConversationRecord;
 
+const ReactPart = z
+  .object({ mediaId: FrameId, sha256: Sha256Hex, bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), localPath: z.string().min(1).max(1024).optional() })
+  .strict();
+const ReactPartName = z.enum(REACT_PART_NAMES);
 export const ReactRecord = z
   .object({
     reactKey: z.string().min(1).max(64),
@@ -130,6 +135,7 @@ export const ReactRecord = z
     staticPath: z.string().max(1024).nullable(),
     animationPath: z.string().max(1024).nullable(),
     sha256: Sha256Hex,
+    parts: z.partialRecord(ReactPartName, ReactPart),
   })
   .strict() satisfies z.ZodType<ReactRecord>;
 export type ReactRecord = DomainReactRecord;
@@ -220,8 +226,8 @@ export const dalSaveReactUpload = dalChannel('dal:saveReactUpload', ReactUploadR
 export const dalDeleteReactUpload = dalChannel('dal:deleteReactUpload', z.object({ uploadId: z.string().min(1).max(64) }).strict(), z.object({ saved: z.literal(true) }).strict());
 export const dalFinishReactUpload = dalChannel('dal:finishReactUpload',
   z.object({ uploadId: z.string().min(1).max(64), react: ReactRecord }).strict(), z.object({ saved: z.literal(true) }).strict());
-export const dalSetReactStill = dalChannel('dal:setReactStill',
-  z.object({ reactKey: z.string().min(1).max(64), rev: Revision, staticPath: z.string().min(1).max(1024) }).strict(), z.object({ saved: z.boolean() }).strict());
+export const dalSetReactPart = dalChannel('dal:setReactPart',
+  z.object({ reactKey: z.string().min(1).max(64), rev: Revision, part: ReactPartName, localPath: z.string().min(1).max(1024) }).strict(), z.object({ saved: z.boolean() }).strict());
 
 // v1 ERD: account_store, conv_state.synced_id and conv_receipts. A getDifference page holds up to 1000 updates (spec F5).
 const MAX_SYNC_MESSAGES = 1000;
@@ -272,7 +278,7 @@ export const DAL_CHAT_CHANNELS = [
   dalApplyUpdates, dalSyncState, dalSaveServerOffset, dalSaveReceipts, dalReceipts, dalClearCache, dalHistoryFrom, dalSaveHistory,
   dalClaimWriter, dalWriteBatch, dalLoadUnsent, dalMaxClientMsgId,
   dalMessageReacts, dalMarkReactionPlayed, dalApplyReactLog, dalReactLastSeq, dalMarkReactResync, dalReactStates, dalMarkReactStale, dalStaleReacts, dalDueReactChats, dalKnownRevs, dalUpsertMembers, dalMembers, dalUpsertConversations, dalConversations, dalUpsertReacts, dalReacts,
-  dalMyReacts, dalReactsRev, dalSetReactStill, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
+  dalMyReacts, dalReactsRev, dalSetReactPart, dalReactUploads, dalSaveReactUpload, dalDeleteReactUpload, dalFinishReactUpload,
 ] as const;
 export type DalChatChannel = (typeof DAL_CHAT_CHANNELS)[number];
 export const DAL_WINDOW_CHANNELS = [chatConversations, chatMessages, chatLoadDraft, chatSaveDraft, chatKeptTitles, chatKeepTitles, chatSearch] as const;

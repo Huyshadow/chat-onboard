@@ -5,7 +5,6 @@ import type { BrowserAction, BrowserUploadProgress } from '../../features/chat/a
 import type { PageReacts } from '../../features/chat/application/reactions/page-reacts';
 import { CustomReactControls } from '../../features/chat/presentation/reactions/components/CustomReactControls';
 import type { CustomReactSubmit } from '../../features/chat/presentation/reactions/components/CustomReactDialog';
-import { ReactStillUrl } from '../../features/chat/presentation/reactions/components/ReactIcon';
 import { ComposerView } from '../../features/chat/presentation/composer/ComposerView';
 import { LoadOlder } from '../../features/chat/presentation/thread/messages/LoadOlder';
 import { MessageList } from '../../features/chat/presentation/thread/messages/MessageList';
@@ -47,8 +46,6 @@ interface BrowserThreadProps {
   older?: { has: boolean; load(beforeShow: () => void): Promise<void> } | undefined;
   /** v1/4: the page's reaction lane; without it rows draw the database set and offer no picker. */
   reacts?: PageReacts | undefined;
-  /** The custom react stills the Worker downloaded, as blob URLs (`adapters/web/react-still-urls.ts`, given by `web/main.tsx`). */
-  stillUrl?: ((mediaId: string) => string | null) | undefined;
 }
 
 /** The server decides what is served inline; `?download=1` asks for the bytes as a file under the name the sender gave. */
@@ -61,9 +58,7 @@ function download(mediaId: string, name: string) {
   link.click();
 }
 
-const noStill = (): string | null => null;
-
-export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older, reacts, stillUrl = noStill }: BrowserThreadProps) {
+export function BrowserThread({ snapshot, selected, conversation, busy, progress, controls, onBack, backUnread, older, reacts }: BrowserThreadProps) {
   const { title, kind, memberCount, members, presence } = conversation;
   const names = useNamesOf(members);
   const { draft, setDraft, act, sendFile } = controls;
@@ -144,7 +139,6 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
     <section className="chat-conv" aria-label="Conversation">
       <ThreadHeader convId={selected} title={title} kind={kind} memberCount={memberCount} presence={presence} onBack={onBack} backUnread={backUnread} />
       <MemberNamesContext.Provider value={names}>
-      <ReactStillUrl.Provider value={stillUrl}>
         <CustomReactControls key={snapshot.user} me={snapshot.user} catalogue={snapshot.reacts} uploads={snapshot.reactUploads}
           submit={submitReact} dismiss={dismissReact} remove={deleteReact}>
           <MessageList
@@ -161,7 +155,6 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
             extra={older?.has === true && <LoadOlder root={list} onLoad={onLoadOlder} />}
           />
         </CustomReactControls>
-      </ReactStillUrl.Provider>
       </MemberNamesContext.Provider>
       <div className="chat-dock">
         <NetworkBanner banner={banner} />

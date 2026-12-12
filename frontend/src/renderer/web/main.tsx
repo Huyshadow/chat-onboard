@@ -3,13 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { WebChat } from './WebChat';
 import { WorkerGate } from './tab/WorkerGate';
 import { createPageProbe } from '../observe/probe';
+import { createWebPartSource } from '../features/chat/adapters/web/web-part-source';
 import { createPageServices, PageServicesProvider } from '../features/chat/presentation/shared/page-services';
 import { createBrowserChatAccess } from '../features/chat/adapters/web/chat-access';
 import { createWebAuthApi } from '../features/chat/adapters/web/auth-api';
 import { createWebDirectory } from '../features/chat/adapters/web/directory-api';
 import { createWorkerChatApi } from '../features/chat/adapters/web/worker-api';
 import { createRespawningWorker } from '../features/chat/adapters/web/respawning-worker';
-import { reactStillUrls } from '../features/chat/adapters/web/react-still-urls';
 import { withOfflineTitles } from '../features/chat/application/directory/offline-directory';
 import { ReactionRendererFactory } from '../lib/reaction-anim/core/renderer-factory';
 import { loadBenchRenderers } from '../lib/reaction-anim/bench/register-renderers';
@@ -45,8 +45,8 @@ async function start(): Promise<void> {
   const api = createWorkerChatApi(worker);
   // One probe, one set of receive rules and one picker flag for this page, made here and passed down.
   const probe = createPageProbe();
-  const services = createPageServices(probe);
-  root.render(<ReactionFactoryContext.Provider value={reactions}><PageServicesProvider services={services}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api, probe)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} stillUrl={reactStillUrls.url} /></WorkerGate></PageServicesProvider></ReactionFactoryContext.Provider>);
+  const services = createPageServices(probe, createWebPartSource({ ...(isSecureContext && { caches }), probe }));
+  root.render(<ReactionFactoryContext.Provider value={reactions}><PageServicesProvider services={services}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api, probe)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate></PageServicesProvider></ReactionFactoryContext.Provider>);
 }
 
 void start();

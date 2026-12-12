@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatReactPartText, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -32,6 +32,8 @@ export interface DesktopApi {
     createConversation(req: RequestIn<typeof chatCreateConversation>): Promise<ResultOf<typeof chatCreateConversation>>;
     conversationTitles(): Promise<ResultOf<typeof chatConversationTitles>>;
     presence(req: RequestIn<typeof chatPresence>): Promise<ResultOf<typeof chatPresence>>;
+    /** A saved react part's Lottie JSON (`r/<sha256>`), read by main from its own folder. */
+    reactPartText(req: RequestIn<typeof chatReactPartText>): Promise<ResultOf<typeof chatReactPartText>>;
     conversations(): Promise<ResultOf<typeof chatConversations>>;
     messages(req: RequestIn<typeof chatMessages>): Promise<ResultOf<typeof chatMessages>>;
     loadDraft(req: RequestIn<typeof chatLoadDraft>): Promise<ResultOf<typeof chatLoadDraft>>;

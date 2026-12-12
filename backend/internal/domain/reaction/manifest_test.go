@@ -1,9 +1,13 @@
 package reaction
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 const goodSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -19,6 +23,7 @@ func entry(over map[string]string) string {
 		"renderer":     `"svg"`,
 		"static_path":  `"reacts/fire/1.svg"`,
 		"sha256":       `"` + goodSHA + `"`,
+		"parts":        `{"idle":{"file":"fire/idle.webp","sha256":"` + goodSHA + `","bytes":10}}`,
 	}
 	for k, v := range over {
 		f[k] = v
@@ -74,6 +79,7 @@ func TestParseManifestRejects(t *testing.T) {
 func TestParseManifestAccepts(t *testing.T) {
 	got, err := ParseManifest(manifest(entry(map[string]string{
 		"renderer": `"dotlottie"`, "animation_path": `"reacts/fire/1.lottie"`, "duration_ms": `900`, "retired": `true`,
+		"parts": `{}`, // a legacy entry: no parts, so the path fields are the truth
 	})))
 	if err != nil {
 		t.Fatal(err)
@@ -97,5 +103,85 @@ func TestParseManifestMinimal(t *testing.T) {
 	}
 	if a := got[0]; a.AnimationPath != "" || a.DurationMs != 0 || a.Retired {
 		t.Fatalf("optional fields not zero: %+v", a)
+	}
+}
+
+// TestParseManifestParts: the parts of an entry are checked one by one, and an entry with parts
+// takes its renderer and hash from them.
+func TestParseManifestParts(t *testing.T) {
+	part := func(file string) string {
+		return `{"file":"` + file + `","sha256":"` + goodSHA + `","bytes":10}`
+	}
+	reject := []struct {
+		name, parts, want string
+	}{
+		{"unknown part", `{"idle":` + part("a.png") + `,"sparkle":` + part("b.json") + `}`, `reacts[0].parts: "sparkle" is not a part`},
+		{"missing idle", `{"center":` + part("b.json") + `}`, "reacts[0].parts.idle: is required"},
+		{"bad sha256", `{"idle":` + part("a.png") + `,"hover":{"file":"h.json","sha256":"abc","bytes":5}}`, "reacts[0].parts.hover.sha256"},
+		{"idle is Lottie", `{"idle":` + part("a.json") + `}`, "reacts[0].parts.idle.file"},
+		{"center is a picture", `{"idle":` + part("a.png") + `,"center":` + part("c.png") + `}`, "reacts[0].parts.center.file"},
+		{"escaping file", `{"idle":` + part("../a.png") + `}`, "reacts[0].parts.idle.file"},
+		{"absolute file", `{"idle":` + part("/etc/a.png") + `}`, "reacts[0].parts.idle.file"},
+		{"zero bytes", `{"idle":{"file":"a.png","sha256":"` + goodSHA + `","bytes":0}}`, "reacts[0].parts.idle.bytes"},
+		{"over 10 MB", `{"idle":{"file":"a.png","sha256":"` + goodSHA + `","bytes":10485761}}`, "reacts[0].parts.idle.bytes"},
+	}
+	for _, tt := range reject {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseManifest(manifest(entry(map[string]string{"parts": tt.parts})))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+	// Published with no parts at all is the same "idle is required".
+	if _, err := ParseManifest(manifest(entry(map[string]string{"parts": `{}`}))); err == nil ||
+		!strings.Contains(err.Error(), "reacts[0].parts.idle: is required") {
+		t.Fatalf("no parts, published: err = %v", err)
+	}
+
+	// Only idle: png renderer, no animation. Plus center: lottie. The hash is PartsHash either way.
+	got, err := ParseManifest(manifest(entry(map[string]string{
+		"renderer": `""`, "static_path": `""`, "sha256": `""`,
+		"parts": `{"idle":` + part("fire/idle.png") + `,"center":` + part("fire/center.json") + `}`})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got[0]
+	if a.Renderer != "lottie" || a.SHA256 != PartsHash(a.Parts) || len(a.Parts) != 2 {
+		t.Fatalf("asset = %+v", a)
+	}
+	if p := a.Parts["idle"]; p.File != "fire/idle.png" || p.Bytes != 10 || p.MediaID == (uuid.UUID{}) || p.Mime() != "image/png" {
+		t.Fatalf("idle = %+v", p)
+	}
+	if a.Parts["center"].Mime() != "application/json" {
+		t.Fatalf("center mime = %q", a.Parts["center"].Mime())
+	}
+	got, err = ParseManifest(manifest(entry(nil)))
+	if err != nil || got[0].Renderer != "png" {
+		t.Fatalf("idle only: %+v, %v", got, err)
+	}
+	if got[0].Parts["idle"].Mime() != "image/webp" {
+		t.Fatalf("idle = %+v", got[0].Parts["idle"])
+	}
+}
+
+// TestPartsHash: the hash is the sha256 of the sorted lines "<part>:<sha256>\n".
+func TestPartsHash(t *testing.T) {
+	sum := sha256.Sum256([]byte("center:b\nidle:a\n"))
+	want := hex.EncodeToString(sum[:])
+	if got := PartsHash(map[string]Part{"idle": {SHA256: "a"}, "center": {SHA256: "b"}}); got != want {
+		t.Fatalf("PartsHash = %s, want %s", got, want)
+	}
+}
+
+// TestPartMediaIDFollowsBytes: the same bytes get the same media id in two entries.
+func TestPartMediaIDFollowsBytes(t *testing.T) {
+	got, err := ParseManifest(manifest(entry(nil), entry(map[string]string{
+		"key": `"fire2"`, "id": `"00000000-0000-7000-8000-0000000000a2"`})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Parts["idle"].MediaID != got[1].Parts["idle"].MediaID {
+		t.Fatal("same sha256, different media ids")
 	}
 }

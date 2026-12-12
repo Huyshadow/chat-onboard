@@ -1,5 +1,3 @@
-import { open } from 'node:fs/promises';
-import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
 import path from 'node:path';
 import { mediaBaseUrl } from '@chat/adapters/media/base-url';
 import { createMediaClient, MediaError, type MediaClient, type MediaClientOptions } from '@chat/adapters/media/media-api';
@@ -75,21 +73,6 @@ export function createChatMedia(deps: ChatMediaDeps) {
     };
   }
 
-  async function resolveReactStill(mediaId: string): Promise<Uint8Array<ArrayBuffer> | null> {
-    const who = deps.identity();
-    if (!who || !dbServes(who)) return null;
-    const file = await open(path.join(who.chatDir, 'react-stills', mediaId), 'r');
-    try {
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > MAX_REACT_BYTES) return null;
-      const bytes = await file.readFile();
-      const now = deps.identity();
-      return now?.chatDir === who.chatDir && dbServes(who) ? new Uint8Array(bytes) : null;
-    } finally {
-      await file.close();
-    }
-  }
-
   async function signedOut(chatDir: string): Promise<void> {
     const dir = mediaDirFor(chatDir);
     if (current?.dir === dir) {
@@ -100,5 +83,5 @@ export function createChatMedia(deps: ChatMediaDeps) {
     await removeMediaCache(dir);
   }
 
-  return { resolve, resolveReactStill, signedOut };
+  return { resolve, signedOut };
 }

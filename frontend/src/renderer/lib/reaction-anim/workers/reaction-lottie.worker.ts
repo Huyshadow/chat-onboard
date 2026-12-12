@@ -3,6 +3,7 @@ import { DotLottie } from '@lottiefiles/dotlottie-web';
 // dotlottie-web falls back to. `no-inline` keeps it a file even if the inline limit ever grows.
 import wasmUrl from '@lottiefiles/dotlottie-web/dotlottie-player.wasm?url&no-inline';
 import { createLottiePlayer } from './lottie-player';
+import { cachePartReader, globalCaches } from './part-reader';
 import type { StillMsg, WorkerReply } from '../core/protocol';
 
 // A module worker started by ThorvgWorkerRenderer (`?worker&url` + Trusted Types, like the search worker).
@@ -13,6 +14,7 @@ DotLottie.setWasmUrl(wasmUrl);
 const player = createLottiePlayer({
   create: (config) => new DotLottie(config),
   fetch: (src) => fetch(src),
+  readPart: cachePartReader(globalCaches()),
   post: (reply, transfer) => self.postMessage(reply, { transfer: transfer ?? [] }),
   now: () => performance.now(),
   raf: (callback) => self.requestAnimationFrame(callback),
