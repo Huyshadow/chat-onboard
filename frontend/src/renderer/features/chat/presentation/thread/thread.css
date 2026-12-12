@@ -827,6 +827,19 @@
 /* A tap's play on the page's body, placed on its icon by script (it adds no scroll height to the thread). */
 .chat-react-lottie-fixed { position: fixed; top: 0; left: 0; z-index: 30; will-change: transform; }
 .chat-react-lottie-host > * { grid-area: 1 / 1; }
+/* A small tap on an emoji past the pill's three icons: it pops in above the pill's total, rises slowly while it plays and fades out after, so the pill
+   keeps its width and its top icons. Transform and opacity only; under reduced motion it stays put. */
+.chat-react-float { position: absolute; right: 4px; bottom: 100%; z-index: 2; display: block; line-height: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-react-float { animation: chat-react-float 1200ms ease-out both; }
+  .chat-react-float.chat-react-float-out { animation: chat-react-float-out 220ms ease-in both; }
+}
+/* Its play ended: the still icon rises the last bit and fades (ReactChip's FLOAT_LEAVE_MS); gone at once under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .chat-react-float-out { display: none; }
+}
+@keyframes chat-react-float { 0% { transform: translateY(6px); opacity: 0; } 15% { transform: translateY(0); opacity: 1; } 100% { transform: translateY(-8px); opacity: 1; } }
+@keyframes chat-react-float-out { from { transform: translateY(-8px); opacity: 1; } to { transform: translateY(-14px); opacity: 0; } }
 /* A long press: the big play centred on the pill, on the page's body so the thread's scroll box does not clip it. */
 .chat-react-burst { position: fixed; z-index: 30; display: block; line-height: 0; transform: translate(-50%, -50%); pointer-events: none; }
 /* Zalo PC's "Biểu cảm" in Telegram's look: a modal (the New conversation dialog's frame) with pill tabs along the top, the
