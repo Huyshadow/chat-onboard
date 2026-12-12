@@ -183,4 +183,22 @@ describe('useScrollAnchor', () => {
     result.current.settle();
     expect(el.scrollTop).toBe(650);
   });
+
+  it('brings a reader scrolled up down to a message they just sent, once', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const el = box({});
+    const { result } = renderHook(() => useScrollAnchor({ current: el }));
+    el.scrollTop = 100;
+    act(() => result.current.onScroll({ currentTarget: el } as never));
+    result.current.settle(null);
+    expect(el.scrollTop).toBe(100);
+    result.current.settle('l:1');
+    expect(el.scrollTop).toBe(1000);
+    expect(result.current.atBottom.current).toBe(true);
+    // The same send settling again (its save, its ACK) does not pull back a reader who scrolled away meanwhile.
+    el.scrollTop = 100;
+    act(() => result.current.onScroll({ currentTarget: el } as never));
+    result.current.settle('l:1');
+    expect(el.scrollTop).toBe(100);
+  });
 });
