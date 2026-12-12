@@ -27,6 +27,8 @@ export interface LottieConfig {
 export interface LottiePlayerDeps {
   create(config: LottieConfig): LottieAnimation;
   fetch(src: string): Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+  /** Web: a downloaded part's JSON by sha256, read from Cache Storage; a play whose `src` is `r/<sha256>` loads through it, not `fetch`. */
+  readPart?(sha256: string): Promise<string>;
   post(reply: WorkerReply, transfer?: Transferable[]): void;
   now(): number;
   /** The canvas a loaded animation draws on, which plays copy from (worker: OffscreenCanvas). */
@@ -94,21 +96,28 @@ interface Play {
   frameTimes: number[] | null;
 }
 
+/** A downloaded react part named by its `localPath` (`r/<sha256>`, react-part-path.ts). */
+const PART_SRC = /^r\/([0-9a-f]{64})$/;
+
 export function createLottiePlayer(deps: LottiePlayerDeps) {
   // One fetch per file for the worker's lifetime; a failed fetch is dropped so the next play can retry.
   const files = new Map<string, Promise<string>>();
   const plays = new Map<number, Play>();
 
-  // `inline`: the clip's JSON the page already has (a downloaded react part; the CSP keeps the worker from fetching `media:` / `blob:`): `src` is then only its name.
+  // `inline`: the clip's JSON the page already has (desktop: a downloaded react part; the CSP keeps the worker from fetching `media:`):
+  // `src` is then only its name. Web: a downloaded part comes as `r/<sha256>` with no text, and `readPart` reads it here.
   const load = (src: string, inline?: string): Promise<string> => {
     let file = files.get(src);
     if (!file) {
+      const part = inline === undefined && deps.readPart ? PART_SRC.exec(src)?.[1] : undefined;
       file = inline !== undefined
         ? Promise.resolve(inline)
-        : deps.fetch(src).then((res) => {
-          if (!res.ok) throw new Error(`fetch ${res.status}`);
-          return res.text();
-        });
+        : part !== undefined
+          ? deps.readPart!(part)
+          : deps.fetch(src).then((res) => {
+            if (!res.ok) throw new Error(`fetch ${res.status}`);
+            return res.text();
+          });
       files.set(src, file);
       file.catch(() => files.delete(src));
     }

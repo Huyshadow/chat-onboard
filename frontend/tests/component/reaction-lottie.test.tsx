@@ -302,6 +302,25 @@ describe('ReactionLottie, parts the device downloaded', () => {
     expect(onDone).toHaveBeenCalledWith('ended');
   });
 
+  it('web: a renderer that reads parts itself gets src r/<sha256>, no data, and the page reads no text', () => {
+    const fake = Object.assign(new FakeRenderer(), { readsParts: true });
+    const text = vi.fn();
+    mountWith(fake, source({ text, workerReads: true }), [row({ center: `r/${SHA}` })], { clip: 'center' });
+    expect(fake.plays).toHaveLength(1); // started at once: nothing to read first
+    expect(fake.plays[0]!.req).toMatchObject({ file: 'center.json', src: `r/${SHA}` });
+    expect(fake.plays[0]!.req).not.toHaveProperty('data');
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it('web: a renderer that does not read parts (bench kinds) still gets the text', async () => {
+    const fake = new FakeRenderer();
+    const text = vi.fn(async () => '{"v":"5"}');
+    mountWith(fake, source({ text, workerReads: true }), [row({ center: `r/${SHA}` })], { clip: 'center' });
+    await act(async () => undefined);
+    expect(text).toHaveBeenCalledWith(`r/${SHA}`);
+    expect(fake.plays[0]!.req).toMatchObject({ data: '{"v":"5"}' });
+  });
+
   it('a bundled: part plays from the build\'s URL with no data and no text read', () => {
     has('center.json');
     const fake = new FakeRenderer();

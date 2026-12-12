@@ -54,6 +54,10 @@ class InteractStopRenderer implements ReactionRenderer {
     return this.inner.kind;
   }
 
+  get readsParts(): boolean | undefined {
+    return this.inner.readsParts;
+  }
+
   play(r: PlayRequest): PlayHandle | null {
     const handle = this.inner.play(r);
     if (!handle) return null;
