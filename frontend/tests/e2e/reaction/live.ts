@@ -272,6 +272,8 @@ export interface CsProxy {
   answers: AnsweredReact[];
   /** The REACT_SIGNAL frames the server pushed, in order (what a device was told, before it pulled anything). */
   signals: SeenSignal[];
+  /** Cuts every connection through the proxy at once: the devices see the chat server drop and dial again (offline, then online). */
+  drop(): void;
   close(): Promise<void>;
 }
 
@@ -279,8 +281,10 @@ export interface CsProxy {
 export interface SeenSignal { at: number; user: string; conv: number; msgs: { msg: number; rev: number }[] }
 
 /** A TCP proxy to the chat server that decodes the client-to-server direction. It counts requests where the server sees them,
- * so a web device (Worker through the bridge) and a desktop device are measured the same way. */
-export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
+ * so a web device (Worker through the bridge) and a desktop device are measured the same way.
+ * `media`: the HTTP base every HELLO_OK names as the core's (a desktop device takes its /reacts and /media base from it), so a spec can
+ * put its own forwarding proxy between the desktop app and the real core, as the web bridge's mediaUrl does for a web device. */
+export async function startCsProxy(live: LiveEnv, opts: { media?: string } = {}): Promise<CsProxy> {
   const [host, port] = live.server.replace(/^localhost/, '127.0.0.1').split(':') as [string, string];
   const frames: SentFrame[] = [];
   const answers: AnsweredReact[] = [];
@@ -310,9 +314,12 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
       }
     });
     upstream.on('data', (chunk) => {
-      client.write(chunk);
+      if (!opts.media) client.write(chunk);
       let seen: Frame[];
-      try { seen = answerDecoder.push(chunk); } catch { return; }
+      try { seen = answerDecoder.push(chunk); } catch { if (opts.media) client.write(chunk); return; }
+      if (opts.media) {
+        for (const f of seen) client.write(encodeFrame(f.type as FrameType, f.type === FrameType.HelloOK ? { ...(f.payload as object), media: opts.media } : f.payload));
+      }
       for (const f of seen) {
         if (f.type === FrameType.ReactSignal) {
           const s = f.payload as { conv: number; msgs?: { msg: number; seq: number }[] };
@@ -339,6 +346,7 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
     answers,
     signals,
     reacts: (user) => frames.filter((f) => f.user === user && f.type === FrameType.React),
+    drop: () => { for (const s of sockets) s.destroy(); },
     close: async () => {
       for (const s of sockets) s.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
