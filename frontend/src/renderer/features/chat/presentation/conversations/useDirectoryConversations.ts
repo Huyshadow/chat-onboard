@@ -26,7 +26,8 @@ export interface DirectoryConversations {
  * conversations are real, so a chat made here is kept before the directory's list says so. */
 export function useDirectoryConversations({ directory, user, snapshot, loaded, setDirectoryIds }: DirectoryConversationsInput): DirectoryConversations {
   const online = snapshot.state === 'online';
-  const [titles, reload] = useConversationTitles(directory, user, online);
+  // A conversation the Worker knows from its messages and the list lacks (someone else started it) reloads the list.
+  const [titles, reload] = useConversationTitles(directory, user, online, snapshot.conversations);
   const [known] = useState(createKnownConversations);
   // The latest callback, so a new one each render is not a new list: the effects below must run on the list only.
   const publish = useRef(setDirectoryIds);
