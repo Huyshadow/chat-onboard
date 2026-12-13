@@ -63,6 +63,21 @@ describe('createReactsClient part()', () => {
     await expect(clientFor(() => new Response(null, { status: 503 })).api.part('m1', 9)).rejects.toMatchObject({ kind: 'unavailable', retryable: true });
   });
 
+  it('a 429 or 503 carries its Retry-After (seconds or an HTTP date) as retryAfterMs, at most 10 min', async () => {
+    const after = (status: number, value?: string) => clientFor(() => new Response(null, { status, ...(value !== undefined && { headers: { 'Retry-After': value } }) })).api.part('m1', 9);
+    await expect(after(429, '30')).rejects.toMatchObject({ kind: 'unavailable', retryable: true, retryAfterMs: 30_000 });
+    await expect(after(503, '0')).rejects.toMatchObject({ retryAfterMs: 0 });
+    await expect(after(503, '86400')).rejects.toMatchObject({ retryAfterMs: 600_000 });
+    const date = await after(503, new Date(Date.now() + 45_000).toUTCString()).then(() => { throw new Error('resolved'); }, (e: ReactsError) => e);
+    expect(date.retryAfterMs).toBeGreaterThan(40_000);
+    expect(date.retryAfterMs).toBeLessThanOrEqual(45_000);
+    // Absent, unreadable, or on another status: none.
+    const refusal = (p: Promise<Uint8Array>) => p.then(() => { throw new Error('resolved'); }, (x: ReactsError) => x);
+    for (const e of [await refusal(after(429)), await refusal(after(503, 'soon')), await refusal(after(404, '30'))]) {
+      expect(e.retryAfterMs).toBeUndefined();
+    }
+  });
+
   it('refuses a media id that is not a plain id before any request', async () => {
     const { urls, api } = clientFor(() => new Response(body));
     for (const id of ['../x', 'a/b', 'a?b', '']) await expect(api.part(id, 9)).rejects.toMatchObject({ kind: 'bad_request' });

@@ -21,6 +21,8 @@ export class ReactsError extends Error {
   constructor(
     readonly kind: ReactsErrorKind,
     readonly status: number | null,
+    /** A 429 / 503's Retry-After in ms (at most RETRY_AFTER_MAX_MS); absent when the server named none. */
+    readonly retryAfterMs?: number,
   ) {
     super(`reacts ${kind}${status === null ? '' : ` (${status})`}`);
     this.name = 'ReactsError';
@@ -29,6 +31,18 @@ export class ReactsError extends Error {
   get retryable(): boolean {
     return this.kind === 'unavailable';
   }
+}
+
+/** A server that names a longer wait (or a broken date) parks the downloads for 10 min at most. */
+const RETRY_AFTER_MAX_MS = 600_000;
+
+/** Retry-After as delay-seconds or an HTTP date, in ms from now; undefined when absent or unreadable. */
+function retryAfterMs(res: Response): number | undefined {
+  if (res.status !== 429 && res.status !== 503) return undefined;
+  const value = res.headers.get('Retry-After')?.trim();
+  if (!value) return undefined;
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isNaN(ms) ? undefined : Math.min(RETRY_AFTER_MAX_MS, Math.max(0, ms));
 }
 
 const KIND_BY_STATUS: Record<number, ReactsErrorKind> = { 400: 'bad_request', 401: 'session_ended', 403: 'forbidden', 404: 'not_found' };
@@ -94,7 +108,7 @@ export function reactsRequester(opts: ReactsClientOptions) {
 
   async function fail(res: Response): Promise<never> {
     await res.body?.cancel();
-    throw new ReactsError(KIND_BY_STATUS[res.status] ?? 'unavailable', res.status);
+    throw new ReactsError(KIND_BY_STATUS[res.status] ?? 'unavailable', res.status, retryAfterMs(res));
   }
 
   async function json<S extends z.ZodType>(res: Response, schema: S): Promise<z.output<S>> {

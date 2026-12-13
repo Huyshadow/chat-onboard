@@ -66,6 +66,8 @@ function setup(over: Partial<PartQueueDeps> & { bodies?: Map<string, Uint8Array>
     log,
     observe,
     onSaved: (k) => saved.push(k),
+    // The full wait of each retry (no jitter) unless a test says otherwise.
+    random: () => 1,
     ...over,
   });
   return {
@@ -221,7 +223,7 @@ describe('part queue', () => {
     expect(t.events('react.part_saved')[0]).toMatchObject({ skipped_get: true, bytes: p.ref.bytes });
   });
 
-  it('sha256 mismatch is dropped: no save, no row write, one react.part_rejected (warn), retried with backoff', async () => {
+  it('sha256 mismatch is dropped: no save, no row write, one react.part_rejected (warn), blocked until the rev changes', async () => {
     const t = setup();
     const p = part(1);
     const wrong = p.body.slice();
@@ -235,15 +237,18 @@ describe('part queue', () => {
     expect(t.events('react.part_rejected')).toEqual([
       expect.objectContaining({ level: 'warn', key: 'like', rev: 2, part: 'idle', reason: 'sha256', bytes: wrong.byteLength, media_id: 'm1', sha256: p.ref.sha256.slice(0, 12) }),
     ]);
-    // 1 s later it asks again; the server now serves the right bytes.
+    // Bad bytes do not change by asking again: no retry timer, and the same rev is not asked for again.
+    expect(vi.getTimerCount()).toBe(0);
     t.bodies.set('m1', p.body);
-    await vi.advanceTimersByTimeAsync(defaultBackoffMs(1) - 1);
+    t.queue.enqueue('like', 2, 'idle', p.ref, 'high');
+    await t.queue.settled();
     expect(t.fetchPart).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
+    expect(t.events('react.part_skipped')).toEqual([expect.objectContaining({ level: 'debug', key: 'like', rev: 2, part: 'idle', why: 'blocked' })]);
+    // A new rev (the vendor fixed it) is a new part.
+    t.queue.enqueue('like', 3, 'idle', p.ref, 'high');
     await t.queue.settled();
     expect(t.fetchPart).toHaveBeenCalledTimes(2);
-    expect(t.setReactPart).toHaveBeenCalledTimes(1);
-    expect(t.events('react.part_rejected')).toHaveLength(1);
+    expect(t.saved).toEqual(['like']);
   });
 
   it('too big and wrong format are rejected with their reason (size | format)', async () => {
@@ -284,7 +289,7 @@ describe('part queue', () => {
     expect([1, 2, 3, 6, 7, 20].map(defaultBackoffMs)).toEqual([1000, 2000, 4000, 32000, 60000, 60000]);
   });
 
-  it('a 4xx (not retryable) is dropped without a retry timer', async () => {
+  it('a 4xx (not retryable) is dropped without a retry timer and blocked until the rev changes', async () => {
     const t = setup({ holdFetch: false });
     t.fetchPart.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404, retryable: false }));
     const p = part(1);
@@ -292,11 +297,78 @@ describe('part queue', () => {
     await flush();
     expect(t.events('react.part_failed')).toEqual([expect.objectContaining({ status: 404, attempt: 1, retry_ms: null })]);
     expect(vi.getTimerCount()).toBe(0);
-    // A later enqueue (next sync) starts it again.
+    // The same rev asked for again (a pill re-rendering) sends nothing; a new rev does.
     t.bodies.set('m1', p.body);
     t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
     await t.queue.settled();
+    expect(t.fetchPart).toHaveBeenCalledTimes(1);
+    t.queue.enqueue('like', 2, 'idle', p.ref, 'high');
+    await t.queue.settled();
     expect(t.saved).toEqual(['like']);
+  });
+
+  it('a retry waits a random share of its backoff (full jitter)', async () => {
+    const t = setup({ random: () => 0.25 });
+    const p = part(1);
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await flush();
+    expect(t.events('react.part_failed')[0]).toMatchObject({ attempt: 1, retry_ms: 250 });
+    await vi.advanceTimersByTimeAsync(249);
+    expect(t.fetchPart).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(t.fetchPart).toHaveBeenCalledTimes(2);
+    t.queue.stop();
+  });
+
+  it('the 5th failure drops the part for a 5 min cooldown (react.part_failed warn, gave_up); asked for meanwhile, nothing is sent', async () => {
+    const t = setup({ random: () => 0.5 });
+    const p = part(1);
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await flush();
+    for (const ms of [500, 1000, 2000, 4000]) await vi.advanceTimersByTimeAsync(ms);
+    expect(t.fetchPart).toHaveBeenCalledTimes(5);
+    expect(t.events('react.part_failed').at(-1)).toMatchObject({ level: 'warn', attempt: 5, retry_ms: null, gave_up: true, cooldown_ms: 300_000 });
+    expect(vi.getTimerCount()).toBe(0);
+    t.bodies.set('m1', p.body);
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await t.queue.settled();
+    expect(t.fetchPart).toHaveBeenCalledTimes(5);
+    expect(t.events('react.part_skipped')).toEqual([expect.objectContaining({ why: 'cooldown' })]);
+    // 5 min later (x 0.8 to 1.2; random 0.5 is exactly 5 min) it may be asked for again, with fresh tries.
+    await vi.advanceTimersByTimeAsync(300_000);
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await t.queue.settled();
+    expect(t.saved).toEqual(['like']);
+  });
+
+  it('Retry-After pauses the whole queue, uses no try, and is capped at 10 min (react.queue_backoff)', async () => {
+    const t = setup({ random: () => 0 });
+    const a = part(1);
+    const b = part(2);
+    t.fetchPart.mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 429, retryable: true, retryAfterMs: 30_000 }));
+    t.bodies.set('m1', a.body);
+    t.bodies.set('m2', b.body);
+    t.queue.enqueue('a', 1, 'idle', a.ref, 'high');
+    await flush();
+    expect(t.events('react.queue_backoff')).toEqual([expect.objectContaining({ level: 'info', status: 429, wait_ms: 30_000, key: 'a' })]);
+    expect(t.events('react.part_failed')).toEqual([]);
+    t.queue.enqueue('b', 1, 'idle', b.ref, 'high');
+    await t.queue.settled();
+    expect(t.fetchPart).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(t.fetchPart).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await t.queue.settled();
+    expect(t.saved.sort()).toEqual(['a', 'b']);
+    // A broken server cannot park the queue for more than 10 min (+ up to 20% jitter).
+    const c = part(3);
+    const u = setup({ random: () => 1 });
+    u.fetchPart.mockRejectedValueOnce(Object.assign(new Error('busy'), { status: 503, retryable: true, retryAfterMs: 86_400_000 }));
+    u.bodies.set('m3', c.body);
+    u.queue.enqueue('c', 1, 'idle', c.ref, 'high');
+    await flush();
+    expect(u.events('react.queue_backoff')[0]).toMatchObject({ wait_ms: 720_000 });
+    u.queue.stop();
   });
 
   it('offline pauses, onOnline resumes', async () => {

@@ -7,8 +7,11 @@ import type { ReactionCache } from './reaction-cache';
 
 // The download queue of the react catalogue (react asset sync): a part the page wants (the catalogue's `want`) is fetched here,
 // a few at a time, wanted keys first (low jobs, a prefetch, leave one slot free for them), each one checked against the catalogue's sha256 / size before it is kept.
-// A part already on disk under that sha256 is not fetched again. Failed jobs wait and retry (1 s, 2 s, ... up to 60 s);
-// offline, nothing starts until `onOnline` fires. Events are `react.*` log lines (docs/observability.md).
+// A part already on disk under that sha256 is not fetched again. Failures (spec diagram 3): a network error, 5xx, 408 or timeout
+// retries after a random share of 1 s, 2 s, ... up to 60 s, and the 5th failure drops the part for a 5 min cooldown; a 429 / 503 with
+// Retry-After pauses the whole queue that long (no try used); another 4xx or bad bytes block the part until its rev changes (or a
+// restart). Asked for while cooling down or blocked, nothing is sent. Offline, nothing starts until `onOnline` fires.
+// Events are `react.*` log lines (docs/observability.md).
 
 export type PartPriority = 'high' | 'low';
 
@@ -31,8 +34,10 @@ export interface PartQueueDeps {
   observe?: ReactObserver;
   /** Downloads at once (default 3). */
   concurrency?: number;
-  /** The wait before retry number `attempt` (1-based; default 1 s * 2^(attempt - 1), at most 60 s). */
+  /** The longest wait before retry number `attempt` (1-based; default 1 s * 2^(attempt - 1), at most 60 s); the wait is a random share of it. */
   backoffMs?: (attempt: number) => number;
+  /** In [0, 1): the jitter of the retry waits, the cooldown and a Retry-After pause (default Math.random). */
+  random?: () => number;
   /** A part's file was saved and recorded on its row. */
   onSaved(reactKey: string): void;
 }
@@ -47,6 +52,12 @@ export interface PartQueue {
 }
 
 export const DEFAULT_PART_CONCURRENCY = 3;
+/** Failures of one part before it is dropped for PART_COOLDOWN_MS. */
+export const MAX_PART_TRIES = 5;
+/** How long a part that failed MAX_PART_TRIES times is not asked for (x 0.8 to 1.2). */
+export const PART_COOLDOWN_MS = 300_000;
+/** A Retry-After longer than this (a broken server) pauses the queue this long. */
+const RETRY_AFTER_MAX_MS = 600_000;
 export const defaultBackoffMs = (attempt: number): number => Math.min(60_000, 1000 * 2 ** Math.max(0, attempt - 1));
 
 interface Job {
@@ -70,11 +81,12 @@ class Rejected extends Error {
 }
 
 /** The HTTP status and retryability of a failed fetch (the reacts client's `ReactsError`), without importing the adapter. */
-function failureOf(err: unknown): { status: number | null; retryable: boolean } {
-  const e = err as { status?: unknown; retryable?: unknown } | null;
+function failureOf(err: unknown): { status: number | null; retryable: boolean; retryAfterMs: number | null } {
+  const e = err as { status?: unknown; retryable?: unknown; retryAfterMs?: unknown } | null;
   return {
     status: typeof e?.status === 'number' ? e.status : null,
     retryable: typeof e?.retryable === 'boolean' ? e.retryable : true,
+    retryAfterMs: typeof e?.retryAfterMs === 'number' ? e.retryAfterMs : null,
   };
 }
 
@@ -89,7 +101,14 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
   // Low jobs (a prefetch) fill all but one slot, so a part the page wants now never waits behind them.
   const lowSlots = Math.max(1, concurrency - 1);
   const backoff = deps.backoffMs ?? defaultBackoffMs;
+  const random = deps.random ?? Math.random;
   const jobs = new Map<string, Job>();
+  /** key@rev/part → until when it is not asked for (failed MAX_PART_TRIES times). */
+  const cooldown = new Map<string, number>();
+  /** key@rev/part that a 4xx or bad bytes ruled out for this rev. */
+  const blocked = new Set<string>();
+  /** A Retry-After: nothing starts until it ends. */
+  let backoffTimer: ReturnType<typeof setTimeout> | null = null;
   const fronted = new Map<string, number>();
   let seq = 0;
   let running = 0;
@@ -101,7 +120,7 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
   const pending = (): number => jobs.size;
   const ready = (): Job[] => [...jobs.values()].filter((j) => j.state === 'ready');
   const runningLow = (): number => [...jobs.values()].filter((j) => j.state === 'running' && j.priority === 'low').length;
-  const settledNow = (): boolean => running === 0 && !pumpScheduled && (paused || ready().length === 0);
+  const settledNow = (): boolean => running === 0 && !pumpScheduled && (paused || backoffTimer !== null || ready().length === 0);
 
   function notify(): void {
     if (!settledNow()) return;
@@ -141,6 +160,10 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     if (paused) {
       paused = false;
       emit('info', 'react.queue_resumed', { pending: pending() });
+    }
+    if (backoffTimer !== null) {
+      notify();
+      return;
     }
     while (running < concurrency) {
       const next = ready().sort(before)[0];
@@ -206,27 +229,50 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
   }
 
   function fail(job: Job, err: unknown): void {
-    job.attempts++;
-    const { status, retryable } = failureOf(err);
-    const retries = err instanceof Rejected || retryable;
-    if (!(err instanceof Rejected)) {
-      const retryMs = retries ? backoff(job.attempts) : null;
-      const fields = { ...ids(job), status, attempt: job.attempts, retry_ms: retryMs };
-      // First tries are routine (a flaky link); a part that keeps failing is worth a warning.
-      if (job.attempts > 3) emit('warn', 'react.part_failed', fields);
-      else emit('info', 'react.part_failed', fields);
-    }
-    if (retries) {
-      job.state = 'waiting';
-      job.retry = setTimeout(() => {
-        delete job.retry;
-        job.state = 'ready';
-        schedulePump();
-      }, backoff(job.attempts));
-    } else {
-      // A 4xx will not change by asking again; the next sync (or a pill needing it) enqueues the part anew.
+    if (err instanceof Rejected) {
+      // Bad bytes for this rev will not change by asking again (react.part_rejected is already out).
+      blocked.add(job.id);
       jobs.delete(job.id);
+      return;
     }
+    const { status, retryable, retryAfterMs } = failureOf(err);
+    if (retryable && retryAfterMs !== null) {
+      // The server said when: the whole queue waits, and the job keeps its tries.
+      job.state = 'ready';
+      const waitMs = Math.round(Math.min(retryAfterMs, RETRY_AFTER_MAX_MS) * (1 + 0.2 * random()));
+      emit('info', 'react.queue_backoff', { ...ids(job), status, wait_ms: waitMs });
+      if (backoffTimer !== null) clearTimeout(backoffTimer);
+      backoffTimer = setTimeout(() => {
+        backoffTimer = null;
+        schedulePump();
+      }, waitMs);
+      return;
+    }
+    job.attempts++;
+    const fields = { ...ids(job), status, attempt: job.attempts };
+    if (!retryable) {
+      // A 4xx will not change by asking again: blocked until the rev changes.
+      emit('info', 'react.part_failed', { ...fields, retry_ms: null });
+      blocked.add(job.id);
+      jobs.delete(job.id);
+      return;
+    }
+    if (job.attempts >= MAX_PART_TRIES) {
+      const cooldownMs = Math.round(PART_COOLDOWN_MS * (0.8 + 0.4 * random()));
+      emit('warn', 'react.part_failed', { ...fields, retry_ms: null, gave_up: true, cooldown_ms: cooldownMs });
+      cooldown.set(job.id, Date.now() + cooldownMs);
+      jobs.delete(job.id);
+      return;
+    }
+    const retryMs = Math.round(backoff(job.attempts) * random());
+    // First tries are routine (a flaky link); a part that keeps failing is worth a warning.
+    emit(job.attempts > 3 ? 'warn' : 'info', 'react.part_failed', { ...fields, retry_ms: retryMs });
+    job.state = 'waiting';
+    job.retry = setTimeout(() => {
+      delete job.retry;
+      job.state = 'ready';
+      schedulePump();
+    }, retryMs);
   }
 
   const offUnsubscribe = deps.onOnline(() => {
@@ -243,6 +289,12 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
         if (priority === 'high' && known.priority === 'low') known.priority = 'high';
         return;
       }
+      const skip = blocked.has(id) ? 'blocked' : (cooldown.get(id) ?? 0) > Date.now() ? 'cooldown' : null;
+      if (skip) {
+        emit('debug', 'react.part_skipped', { key: reactKey, rev, part, why: skip });
+        return;
+      }
+      cooldown.delete(id);
       // An older rev of this part that has not started is pointless now.
       for (const old of jobs.values()) {
         if (old.reactKey === reactKey && old.part === part && old.rev < rev && old.state !== 'running') {
@@ -267,6 +319,8 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
       stopped = true;
       offUnsubscribe();
       for (const j of jobs.values()) if (j.retry) clearTimeout(j.retry);
+      if (backoffTimer !== null) clearTimeout(backoffTimer);
+      backoffTimer = null;
       jobs.clear();
       const done = waiters;
       waiters = [];

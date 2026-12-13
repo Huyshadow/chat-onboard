@@ -274,7 +274,7 @@ describe('react catalogue', () => {
     expect(Object.values(localPaths(await t.stored('hidden'))).every((p) => p !== null)).toBe(true);
   });
 
-  it('a failed part stays a placeholder (null localPath) and is asked again on the next want', async () => {
+  it('a part that got a 4xx stays a placeholder (null localPath), is not asked again for that rev, and is for the next rev', async () => {
     const t = setup();
     const r = custom('flaky', 'bob');
     t.server.put(r);
@@ -287,7 +287,14 @@ describe('react catalogue', () => {
     media.set(r.parts.hover!.mediaId, good);
     t.catalogue.want('flaky', 'hover');
     await t.catalogue.settled();
-    expect(Object.values(localPaths(await t.stored('flaky'))).every((p) => p !== null)).toBe(true);
+    expect(localPaths(await t.stored('flaky')).hover).toBeNull();
+    expect(t.gets.filter((id) => id.endsWith('/hover'))).toEqual(['media-flaky@1/hover']);
+    // Bob replaces it (rev 2): a new part, asked for again.
+    t.server.put(custom('flaky', 'bob', { rev: 2, sha256: 'b'.repeat(64) }));
+    await t.catalogue.sync();
+    t.catalogue.want('flaky', 'hover');
+    await t.catalogue.settled();
+    expect(localPaths(await t.stored('flaky')).hover).not.toBeNull();
   });
 
   it('a row stored with empty parts (an older browser database) makes sync ask since_rev=0', async () => {
