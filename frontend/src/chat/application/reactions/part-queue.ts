@@ -6,7 +6,7 @@ import type { ReactPartFiles } from './react-part-files';
 import type { ReactionCache } from './reaction-cache';
 
 // The download queue of the react catalogue (react asset sync): a part the page wants (the catalogue's `want`) is fetched here,
-// a few at a time, wanted keys first (low jobs, a prefetch, leave one slot free for them), each one checked against the catalogue's sha256 / size before it is kept.
+// a few at a time, wanted keys first (low jobs, a prefetch, leave two slots free for them: a long press wants effect and activate at once), each one checked against the catalogue's sha256 / size before it is kept.
 // A part already on disk under that sha256 is not fetched again. Failures (spec diagram 3): a network error, 5xx, 408 or timeout
 // retries after a random share of 1 s, 2 s, ... up to 60 s, and the 5th failure drops the part for a 5 min cooldown; a 429 / 503 with
 // Retry-After pauses the whole queue that long (no try used); another 4xx or bad bytes block the part until its rev changes (or a
@@ -32,7 +32,7 @@ export interface PartQueueDeps {
   log: PartQueueLog;
   /** Where the same events go for the collector / live page / Loki (the log line carries the level; the event does not). Default: `noopObserver`. */
   observe?: ReactObserver;
-  /** Downloads at once (default 3). */
+  /** Downloads at once (default 4). */
   concurrency?: number;
   /** The longest wait before retry number `attempt` (1-based; default 1 s * 2^(attempt - 1), at most 60 s); the wait is a random share of it. */
   backoffMs?: (attempt: number) => number;
@@ -51,7 +51,7 @@ export interface PartQueue {
   stop(): void;
 }
 
-export const DEFAULT_PART_CONCURRENCY = 3;
+export const DEFAULT_PART_CONCURRENCY = 4;
 /** Failures of one part before it is dropped for PART_COOLDOWN_MS. */
 export const MAX_PART_TRIES = 5;
 /** How long a part that failed MAX_PART_TRIES times is not asked for (x 0.8 to 1.2). */
@@ -98,8 +98,8 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     observe.emit(event, fields);
   };
   const concurrency = Math.max(1, deps.concurrency ?? DEFAULT_PART_CONCURRENCY);
-  // Low jobs (a prefetch) fill all but one slot, so a part the page wants now never waits behind them.
-  const lowSlots = Math.max(1, concurrency - 1);
+  // Low jobs (a prefetch) fill all but two slots, so the parts the page wants now (a long press's effect and activate) start together.
+  const lowSlots = Math.max(1, concurrency - 2);
   const backoff = deps.backoffMs ?? defaultBackoffMs;
   const random = deps.random ?? Math.random;
   const jobs = new Map<string, Job>();

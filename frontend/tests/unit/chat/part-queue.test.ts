@@ -99,7 +99,7 @@ describe('part queue', () => {
     expect(t.started).toEqual(['m2', 'm4', 'm1', 'm3']);
   });
 
-  it('never more than 3 at once', async () => {
+  it('never more than 4 at once', async () => {
     const t = setup({ holdFetch: true });
     for (let n = 1; n <= 7; n++) {
       const p = part(n);
@@ -107,34 +107,46 @@ describe('part queue', () => {
       t.queue.enqueue(`k${n}`, 1, 'idle', p.ref, 'high');
     }
     await flush();
-    expect(t.started).toEqual(['m1', 'm2', 'm3']);
+    expect(t.started).toEqual(['m1', 'm2', 'm3', 'm4']);
     t.release.get('m1')!();
     await flush();
-    expect(t.started).toEqual(['m1', 'm2', 'm3', 'm4']);
-    for (const id of ['m2', 'm3', 'm4']) { t.release.get(id)?.(); await flush(); }
-    for (const id of ['m5', 'm6', 'm7']) { t.release.get(id)?.(); await flush(); }
+    expect(t.started).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+    for (const id of ['m2', 'm3', 'm4', 'm5']) { t.release.get(id)?.(); await flush(); }
+    for (const id of ['m6', 'm7']) { t.release.get(id)?.(); await flush(); }
     await t.queue.settled();
-    expect(t.peak()).toBe(3);
+    expect(t.peak()).toBe(4);
     expect(t.started).toHaveLength(7);
   });
 
-  it('low jobs keep one slot free: with 3 slots and 5 low queued only 2 run, and a high job starts at once in the third', async () => {
+  it('low jobs keep two slots free: with 4 slots and 5 low queued only 2 run, and a long press\'s two parts (high) start together', async () => {
     const t = setup({ holdFetch: true });
-    for (let n = 1; n <= 6; n++) {
+    for (let n = 1; n <= 7; n++) {
       const p = part(n);
       t.bodies.set(p.ref.mediaId, p.body);
       if (n <= 5) t.queue.enqueue(`k${n}`, 1, 'idle', p.ref, 'low');
-      else t.queue.enqueue('hot', 1, 'idle', p.ref, 'high');
+      else t.queue.enqueue('hot', 1, n === 6 ? 'effect' : 'activate', p.ref, 'high');
       if (n === 5) await flush();
     }
     expect(t.started).toEqual(['m1', 'm2']);
     await flush();
-    expect(t.started).toEqual(['m1', 'm2', 'm6']);
-    // A low job finishing lets the next low one in; the high one still holds its slot.
+    expect(t.started).toEqual(['m1', 'm2', 'm6', 'm7']);
+    // A low job finishing lets the next low one in; the high ones still hold their slots.
     t.release.get('m1')!();
     await flush();
-    expect(t.started).toEqual(['m1', 'm2', 'm6', 'm3']);
-    expect(t.peak()).toBe(3);
+    expect(t.started).toEqual(['m1', 'm2', 'm6', 'm7', 'm3']);
+    expect(t.peak()).toBe(4);
+  });
+
+  it('with 3 slots low jobs use one, leaving two for a long press (a queue of 1 or 2 slots still runs low jobs)', async () => {
+    const t = setup({ holdFetch: true, concurrency: 3 });
+    for (let n = 1; n <= 3; n++) {
+      const p = part(n);
+      t.bodies.set(p.ref.mediaId, p.body);
+      t.queue.enqueue(`k${n}`, 1, 'idle', p.ref, 'low');
+    }
+    await flush();
+    expect(t.started).toEqual(['m1']);
+    t.queue.stop();
   });
 
   it('a queue of one slot still runs low jobs', async () => {
