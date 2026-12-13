@@ -431,7 +431,7 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     const src = source();
     const { onDone } = mountWith(fake, src, [row({ idle: `r/${SHA}` })], { clip: 'big' });
     expect(fake.plays).toHaveLength(0);
-    expect(src.missingCalls.map(([, p]) => p)).toEqual(['effect', 'center']);
+    expect(src.missingCalls.map(([, p]) => p)).toEqual(['effect', 'activate', 'center']);
     expect(host()!.children.length).toBe(7);
     await act(async () => { for (const f of finishers) f(); });
     expect(onDone).toHaveBeenCalledWith('ended');
@@ -444,6 +444,15 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     mountWith(fake, src, [row({ idle: `r/${SHA}`, center: `r/${SHA}` })], { clip: 'tap', size: 14 });
     expect(src.missingCalls).toEqual([['heart', 'around']]);
     expect(finishers).toHaveLength(0); // no burst: there is a clip to play
+  });
+
+  it('a long press with center but no effect plays center big and asks for effect and activate together', async () => {
+    const fake = new FakeRenderer();
+    const src = source();
+    mountWith(fake, src, [row({ idle: `r/${SHA}`, center: `r/${SHA}` })], { clip: 'big' });
+    await act(async () => undefined);
+    expect(fake.plays.map((p) => [p.req.file, p.req.size])).toEqual([['center.json', 'big']]);
+    expect(src.missingCalls).toEqual([['heart', 'effect'], ['heart', 'activate']]);
   });
 
   it('a long press with effect but no activate plays effect and asks for activate', () => {

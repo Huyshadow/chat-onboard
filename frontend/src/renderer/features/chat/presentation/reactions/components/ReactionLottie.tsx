@@ -88,7 +88,9 @@ function filesOf(
     return one && { size: 'small', files: [one] };
   }
   const effect = file('effect.json');
-  if (effect) return { size: 'big', files: [effect, file('activate.json')].filter((f) => f !== null) };
+  // Looked for either way: a long press without its effect asks for both of its parts at once, not one per long press.
+  const activate = file('activate.json');
+  if (effect) return { size: 'big', files: [effect, activate].filter((f) => f !== null) };
   const center = file('center.json');
   return center && { size: 'big', files: [center] };
 }
