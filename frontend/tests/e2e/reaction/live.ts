@@ -529,6 +529,9 @@ export const barItem = (msg: Locator, label: string) => msg.getByRole('menuitem'
 
 /** The centre of each react of the open bar, in page pixels. */
 export async function barCentres(page: Page): Promise<Record<string, { x: number; y: number }>> {
+  // The bar grows out of its corner (scale 0.5 -> 1) and each cell slides in after it: boxes read before that ends are squeezed
+  // toward the corner, and a click at an outer react's centre lands on its neighbour.
+  await page.getByRole('menu', { name: 'Pick a reaction' }).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
   const out: Record<string, { x: number; y: number }> = {};
   for (const label of REACT_LABELS) {
     const box = await page.getByRole('menuitem', { name: label, exact: true }).boundingBox();
