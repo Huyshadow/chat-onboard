@@ -310,20 +310,31 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
 
     async sync() {
       const started = Date.now();
-      await load();
-      // A row stored before parts existed (a browser's older database) has none: ask for the whole catalogue again so it gets them.
-      const since = list.some((r) => !r.deleted && Object.keys(r.parts).length === 0) ? 0 : await deps.store.reactsRev();
-      const others = list.filter((r) => r.ownerId !== null && r.ownerId !== deps.user).slice(0, MAX_SYNC_KEYS).map((r) => r.reactKey);
-      if (stopped) return;
+      // Which step failed, for react.catalog_sync_failed: the stored rows, the cursor, GET /reacts or the store write.
+      let step: 'load' | 'cursor' | 'list' | 'store' = 'load';
+      let since: number | null = null;
       let page: Awaited<ReturnType<typeof deps.api.list>>;
       try {
+        await load();
+        step = 'cursor';
+        // A row stored before parts existed (a browser's older database) has none: ask for the whole catalogue again so it gets them.
+        since = list.some((r) => !r.deleted && Object.keys(r.parts).length === 0) ? 0 : await deps.store.reactsRev();
+        const others = list.filter((r) => r.ownerId !== null && r.ownerId !== deps.user).slice(0, MAX_SYNC_KEYS).map((r) => r.reactKey);
+        if (stopped) return;
+        step = 'list';
         page = await deps.api.list(since, others);
+        if (stopped) return;
+        step = 'store';
+        await deps.store.upsertReacts(page.reacts.map(recordOf), page.rev);
       } catch (err) {
         if (stopped) return;
+        const e = err as { status?: unknown; kind?: unknown } | null;
+        emit('warn', 'react.catalog_sync_failed', {
+          since_rev: since, step, status: typeof e?.status === 'number' ? e.status : null, kind: typeof e?.kind === 'string' ? e.kind : null,
+          error: String(err).slice(0, 200), ms: Date.now() - started,
+        });
         throw err;
       }
-      if (stopped) return;
-      await deps.store.upsertReacts(page.reacts.map(recordOf), page.rev);
       notFound.clear();
       await refresh();
       for (const r of list) recordBundled(r);

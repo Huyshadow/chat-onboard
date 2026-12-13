@@ -442,6 +442,18 @@ describe('react catalogue', () => {
     });
   });
 
+  it('a failed sync is reported (react.catalog_sync_failed, warn, to the observer too) with the step and status, and still rejects', async () => {
+    const t = setup();
+    t.server.api.list.mockRejectedValueOnce(Object.assign(new Error('reacts unavailable (503)'), { status: 503, kind: 'unavailable' }));
+    await expect(t.catalogue.sync()).rejects.toThrow('503');
+    const fields = { since_rev: 0, step: 'list', status: 503, kind: 'unavailable', error: expect.stringContaining('503'), ms: expect.any(Number) };
+    expect(t.lines.filter((l) => l.event === 'react.catalog_sync_failed')).toEqual([{ level: 'warn', event: 'react.catalog_sync_failed', ...fields }]);
+    expect(t.seen.filter((e) => e.event === 'react.catalog_sync_failed')).toEqual([{ event: 'react.catalog_sync_failed', ...fields }]);
+    // The next sync works and says so.
+    await t.catalogue.sync();
+    expect(t.seen.filter((e) => e.event === 'react.catalog_synced')).toHaveLength(1);
+  });
+
   it('404 lookup → stays placeholder, asked again only after next sync', async () => {
     const t = setup();
     t.catalogue.need('hidden');
