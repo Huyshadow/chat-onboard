@@ -50,8 +50,14 @@ const METRICS = [
   ['measures.cpuDropMsPerS', 'CPU saved by a tap stop', 'ms/s', 'up', 'CPU'],
   ['measures.gpuMsPerS', 'GPU time', 'ms/s', 'down', 'GPU'],
   ['measures.gpuPct', 'GPU busy', '%', 'down', 'GPU'],
-  ['measures.workingSetMb', 'Memory, working set', 'MB', 'down', 'Memory'],
-  ['measures.heapPeakMb', 'Memory, JS heap peak', 'MB', 'down', 'Memory'],
+  ['measures.footprintPeakMb', 'Memory, real (footprint) peak', 'MB', 'down', 'Memory'],
+  ['measures.footprintMb', 'Memory, real (footprint) at end', 'MB', 'down', 'Memory'],
+  ['measures.rendererFootprintMb', 'Memory, renderer process at end', 'MB', 'down', 'Memory'],
+  ['measures.gpuFootprintMb', 'Memory, GPU process at end', 'MB', 'down', 'Memory'],
+  ['measures.v8WorkersMb', 'Memory, worker JS heaps at end', 'MB', 'down', 'Memory'],
+  ['measures.workerIsolates', 'Worker isolates at end', '', 'down', 'Memory'],
+  ['measures.workingSetMb', 'Memory, working set (counts shared pages)', 'MB', 'down', 'Memory'],
+  ['measures.heapPeakMb', 'Memory, page JS heap peak (no workers)', 'MB', 'down', 'Memory'],
   ['measures.domPeak', 'DOM nodes, peak', '', 'down', 'Memory'],
   ['measures.canvasPeak', 'Canvases, peak', '', 'down', 'Memory'],
   ['measures.inputP95', 'Input delay, p95', 'ms', 'down', 'Interaction'],
@@ -294,7 +300,7 @@ function insightsOf(g) {
   }
 
   // What this group could not measure.
-  const gaps = [...new Set(['measures.workingSetMb', 'measures.gpuPct', 'measures.inp'].flatMap((k) => {
+  const gaps = [...new Set(['measures.footprintPeakMb', 'measures.workingSetMb', 'measures.gpuPct', 'measures.inp'].flatMap((k) => {
     const why = g.sides.after.missing[k] ?? g.sides.before.missing[k];
     return v('after', k) == null && why ? [`${METRICS.find((x) => x[0] === k)[1]}: ${why}`] : [];
   }))];
@@ -465,7 +471,7 @@ function modeSeg() {
 }
 
 function tiles(groups) {
-  const pick = ['measures.pageFpsMin', 'measures.playFpsP10', 'cpu.totalMsPerS', 'measures.gpuPct', 'measures.workingSetMb', 'measures.inp', 'scroll.fastFps', 'scroll.fastStarts'];
+  const pick = ['measures.pageFpsMin', 'measures.playFpsP10', 'cpu.totalMsPerS', 'measures.gpuPct', 'measures.footprintMb', 'measures.inp', 'scroll.fastFps', 'scroll.fastStarts'];
   return groups.map((g) => {
     const b = g.sides.before, a = g.sides.after;
     const cells = pick.map((k) => {
@@ -560,7 +566,7 @@ function flingBars(series, caption) {
 const LATEST_TILES = [
   ['measures.pageFpsMin', 59], ['measures.playFpsMin', 55], ['measures.playFpsP10', 55], ['measures.longTasks', null],
   ['scroll.stillPeak100', null], ['scroll.fastStarts', null], ['measures.shortStops', null],
-  ['cpu.mainPct', null], ['cpu.perWorkerPct', null], ['measures.gpuMsPerS', null], ['measures.workingSetMb', null], ['receive.played', null],
+  ['cpu.mainPct', null], ['cpu.perWorkerPct', null], ['measures.gpuMsPerS', null], ['measures.footprintMb', null], ['measures.workingSetMb', null], ['receive.played', null],
 ];
 const SETUPS = [['web', 'scroll'], ['desktop', 'scroll'], ['web', 'idle'], ['desktop', 'idle']];
 

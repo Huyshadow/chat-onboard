@@ -140,7 +140,7 @@ describe('observe collector', () => {
     await fetch(`${c.url}/events`, { method: 'POST', body: ndjson([
       ev('perf.sample', { device_id: 'web-bob', fps: 60 }),
       ev('perf.sample', { device_id: 'desktop-alice', fps: 58 }),
-      ev('perf.sample', { device_id: 'desktop-alice', cpu: { main: 5 }, gpu_util: 11 }),
+      ev('perf.sample', { device_id: 'desktop-alice', cpu: { main: 5 }, gpu_util: 11, footprint_mb: 620, footprint: { renderer: 300, gpu: 200 } }),
     ]) });
     const metrics = await (await fetch(`${c.url}/metrics`)).text();
     expect(metrics).not.toContain('device="web-bob",proc');
@@ -148,6 +148,9 @@ describe('observe collector', () => {
     expect(metrics).toContain('chat_client_fps{device="desktop-alice"} 58');
     expect(metrics).toContain('chat_client_cpu_percent{device="desktop-alice",proc="main"} 5');
     expect(metrics).toContain('chat_client_gpu_percent{device="desktop-alice"} 11');
+    expect(metrics).toContain('chat_client_footprint_mb{device="desktop-alice"} 620');
+    expect(metrics).toContain('chat_client_footprint_proc_mb{device="desktop-alice",proc="gpu"} 200');
+    expect(metrics).not.toContain('chat_client_footprint_mb{device="web-bob"}');
   });
 
   it('a device that stopped sampling leaves /metrics after staleMs; one still sampling stays', () => {

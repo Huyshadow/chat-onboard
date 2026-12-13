@@ -4,6 +4,7 @@
 
 import { closeSync, openSync, readSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
+import type { MemoryDump } from './memory-dump';
 
 export interface TraceEvent {
   ph: string;
@@ -215,8 +216,11 @@ export interface PerfSample {
   ts_client: { wall: number };
   /** The main process's sample (main-perf.ts) has cpu per process kind; the page's own perf.sample (fps) has none. */
   cpu?: Record<string, number>;
-  /** Working set of all the app's processes, MB. */
+  /** Working set of all the app's processes, MB (shared pages counted once per process: reads high). */
   mem_mb?: number;
+  /** Real memory of all the app's processes (macOS phys_footprint), MB, and by process kind. */
+  footprint_mb?: number;
+  footprint?: Record<string, number>;
   gpu_util?: number;
   fps?: number;
 }
@@ -277,6 +281,8 @@ export interface RawRun {
   inputs: { at: number; duration: number }[];
   trace: { events: TraceEvent[]; from: number; to: number } | null;
   memory: { heapUsedMb: number | null; domNodes: number | null; canvases: number }[];
+  /** One memory dump of every process, taken right after the window (probes.dumpMemory); null when it failed, absent when not asked. */
+  memoryDump?: MemoryDump | null;
   perf: PerfSample[];
   interact: Record<string, unknown>[];
   cache: unknown;
@@ -335,6 +341,22 @@ export function summarizeRun(raw: RawRun): { measures: Measures; missing: Record
     raw.target === 'desktop' ? 'no gpu_util sample (CHAT_OBSERVE collector)' : 'desktop only (macOS ioreg)');
   const ws = main.map((p) => p.mem_mb ?? null);
   set('workingSetMb', raw.target === 'desktop' ? maxOf(ws) : null, raw.target === 'desktop' ? 'no perf.sample (CHAT_OBSERVE collector)' : 'desktop only (getAppMetrics)');
+
+  const fp = main.map((p) => p.footprint_mb ?? null);
+  set('footprintPeakMb', raw.target === 'desktop' ? maxOf(fp) : null, raw.target === 'desktop' ? 'no footprint_mb sample (macOS footprint, CHAT_OBSERVE collector)' : 'desktop only (macOS footprint)');
+  const fpRenderer = main.map((p) => p.footprint?.renderer ?? null);
+  set('rendererFootprintPeakMb', raw.target === 'desktop' ? maxOf(fpRenderer) : null, raw.target === 'desktop' ? 'no footprint sample' : 'desktop only (macOS footprint)');
+
+  // The end-of-window dump: every process and every worker isolate, web and desktop alike.
+  const dump = raw.memoryDump;
+  const noDump = dump === undefined ? 'memory dump not taken' : 'memory dump failed (memory-infra trace)';
+  set('footprintMb', dump?.footprintMb ?? null, noDump);
+  set('rendererFootprintMb', dump?.rendererFootprintMb ?? null, noDump);
+  set('gpuFootprintMb', dump?.gpuFootprintMb ?? null, noDump);
+  set('v8MainMb', dump?.v8MainMb ?? null, dump ? 'no V8 heap of the page in the dump' : noDump);
+  set('v8WorkersMb', dump?.v8WorkersMb ?? null, dump ? 'no worker isolate (this kind starts none)' : noDump);
+  set('workerIsolates', dump?.workerIsolates ?? null, noDump);
+  set('arrayBufferMb', dump?.arrayBufferMb ?? null, dump ? 'no array_buffer partition in the dump' : noDump);
 
   set('heapPeakMb', maxOf(raw.memory.map((x) => x.heapUsedMb)), 'CDP Performance.getMetrics failed');
   set('domPeak', maxOf(raw.memory.map((x) => x.domNodes)), 'CDP Performance.getMetrics failed');
