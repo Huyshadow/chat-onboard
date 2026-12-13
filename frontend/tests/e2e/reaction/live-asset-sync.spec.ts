@@ -452,7 +452,7 @@ test.describe('live: react asset sync', () => {
     await dev.page.keyboard.press('Escape');
   });
 
-  test('3. fire/center changes on the server: the sync fetches nothing, the panel fetches only that file', async () => {
+  test('3. fire/center changes on the server: the preload after the sync fetches only that file, the panel nothing more', async () => {
     const dev = device!;
     const before = await coreCatalogue(me, ['fire']);
     const v2Id = randomUUID();
@@ -465,8 +465,8 @@ test.describe('live: react asset sync', () => {
     expect(fire.rev, 'the catalogue rev moved').toBeGreaterThan(before.find((r) => r.react_key === 'fire')!.rev);
     const centre = fire.parts.center!.media_id;
     expect(centre).not.toBe(before.find((r) => r.react_key === 'fire')!.parts.center!.media_id);
-    // The device syncs again when it is back online. On demand: the sync stores the new rev and fetches nothing; the pill's still
-    // (same bytes) comes back from the file already on the device.
+    // The device syncs again when it is back online. The sync stores the new rev; the preload that follows a sync with changes
+    // (3 s later) fetches only the changed center; the still (same bytes) comes back from the file already on the device.
     cs.drop();
     await expect(dev.page.getByTestId(okrClient() === 'desktop' ? 'chat-status' : 'web-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
     await expect.poll(() => count(eventsOf(obs, ['react.catalog_synced', 'react.catalog_sync_failed'], since), 'react.catalog_synced'), { message: 'the device syncs the new rev', timeout: 30_000 }).toBeGreaterThanOrEqual(1)
@@ -475,14 +475,15 @@ test.describe('live: react asset sync', () => {
         console.log(`[asset-sync ${okrClient()}] S3 reconnect: /reacts requests ${JSON.stringify(core.requests.filter((r) => r.at >= since && r.path.startsWith('/reacts')))}; sync failures ${JSON.stringify(eventsOf(obs, ['react.catalog_sync_failed'], since))}`);
         throw err;
       });
-    await pause(3_000);
-    expect(core.mediaIds(since), 'the sync fetches nothing').toEqual([]);
-    // Opening the panel prefetches its parts: only the changed center is not on the device.
-    const msg = messageWith(dev.page, bodies.m2);
-    const menu = await openPanel(dev.page, msg);
-    await expect.poll(() => core.mediaIds(since), { message: 'the changed center is fetched', timeout: 30_000 }).toContain(centre);
+    await expect.poll(() => core.mediaIds(since), { message: 'the preload fetches the changed center', timeout: 30_000 }).toContain(centre);
     await pause(3_000);
     expect(core.mediaIds(since), 'only fire/center is fetched').toEqual([centre]);
+    expect(eventsOf(obs, ['react.prefetch'], since).filter((e) => e.reason === 'preload').length, 'one preload after the sync').toBe(1);
+    // Opening the panel prefetches its parts: everything is on the device now, nothing more is fetched.
+    const msg = messageWith(dev.page, bodies.m2);
+    const menu = await openPanel(dev.page, msg);
+    await pause(3_000);
+    expect(core.mediaIds(since), 'the panel fetches nothing more').toEqual([centre]);
     const events = eventsOf(obs, FLOW, since);
     const saved = events.filter((e) => e.event === 'react.part_saved');
     expect(saved.filter((e) => e.skipped_get !== true).map((e) => `${e.key}/${e.part}`)).toEqual(['fire/center']);
