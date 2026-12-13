@@ -259,7 +259,10 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
         // v1/5 catalogue (spec §6.5): since_rev and the stored other-owner keys pass on, checked.
         const since = target.searchParams.get('since_rev') ?? '0';
         const keys = target.searchParams.get('keys');
-        if (DIGITS.test(since) && (keys === null || REACT_KEYS.test(keys))) path = `/reacts?since_rev=${Number(since)}${keys === null ? '' : `&keys=${keys}`}`;
+        // The core's catalogue rev is 16 digits (a safe integer), like the react log cursor.
+        if (SAFE_CURSOR.test(since) && Number.isSafeInteger(Number(since)) && (keys === null || REACT_KEYS.test(keys))) {
+          path = `/reacts?since_rev=${Number(since)}${keys === null ? '' : `&keys=${keys}`}`;
+        }
       } else if (route === '/api/reacts/custom' && req.method === 'POST') {
         return reactWrite(req, res, '/reacts/custom', 'POST', cookies);
       } else if (route === '/api/reacts/log') {
