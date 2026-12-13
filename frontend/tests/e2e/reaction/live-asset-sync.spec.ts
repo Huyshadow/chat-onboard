@@ -28,6 +28,10 @@ import {
 //   7. (diagram 4) a saved part's file goes (web: evicted from Cache Storage; desktop: deleted): it is downloaded again.
 //   8. (diagram 5) sign-out while a part's GET is held at the proxy: the request is aborted and nothing is saved.
 //   9. (diagram 6, desktop) the app starts on a userData folder holding an unknown part file and a temp file: both are deleted.
+//  10. (diagram 7, preload) a fresh device that never opens the picker: ~5 s after its first sync it has every builtin's still and
+//      hover clip (the first opening plays every hover), and no tap or long-press part.
+//  11. (diagram 1, long press) a tap plays the clip; the first long press, with no `effect` / `activate` on the device, plays the tap's
+//      `center` big (no effect) and fetches only those two; once they are saved a long press plays the effect (react.effect_play).
 //   Diagrams 1 and 7 (download on demand, panel prefetch) are scenario 2.
 //
 // The key events are asserted in the observe NDJSON (react.catalog_synced, react.part_saved, react.part_bundled; react.part_rejected must not appear).
@@ -157,9 +161,10 @@ class CoreProxy {
 }
 
 /** The catalogue as the core serves it to `user` (the real GET /reacts), for the part ids the spec expects. */
-async function coreCatalogue(user: string, keys: string[] = []): Promise<CoreReact[]> {
+/** `sinceRev` above 0 is a delta: retired reacts are in it too (a first fetch leaves them out). */
+async function coreCatalogue(user: string, keys: string[] = [], sinceRev = 0): Promise<CoreReact[]> {
   const token = await login(live!, user, `catalogue-${randomUUID().slice(0, 4)}`);
-  const q = `since_rev=0${keys.length ? `&keys=${keys.join(',')}` : ''}`;
+  const q = `since_rev=${sinceRev}${keys.length ? `&keys=${keys.join(',')}` : ''}`;
   const res = await fetch(`${live!.coreUrl}/reacts?${q}`, { headers: { authorization: `Bearer ${token}`, 'X-Chat-User': user } });
   if (!res.ok) throw new Error(`GET /reacts: ${res.status}`);
   return ((await res.json()) as { reacts: CoreReact[] }).reacts;
@@ -655,6 +660,91 @@ test.describe('live: react asset sync', () => {
       console.log(`[asset-sync ${okrClient()}] S8 ok: sign-out aborted the held ${react!.react_key}/hover GET; nothing saved`);
     } finally {
       core.release(held);
+      await dev.context.close().catch(() => undefined);
+    }
+  });
+
+  test('10. the stills and hovers are preloaded after sign-in, before the picker is ever opened (diagram 7)', async () => {
+    core.clearRules();
+    const b = bundled();
+    const cat = await coreCatalogue(me);
+    const want = new Set<string>();
+    const notYet = new Set<string>();
+    for (const r of cat) {
+      if (r.deleted) continue;
+      for (const [name, p] of Object.entries(r.parts)) {
+        if (b[r.react_key]?.[name] === p.sha256) continue;
+        (name === 'idle' || name === 'hover' ? want : notYet).add(p.media_id);
+      }
+    }
+    // The retired `fire` (scenario 4) is still drawn on the chat's old messages: its still is fetched on demand, not by the preload.
+    const fireIdle = (await coreCatalogue(me, [], 1)).find((r) => r.react_key === 'fire')?.parts.idle;
+    if (fireIdle && b.fire?.idle !== fireIdle.sha256) want.add(fireIdle.media_id);
+    const since = Date.now();
+    const dev = await openLiveDevice(web, live!, me, title);
+    try {
+      await expect.poll(() => eventsOf(obs, ['react.prefetch'], since).filter((e) => e.reason === 'preload').length, { message: 'the preload runs', timeout: 30_000 }).toBe(1);
+      await expect.poll(() => new Set(core.mediaIds(since)).size, { message: 'every still and hover is fetched', timeout: 60_000, intervals: [500] }).toBeGreaterThanOrEqual(want.size);
+      await pause(2_000);
+      const gets = core.mediaIds(since);
+      expect(new Set(gets), 'exactly the stills and hovers the build does not hold').toEqual(want);
+      expect(gets.filter((id) => notYet.has(id)), 'no tap or long-press part before the picker opens').toEqual([]);
+      console.log(`[asset-sync ${okrClient()}] S10 ok: preload fetched ${gets.length} parts (every non-bundled still and hover), 0 tap / long-press parts`);
+    } finally {
+      await dev.context.close().catch(() => undefined);
+    }
+  });
+
+  test('11. a tap, then a long press: the first plays center big and fetches only effect + activate, the next plays the effect', async () => {
+    core.clearRules();
+    const react = (await spareReacts(10)).find((r) => r.parts.effect && r.parts.activate && r.parts.around)!;
+    expect(react, 'a react with a long-press effect').toBeDefined();
+    const key = react.react_key;
+    const longPress = new Set([react.parts.effect!.media_id, react.parts.activate!.media_id]);
+    const otherLongPress = new Set((await coreCatalogue(me)).filter((r) => r.react_key !== key && !r.deleted)
+      .flatMap((r) => [r.parts.effect?.media_id, r.parts.activate?.media_id]).filter((id): id is string => !!id));
+    const begin = Date.now();
+    const dev = await openLiveDevice(web, live!, me, title);
+    try {
+      const msg = messageWith(dev.page, bodies.m1);
+      await expect(msg).toHaveCount(1, { timeout: 30_000 });
+      const tile = (menu: Locator) => menu.getByRole('menuitem').filter({ has: dev.page.locator(`[data-react-key="${key}"]`) }).first();
+      const hold = async (menu: Locator) => {
+        const box = (await tile(menu).boundingBox())!;
+        await dev.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await dev.page.mouse.down();
+        await pause(700);
+        await dev.page.mouse.up();
+      };
+      let menu = await openPanel(dev.page, msg);
+      // A tap, once the tap pair is saved: the clip plays.
+      await expect.poll(() => eventsOf(obs, ['react.part_saved'], begin).filter((e) => e.key === key && (e.part === 'center' || e.part === 'around')).length,
+        { message: 'the tap pair is saved', timeout: 30_000 }).toBe(2);
+      const p0 = await readPlays(dev.page);
+      await tile(menu).click();
+      await expect.poll(async () => (await readPlays(dev.page)).tap, { message: 'the tap plays the clip', timeout: 5_000 }).toBeGreaterThan(p0.tap);
+
+      // The first long press: no effect on the device, so the tap's center plays big (a clip, not the burst); only its two parts are fetched.
+      const since = Date.now();
+      const p1 = await readPlays(dev.page);
+      menu = await openPanel(dev.page, msg);
+      await hold(menu);
+      await expect.poll(async () => (await readPlays(dev.page)).big, { message: 'the first long press plays center big', timeout: 5_000 }).toBeGreaterThan(p1.big);
+      expect((await readPlays(dev.page)).fallback, 'a clip, not the burst').toBe(p1.fallback);
+      expect(eventsOf(obs, ['react.effect_play'], since).filter((e) => e.react_key === key), 'no effect yet').toEqual([]);
+      await expect.poll(() => new Set(core.mediaIds(since).filter((id) => longPress.has(id))).size, { message: 'effect + activate are fetched', timeout: 30_000 }).toBe(2);
+      await expect.poll(() => eventsOf(obs, ['react.part_saved'], since).filter((e) => e.key === key && (e.part === 'effect' || e.part === 'activate')).length,
+        { message: 'and saved', timeout: 15_000 }).toBe(2);
+      expect(core.mediaIds(since).filter((id) => otherLongPress.has(id)), 'no other react\'s long-press part').toEqual([]);
+
+      // The next long press plays the effect.
+      await pause(1_500); // the bar plays out and closes
+      const again = Date.now();
+      menu = await openPanel(dev.page, msg);
+      await hold(menu);
+      await expect.poll(() => eventsOf(obs, ['react.effect_play'], again).filter((e) => e.react_key === key).length, { message: 'the next long press plays the effect', timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+      console.log(`[asset-sync ${okrClient()}] S11 ok: ${key}: tap played the clip; first long press played center big and fetched effect + activate; the next played the effect`);
+    } finally {
       await dev.context.close().catch(() => undefined);
     }
   });
