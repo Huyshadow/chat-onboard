@@ -146,6 +146,29 @@ describe('summarizeRun', () => {
     expect(summarizeRun({ ...base, target: 'desktop', perf }).measures).toMatchObject({ gpuPct: 30, workingSetMb: 410 });
   });
 
+  it('desktop: footprint peak is the highest footprint_mb, and its renderer part; web has none (says why)', () => {
+    const perf = [
+      { event: 'perf.sample' as const, ts_client: { wall: 1 }, cpu: { main: 1 }, footprint_mb: 600, footprint: { renderer: 280 } },
+      { event: 'perf.sample' as const, ts_client: { wall: 2 }, cpu: { main: 1 }, footprint_mb: 640, footprint: { renderer: 300 } },
+    ];
+    expect(summarizeRun({ ...base, target: 'desktop', perf }).measures).toMatchObject({ footprintPeakMb: 640, rendererFootprintPeakMb: 300 });
+    const web = summarizeRun({ ...base, perf });
+    expect(web.measures.footprintPeakMb).toBeNull();
+    expect(web.missing.footprintPeakMb).toMatch(/desktop only/);
+  });
+
+  it('the end-of-window memory dump fills footprint and worker heap on web and desktop; not taken or failed says which', () => {
+    const memoryDump = { footprintMb: 155, rendererFootprintMb: 120, gpuFootprintMb: 13, browserFootprintMb: 16, v8MainMb: 20, v8WorkersMb: 48, workerIsolates: 2, blinkMb: 3, arrayBufferMb: 30 };
+    expect(summarizeRun({ ...base, memoryDump }).measures).toMatchObject({
+      footprintMb: 155, rendererFootprintMb: 120, gpuFootprintMb: 13, v8MainMb: 20, v8WorkersMb: 48, workerIsolates: 2, arrayBufferMb: 30,
+    });
+    const noWorkers = summarizeRun({ ...base, memoryDump: { ...memoryDump, v8WorkersMb: null, workerIsolates: 0 } });
+    expect(noWorkers.measures).toMatchObject({ v8WorkersMb: null, workerIsolates: 0 });
+    expect(noWorkers.missing.v8WorkersMb).toMatch(/no worker isolate/);
+    expect(summarizeRun(base).missing.footprintMb).toMatch(/not taken/);
+    expect(summarizeRun({ ...base, memoryDump: null }).missing.footprintMb).toMatch(/failed/);
+  });
+
   it('abort latency: median time from the tap to the stop', () => {
     const interact = [{ event: 'interact.stop', reason: 'tap', at: 105 }, { event: 'interact.stop', reason: 'tap', at: 510 }, { event: 'interact.stop', reason: 'offscreen', at: 900 }];
     const inputs = [{ at: 100, duration: 30 }, { at: 500, duration: 30 }];

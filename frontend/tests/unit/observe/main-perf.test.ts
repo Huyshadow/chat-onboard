@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createMainPerf, parseGpuUtil, summarize, type ProcessMetric } from '../../../src/main/adapters/observe/main-perf';
+import { createMainPerf, footprintByKind, parseFootprint, parseGpuUtil, summarize, type ProcessMetric } from '../../../src/main/adapters/observe/main-perf';
 
 const metrics: ProcessMetric[] = [
-  { type: 'Browser', cpu: { percentCPUUsage: 4.26 }, memory: { workingSetSize: 100_000 } },
-  { type: 'Tab', cpu: { percentCPUUsage: 12.5 }, memory: { workingSetSize: 200_000 } },
-  { type: 'GPU', cpu: { percentCPUUsage: 3 }, memory: { workingSetSize: 50_000 } },
-  { type: 'Utility', cpu: { percentCPUUsage: 1.1 }, memory: { workingSetSize: 30_000 } },
-  { type: 'Utility', cpu: { percentCPUUsage: 0.9 }, memory: { workingSetSize: 20_000 } },
+  { pid: 11, type: 'Browser', cpu: { percentCPUUsage: 4.26 }, memory: { workingSetSize: 100_000 } },
+  { pid: 12, type: 'Tab', cpu: { percentCPUUsage: 12.5 }, memory: { workingSetSize: 200_000 } },
+  { pid: 13, type: 'GPU', cpu: { percentCPUUsage: 3 }, memory: { workingSetSize: 50_000 } },
+  { pid: 14, type: 'Utility', cpu: { percentCPUUsage: 1.1 }, memory: { workingSetSize: 30_000 } },
+  { pid: 15, type: 'Utility', cpu: { percentCPUUsage: 0.9 }, memory: { workingSetSize: 20_000 } },
 ];
 
 function rig(over: { platform?: string; run?: (file: string, args: string[], ms: number) => Promise<string> } = {}) {
@@ -39,17 +39,55 @@ describe('main perf', () => {
   });
 
   it('on macOS: a sample a second, gpu_util from ioreg (run with a timeout) once known', async () => {
-    const t = rig({ run: async () => '"Device Utilization %"=23' });
+    const t = rig({ run: async (file) => { if (file === 'ioreg') return '"Device Utilization %"=23'; throw new Error('no footprint'); } });
     t.perf.start();
     await settle();
-    expect(t.calls).toEqual([{ file: 'ioreg', args: ['-r', '-d', '1', '-c', 'IOAccelerator'], ms: 2000 }]);
+    expect(t.calls.filter((c) => c.file === 'ioreg')).toEqual([{ file: 'ioreg', args: ['-r', '-d', '1', '-c', 'IOAccelerator'], ms: 2000 }]);
     t.tick(1000);
     expect(t.rows[0]).toEqual({ event: 'perf.sample', cpu: { main: 4.3, renderer: 12.5, gpu: 3, workers: 2 }, mem_mb: 391, gpu_util: 23 });
     // ioreg is asked again every 5 s, not every second.
     t.tick(1000); t.tick(1000);
-    expect(t.calls).toHaveLength(1);
+    expect(t.calls.filter((c) => c.file === 'ioreg')).toHaveLength(1);
     t.tick(5000);
-    expect(t.calls).toHaveLength(2);
+    expect(t.calls.filter((c) => c.file === 'ioreg')).toHaveLength(2);
+  });
+
+  const FOOTPRINT = [
+    'Electron [11]: 64-bit    Footprint: 104857600 B (16384 bytes per page)',
+    'Electron Helper (Renderer) [12]: 64-bit    Footprint: 314572800 B (16384 bytes per page)',
+    'Electron Helper (GPU) [13]: 64-bit    Footprint: 209715200 B (16384 bytes per page)',
+    'Electron Helper [14]: 64-bit    Footprint: 20971520 B (16384 bytes per page)',
+    'Summary Footprint: 650117120 B',
+  ].join('\n');
+
+  it('parses phys_footprint per pid out of footprint, and sums it by process kind in MB', () => {
+    const bytes = parseFootprint(FOOTPRINT);
+    expect([...bytes]).toEqual([[11, 104857600], [12, 314572800], [13, 209715200], [14, 20971520]]);
+    // pid 15 was not read (it exited): it is left out, not counted as 0 of something.
+    expect(footprintByKind(metrics, bytes)).toEqual({ total: 620, kinds: { main: 100, renderer: 300, gpu: 200, workers: 20 } });
+    expect(footprintByKind(metrics, new Map())).toBeUndefined();
+  });
+
+  it('on macOS: footprint for every app pid every 5 s (with a timeout), sent as footprint_mb + footprint by kind', async () => {
+    const t = rig({ run: async (file) => (file === 'footprint' ? FOOTPRINT : '') });
+    t.perf.start();
+    await settle();
+    expect(t.calls.find((c) => c.file === 'footprint')).toEqual({
+      file: 'footprint', args: ['--noCategories', '-f', 'bytes', '-p', '11', '-p', '12', '-p', '13', '-p', '14', '-p', '15'], ms: 3000,
+    });
+    t.tick(1000);
+    expect(t.rows[0]).toMatchObject({ footprint_mb: 620, footprint: { main: 100, renderer: 300, gpu: 200, workers: 20 } });
+    t.tick(5000);
+    expect(t.calls.filter((c) => c.file === 'footprint')).toHaveLength(2);
+  });
+
+  it('footprint failing leaves footprint_mb out (never 0)', async () => {
+    const t = rig({ run: async (file) => { if (file === 'footprint') throw new Error('footprint: not found'); return ''; } });
+    t.perf.start();
+    await settle();
+    t.tick(1000);
+    expect('footprint_mb' in t.rows[0]!).toBe(false);
+    expect('footprint' in t.rows[0]!).toBe(false);
   });
 
   it('ioreg failing leaves gpu_util out (never 0) and the CPU sample still goes', async () => {
@@ -61,12 +99,13 @@ describe('main perf', () => {
     expect(t.rows[0]!.cpu).toBeDefined();
   });
 
-  it('off macOS: ioreg is never run and gpu_util is never sent', () => {
+  it('off macOS: ioreg and footprint are never run and gpu_util / footprint_mb are never sent', () => {
     const t = rig({ platform: 'linux' });
     t.perf.start();
     t.tick(1000);
     expect(t.calls).toHaveLength(0);
     expect('gpu_util' in t.rows[0]!).toBe(false);
+    expect('footprint_mb' in t.rows[0]!).toBe(false);
   });
 
   it('a metrics call that throws does not break the timer; stop() clears both', () => {

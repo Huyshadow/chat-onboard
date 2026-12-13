@@ -470,7 +470,7 @@
     schedule();
   }
 
-  var PERF_KEYS = ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95', 'loop_lag_ms'];
+  var PERF_KEYS = ['fps', 'fps_min', 'long_tasks', 'heap_mb', 'mem_mb', 'footprint_mb', 'gpu_util', 'tap_to_paint_p95', 'receive_p95', 'event_p95', 'loop_lag_ms'];
   function mergePerf(dev, ev) {
     var s = perf[dev] || (perf[dev] = { dev: dev, cur: {}, hist: {}, at: 0 });
     function put(k, v) { if (!has(v)) return; s.cur[k] = v; var h = s.hist[k] || (s.hist[k] = []); h.push(v); if (h.length > SPARK_N) h.shift(); }
@@ -682,7 +682,7 @@
       tile(s, 'cpu_main', 'CPU main', '%') + tile(s, 'cpu_renderer', 'CPU renderer', '%') +
       tile(s, 'cpu_gpu', 'CPU GPU process', '%') + tile(s, 'cpu_workers', 'CPU workers', '%') +
       tile(s, 'gpu_util', 'GPU use', '%', '', 0) + tile(s, 'fps', 'FPS', '', fpsCls, 0, has(c.fps_min) ? '<em>min ' + Math.round(c.fps_min) + '</em>' : '') +
-      tile(s, 'mem_mb', 'Memory', 'MB', '', 0) + tile(s, 'heap_mb', 'JS heap', 'MB', '', 0) +
+      tile(s, 'footprint_mb', 'Memory (real)', 'MB', '', 0) + tile(s, 'mem_mb', 'Working set', 'MB', '', 0) + tile(s, 'heap_mb', 'JS heap', 'MB', '', 0) +
       tile(s, 'long_tasks', 'Long tasks', '/s', has(c.long_tasks) && c.long_tasks > 0 ? 'warn' : '', 0) +
       tile(s, 'tap_to_paint_p95', 'Tap to paint p95', 'ms', has(c.tap_to_paint_p95) && c.tap_to_paint_p95 > 100 ? 'warn' : '', 0) +
       tile(s, 'receive_p95', 'Receive p95', 'ms', has(c.receive_p95) && c.receive_p95 > 500 ? 'warn' : '', 0) +
@@ -864,7 +864,7 @@
         var busy = Math.sin(i / 6 + d) * 0.5 + 0.5;
         at(t, dev, 'perf.sample', {
           cpu: { main: +(0.2 + busy * 3).toFixed(1), renderer: +(1 + busy * 9 + d).toFixed(1), gpu: +(2 + busy * 4).toFixed(1), workers: +(busy * 2.5).toFixed(1) },
-          gpu_util: Math.round(4 + busy * 18), mem_mb: Math.round(612 + i * 0.4 + d * 40), heap_mb: Math.round(12 + busy * 6 + d * 3),
+          gpu_util: Math.round(4 + busy * 18), mem_mb: Math.round(612 + i * 0.4 + d * 40), footprint_mb: Math.round(410 + i * 0.3 + d * 30), heap_mb: Math.round(12 + busy * 6 + d * 3),
           fps: Math.round(60 - (busy > 0.92 ? between(8, 16) : between(0, 2))), fps_min: Math.round(54 - busy * 10), long_tasks: busy > 0.9 ? 1 : 0,
           tap_to_paint_p95: Math.round(10 + busy * 9), receive_p95: Math.round(70 + busy * 60), event_p95: Math.round(4 + busy * 5),
           react_q: { pending: busy > 0.8 ? Math.round(busy * 3) : 0, inflight: busy > 0.5 ? 1 : 0 }, send_q: { pending: 0, inflight: 0, cap: 50 }

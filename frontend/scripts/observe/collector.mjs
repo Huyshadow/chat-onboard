@@ -82,7 +82,7 @@ export function createMetrics({ now = Date.now, staleMs = DEVICE_STALE_MS } = {}
   const refused = new Map(REFUSAL_REASONS.map((r) => [r, 0]));
   const device = (id) => {
     let d = devices.get(id);
-    if (!d) devices.set(id, (d = { cpu: new Map(), react_q: new Map(), send_q: new Map(), seen: 0 }));
+    if (!d) devices.set(id, (d = { cpu: new Map(), footprint: new Map(), react_q: new Map(), send_q: new Map(), seen: 0 }));
     return d;
   };
   return {
@@ -97,8 +97,9 @@ export function createMetrics({ now = Date.now, staleMs = DEVICE_STALE_MS } = {}
       d.seen = now(); // when the collector heard it: the device's own clock may be off, the collector's is the one /metrics is read by
       if (ev.event === 'perf.sample') {
         // A desktop device posts two partial samples a second (main: CPU/GPU/mem; renderer: the rest): each gauge keeps its last value.
-        for (const k of ['fps', 'fps_min', 'heap_mb', 'mem_mb', 'gpu_util']) if (num(ev[k]) !== undefined) d[k] = ev[k];
+        for (const k of ['fps', 'fps_min', 'heap_mb', 'mem_mb', 'footprint_mb', 'gpu_util']) if (num(ev[k]) !== undefined) d[k] = ev[k];
         if (ev.cpu && typeof ev.cpu === 'object') for (const [proc, v] of Object.entries(ev.cpu)) if (num(v) !== undefined) d.cpu.set(proc, v);
+        if (ev.footprint && typeof ev.footprint === 'object') for (const [proc, v] of Object.entries(ev.footprint)) if (num(v) !== undefined) d.footprint.set(proc, v);
         for (const q of ['react_q', 'send_q']) {
           const src = ev[q];
           if (!src || typeof src !== 'object') continue;
@@ -132,6 +133,10 @@ export function createMetrics({ now = Date.now, staleMs = DEVICE_STALE_MS } = {}
         each((id, d) => [...d.send_q].map(([state, v]) => `chat_client_send_queue{device="${esc(id)}",state="${state}"} ${v}`)));
       gauge('chat_client_mem_mb', 'Working set of the app, MB (desktop only).',
         each((id, d) => (d.mem_mb === undefined ? [] : [`chat_client_mem_mb{device="${esc(id)}"} ${d.mem_mb}`])));
+      gauge('chat_client_footprint_mb', 'Real memory of the app (macOS phys_footprint, Activity Monitor\'s Memory), MB (macOS desktop only).',
+        each((id, d) => (d.footprint_mb === undefined ? [] : [`chat_client_footprint_mb{device="${esc(id)}"} ${d.footprint_mb}`])));
+      gauge('chat_client_footprint_proc_mb', 'Real memory by Electron process kind, MB (macOS desktop only).',
+        each((id, d) => [...d.footprint].map(([proc, v]) => `chat_client_footprint_proc_mb{device="${esc(id)}",proc="${esc(proc)}"} ${v}`)));
       gauge('chat_client_gpu_percent', 'GPU utilisation percent (macOS desktop only).',
         each((id, d) => (d.gpu_util === undefined ? [] : [`chat_client_gpu_percent{device="${esc(id)}"} ${d.gpu_util}`])));
       if (tap.count > 0) {

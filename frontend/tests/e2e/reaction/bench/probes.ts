@@ -1,5 +1,6 @@
 import type { BrowserContext, CDPSession, Page } from '@playwright/test';
 import type { TraceEvent } from '../../../helpers/reaction/bench-measures';
+import { parseMemoryDump, type MemoryDump } from '../../../helpers/reaction/memory-dump';
 import { TraceEventStream } from '../../../helpers/reaction/trace-stream';
 export { inputSummary } from '../../../helpers/reaction/bench-measures';
 
@@ -54,6 +55,32 @@ export async function startTrace(page: Page): Promise<Trace> {
       }
     },
   };
+}
+
+/**
+ * One Chromium memory dump of every process (private footprint, V8 heaps of the page and its workers). Its own short trace, taken
+ * after the window's trace has stopped: the dump walks every heap and must not land in the numbers. Null when it could not run.
+ */
+export async function dumpMemory(page: Page): Promise<MemoryDump | null> {
+  let cdp: CDPSession | undefined;
+  try {
+    cdp = await page.context().newCDPSession(page);
+    const events: TraceEvent[] = [];
+    cdp.on('Tracing.dataCollected', (e) => { events.push(...(e.value as unknown as TraceEvent[])); });
+    // No periodic dumps: only the one asked for below. (The protocol types memoryDumpConfig as a string map; Chromium reads a list.)
+    const memoryDumpConfig = { triggers: [] } as unknown as Record<string, string>;
+    await cdp.send('Tracing.start', { traceConfig: { includedCategories: ['disabled-by-default-memory-infra', '__metadata'], memoryDumpConfig } });
+    const { success } = await cdp.send('Tracing.requestMemoryDump', { levelOfDetail: 'light' });
+    const s = cdp;
+    const done = new Promise<void>((resolve) => s.once('Tracing.tracingComplete', () => resolve()));
+    await cdp.send('Tracing.end');
+    await done;
+    return success ? parseMemoryDump(events) : null;
+  } catch {
+    return null;
+  } finally {
+    await cdp?.detach().catch(() => undefined);
+  }
 }
 
 export interface MemorySample { heapUsedMb: number | null; domNodes: number | null; canvases: number }

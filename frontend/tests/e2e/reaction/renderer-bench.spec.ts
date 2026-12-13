@@ -4,7 +4,7 @@ import { test } from '@playwright/test';
 import { clickImpact, perfSamplesInFile, sliceTimesByThread, summarizeRun, type RawRun } from '../../helpers/reaction/bench-measures';
 import { LIVE_SKIP, liveEnv, okrClient, pageNow, readWindow, runId } from './live';
 import { afterFlingTimeline, captureShots, drive, noiseMode, runBenchNoise, scrollSummary, setupConversation, stormTargetsOnScreen, type Scenario } from './bench/drive';
-import { readInputs, sampleMemory, startTrace } from './bench/probes';
+import { dumpMemory, readInputs, sampleMemory, startTrace } from './bench/probes';
 
 // Renderer benchmark (docs/superpowers/specs/2026-12-06-reaction-renderer-benchmark-design.md): ONE run of one scenario with
 // one renderer, in the real chat app on the live stack (KR1 setup), web or desktop (OKR_CLIENT). The runner
@@ -82,6 +82,8 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
     const end = await pageNow(page);
     const wallEnd = Date.now();
     const traced = await trace.stop();
+    // After the trace: a dump of every process and worker heap, so its own cost stays out of the window's numbers.
+    const memoryDump = await dumpMemory(page);
     const markTrace = traced?.events.find((e) => e.name === 'bench-clock' && e.ts !== undefined)?.ts;
     const raf = await readWindow(page, start, end);
     const bench = await page.evaluate(() => {
@@ -96,6 +98,7 @@ test(`renderer bench: ${kind}, ${workers} workers, ${scenario}, ${okrClient()}`,
       inputs: await readInputs(page, start, end),
       trace: traced ? { events: traced.events, from: traced.startUs, to: traced.endUs } : null,
       memory,
+      memoryDump,
       perf: obsFile && existsSync(obsFile) ? perfSamplesInFile(obsFile, wallStart, wallEnd) : [],
       interact: bench.events.filter((e) => Number(e.at) >= start && Number(e.at) <= end),
       cache: bench.cache,
