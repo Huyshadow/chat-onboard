@@ -622,15 +622,18 @@ test.describe('live: react asset sync', () => {
   test('7. a saved part whose file is gone is downloaded again (diagram 4)', async () => {
     core.clearRules();
     const [react] = await spareReacts(1);
-    const part = react!.parts.idle!;
+    // Web: the still, evicted from Cache Storage (the page cannot read it). Desktop: a clip, deleted from userData/reacts; a still
+    // there is drawn from Chromium's own cache of media://r/<sha256> (immutable), but a clip is read through IPC on every play.
+    const name = okrClient() === 'web' ? 'idle' : 'hover';
+    const part = react!.parts[name]!;
     let since = Date.now();
     const dev = await openLiveDevice(web, live!, me, title);
     try {
       let msg = messageWith(dev.page, bodies.m1);
       await expect(msg).toHaveCount(1, { timeout: 30_000 });
       await openPanel(dev.page, msg);
-      await expect.poll(() => eventsOf(obs, ['react.part_saved'], since).filter((e) => e.key === react!.react_key && e.part === 'idle').length,
-        { message: 'the still is saved', timeout: 30_000 }).toBe(1);
+      await expect.poll(() => eventsOf(obs, ['react.part_saved'], since).filter((e) => e.key === react!.react_key && e.part === name).length,
+        { message: `the ${name} part is saved`, timeout: 30_000 }).toBe(1);
       await dev.page.keyboard.press('Escape');
       // The file goes: web, the browser evicts it from Cache Storage; desktop, it is deleted from userData/reacts.
       if (okrClient() === 'web') {
@@ -645,11 +648,18 @@ test.describe('live: react asset sync', () => {
       msg = messageWith(dev.page, bodies.m1);
       await expect(msg).toHaveCount(1, { timeout: 30_000 });
       const menu = await openPanel(dev.page, msg);
-      await expect.poll(() => core.mediaIds(since).filter((id) => id === part.media_id).length, { message: 'the still is downloaded again', timeout: 30_000 }).toBe(1);
-      await expect.poll(() => eventsOf(obs, ['react.part_file_gone'], since).filter((e) => e.key === react!.react_key && e.part === 'idle').length,
+      // A clip is read when it plays: the pointer on the tile plays its hover (the panel's opening plays leave missing parts to the preload).
+      if (name === 'hover') await menu.getByRole('menuitem').filter({ has: dev.page.locator(`[data-react-key="${react!.react_key}"]`) }).first().hover();
+      await expect.poll(() => core.mediaIds(since).filter((id) => id === part.media_id).length, { message: `the ${name} part is downloaded again`, timeout: 30_000 }).toBe(1);
+      await expect.poll(() => eventsOf(obs, ['react.part_file_gone'], since).filter((e) => e.key === react!.react_key && e.part === name).length,
         { message: 'react.part_file_gone', timeout: 15_000 }).toBe(1);
-      await expect.poll(async () => (await readPicker(menu)).find((r) => r.key === react!.react_key)?.still, { message: 'and it draws', timeout: 15_000 }).toBe(true);
-      console.log(`[asset-sync ${okrClient()}] S7 ok: ${react!.react_key}/idle removed (${okrClient() === 'web' ? 'Cache Storage' : 'userData/reacts'}), downloaded again and drawn`);
+      if (name === 'idle') {
+        await expect.poll(async () => (await readPicker(menu)).find((r) => r.key === react!.react_key)?.still, { message: 'and it draws', timeout: 15_000 }).toBe(true);
+      } else {
+        await expect.poll(() => eventsOf(obs, ['react.part_saved'], since).filter((e) => e.key === react!.react_key && e.part === name).length,
+          { message: 'and it is saved again', timeout: 15_000 }).toBe(1);
+      }
+      console.log(`[asset-sync ${okrClient()}] S7 ok: ${react!.react_key}/${name} removed (${okrClient() === 'web' ? 'Cache Storage' : 'userData/reacts'}), downloaded again`);
     } finally {
       await dev.context.close().catch(() => undefined);
     }
