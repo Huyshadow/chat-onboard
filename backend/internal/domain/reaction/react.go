@@ -46,9 +46,9 @@ const TapCap = math.MaxInt32
 // A REACT batch has no item cap (v10): the frame size limit and the client's 500 ms flush are the
 // only bounds.
 
-// maxID caps a client_react_id like chat caps client_msg_id: it is indexed, so a huge value or a
+// MaxReactIdentifierBytes bounds reaction keys and client reaction IDs. A huge ID or a
 // NUL would fail inside the INSERT and come back as "retry" forever.
-const maxID = 64
+const MaxReactIdentifierBytes = 64
 
 // Effects of an add: a click, or a long press (the big play). It only picks the animation the
 // message author's pill plays, so it is not part of an op's identity.
@@ -66,11 +66,12 @@ const (
 // with holes. Amount is 1 for an add and, for a clear, how many
 // taps of the emoji it removed (the server counts it; 0 is a no-op that is still a row).
 type LogRow struct {
-	Seq, ServerID int64
-	User, Key     string
-	Op            OpKind
-	Amount        int64
-	At            time.Time
+	Seq, ServerID         int64
+	User, Key             string
+	Device, ClientReactID string
+	Op                    OpKind
+	Amount                int64
+	At                    time.Time
 }
 
 // LogPage is one answer of the log pull. Status is LogStatusOK, or the chat's refusal (then Rows is
@@ -114,15 +115,15 @@ type Item struct {
 // Valid reports whether the item is well formed. Anything else is a bad request for the whole
 // batch, never retried.
 func (i Item) Valid() bool {
-	if i.ClientReactID == "" || len(i.ClientReactID) > maxID || strings.ContainsRune(i.ClientReactID, 0) || i.ServerID <= 0 {
+	if i.ClientReactID == "" || len(i.ClientReactID) > MaxReactIdentifierBytes || strings.ContainsRune(i.ClientReactID, 0) || i.ServerID <= 0 {
 		return false
 	}
 	switch i.Op {
 	case OpAdd:
-		return i.ReactKey != "" && len(i.ReactKey) <= maxID && !strings.ContainsRune(i.ReactKey, 0) &&
+		return i.ReactKey != "" && len(i.ReactKey) <= MaxReactIdentifierBytes && !strings.ContainsRune(i.ReactKey, 0) &&
 			(i.Effect == EffectTap || i.Effect == EffectBig)
 	case OpClear:
-		return len(i.ReactKey) <= maxID && !strings.ContainsRune(i.ReactKey, 0) && i.Effect == EffectTap
+		return len(i.ReactKey) <= MaxReactIdentifierBytes && !strings.ContainsRune(i.ReactKey, 0) && i.Effect == EffectTap
 	}
 	return false
 }

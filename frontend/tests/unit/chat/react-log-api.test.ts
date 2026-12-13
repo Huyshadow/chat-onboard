@@ -27,13 +27,13 @@ describe('createReactLogClient', () => {
 
   it('parses the Task 3 JSON: rows with seq, msg, user, key, op, amount and at, then last_seq, log_start_seq and more', async () => {
     const t = fakeFetch(reply({
-      status: 'OK', rows: [row(98), row(99, { op: 'clear', amount: 3, user: 'bob' })], last_seq: 99, log_start_seq: 40, more: true,
+      status: 'OK', rows: [row(98), row(99, { user: 'bob', client_react_id: 'r1' })], last_seq: 99, log_start_seq: 40, more: true,
     }));
     expect(await t.api.log(1, 97)).toEqual({
       status: 'OK',
       rows: [
         { seq: 98, msg: 901, user: 'alice', key: '👍', op: 'add', amount: 1, at: '2026-12-03T09:59:00Z' },
-        { seq: 99, msg: 901, user: 'bob', key: '👍', op: 'clear', amount: 3, at: '2026-12-03T09:59:00Z' },
+        { seq: 99, msg: 901, user: 'bob', key: '👍', op: 'add', amount: 1, at: '2026-12-03T09:59:00Z', clientReactId: 'r1' },
       ],
       lastSeq: 99, logStartSeq: 40, more: true,
     });

@@ -4,7 +4,7 @@ import type { Chat, LaneState, Op, ReactLaneDeps } from './react-lane-types';
 
 /**
  * The lane's queue and state: its chats and ops (A0-A10), the run flags and the small operations every part uses
- * (`enter`, `finish`, `mineOf`, `backoff`, `hydrate`). The sender, ACK, overlay and latency parts work on it.
+ * (`enter`, `finish`, `backoff`, `hydrate`). The sender, ACK, overlay and latency parts work on it.
  */
 export function createLaneState(d: ReactLaneDeps) {
   const observe = d.observe ?? noopObserver;
@@ -54,18 +54,6 @@ export function createLaneState(d: ReactLaneDeps) {
     d.trace?.(o.p.clientReactId, 'A0');
   };
 
-  /** What I would have on the message: the store, plus ACKed ops the page has not read back yet. */
-  const mineOf = (c: Chat) => (conv: number, serverId: number): ReadonlySet<string> => {
-    const set = new Set(d.mine(conv, serverId));
-    for (const a of c.acked) {
-      if (a.op.serverId !== serverId) continue;
-      if (a.op.op === 'add') set.add(a.op.emoji!);
-      else if (a.op.emoji === undefined) set.clear();
-      else set.delete(a.op.emoji);
-    }
-    return set;
-  };
-
   const backoff = (attempts: number): number => {
     const base = Math.min(1_000 * 2 ** Math.max(0, attempts - 1), REACT_BACKOFF_MAX_MS);
     return Math.round(base * (1 + (d.random() - 0.5) * 0.4));
@@ -100,7 +88,7 @@ export function createLaneState(d: ReactLaneDeps) {
     for (const conv of touched) d.overlayChanged(conv);
   }
 
-  return { d, observe, mono, chats, ops, run, chatOf, enter, newId, live, unsent, queuedOps, finish, mineOf, stopTimers, backoff, hydrate };
+  return { d, observe, mono, chats, ops, run, chatOf, enter, newId, live, unsent, queuedOps, finish, stopTimers, backoff, hydrate };
 }
 
 export type LaneCtx = ReturnType<typeof createLaneState>;

@@ -181,6 +181,8 @@ export interface LogRow {
   /** A clear's server-computed amount; 1 for an add. */
   amount: number;
   at: string;
+  /** Present only on rows from the device reading the log. */
+  clientReactId?: string;
 }
 
 /**
@@ -224,6 +226,14 @@ export interface ReactSignal {
   written_ms?: number;
 }
 
+export interface ReactPulledMessage {
+  msg: number;
+  rev: number;
+  rows: ReactCount[];
+  /** Operations from this device represented in the folded state, for reconciling the optimistic overlay. */
+  ownOps?: { id: string; seq: number }[];
+}
+
 /**
  * What the chat process (Engine) tells the Page about reactions, in the order things happened: the answer to a REACT
  * batch (`ack`: saves nothing), a getDifference loop that ended caught up, my own message getting its server_id (the F7 gate
@@ -245,7 +255,7 @@ export type ReactEvent =
    * chat view draws (`rows`: what `reactViewRows` makes of the stored rows). The Page draws them under the rev rule (a state older
    * than the stored one never shows) until its own read of the store reaches that rev.
    */
-  | { type: 'reactsPulled'; conv: number; msgs: { msg: number; rev: number; rows: ReactCount[] }[] };
+  | { type: 'reactsPulled'; conv: number; msgs: ReactPulledMessage[] };
 
 /** A message's reactions as stored: every member's counts and the seq of the last log row applied to them (`messages.reaction_rev`). */
 export interface MessageReacts {

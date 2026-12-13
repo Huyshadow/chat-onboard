@@ -80,7 +80,6 @@ function rig(opts: { holdPull?: boolean } = {}) {
       else lane.onAck(ack);
       return true;
     },
-    mine: () => new Set<string>(),
     pull: () => { log.push('pull-start'); return puller.pullPriority(); },
     overlayChanged: () => undefined,
     newId: () => 'r1',

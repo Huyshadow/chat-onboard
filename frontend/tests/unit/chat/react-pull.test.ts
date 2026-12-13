@@ -573,9 +573,12 @@ describe('draw and save together', () => {
     await t.opened();
     t.signal(1, [{ msg: 901, seq: 3, by: 'alice' }]);
     await flush();
-    t.net.answer(page([row(2, 901, 'alice'), row(3, 901, 'carol')]));
+    t.net.answer(page([row(2, 901, 'alice'), { ...row(3, 901, 'bob'), clientReactId: 'r1' }]));
     await flush();
-    expect(t.drawn).toEqual([{ conv: 1, msgs: [{ msg: 901, rev: 3, rows: reactViewRows([{ userId: '', reactKey: '👍', count: 2 }, { userId: 'alice', reactKey: '👍', count: 1 }, { userId: 'carol', reactKey: '👍', count: 1 }]) }] }]);
+    expect(t.drawn).toEqual([{ conv: 1, msgs: [{
+      msg: 901, rev: 3, ownOps: [{ id: 'r1', seq: 3 }],
+      rows: reactViewRows([{ userId: '', reactKey: '👍', count: 1 }, { userId: 'alice', reactKey: '👍', count: 1 }, { userId: 'bob', reactKey: '👍', count: 1 }]),
+    }] }]);
   });
 
   it('leaves out a message the rows do not move and a message this device does not store', async () => {
@@ -587,6 +590,18 @@ describe('draw and save together', () => {
     t.net.answer(page([row(4, 901), row(6, 777)]));
     await flush();
     expect(t.drawn).toEqual([]);
+  });
+
+  it('identifies this device’s clear independently of a later add by the same account', async () => {
+    const t = setup();
+    await t.opened();
+    t.signal(1, [{ msg: 901, seq: 3, by: 'bob' }]);
+    await flush();
+    t.net.answer(page([{ ...row(2, 901, 'bob', '👍', 'clear', 0), clientReactId: 'clear-1' }, row(3, 901, 'bob')]));
+    await flush();
+    expect(t.drawn).toEqual([{ conv: 1, msgs: [{
+      msg: 901, rev: 3, ownOps: [{ id: 'clear-1', seq: 2 }], rows: [{ userId: 'bob', reactKey: '👍', count: 1 }],
+    }] }]);
   });
 
   it('a save that fails after the draw keeps the cursor, so the next pull takes the page again', async () => {

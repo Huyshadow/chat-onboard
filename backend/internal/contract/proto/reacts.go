@@ -116,6 +116,8 @@ type ReactLogRow struct {
 	Op     string    `json:"op"`
 	Amount int64     `json:"amount"`
 	At     time.Time `json:"at"`
+	// ClientReactID is present only for rows from the requesting device with an ID of at most 64 bytes.
+	ClientReactID string `json:"client_react_id,omitempty"`
 }
 
 // ReactLogResponse answers GET /reacts/log. Rows is never null.

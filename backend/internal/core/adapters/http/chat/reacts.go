@@ -158,7 +158,7 @@ func (h *ReactsHandler) handleLog(w http.ResponseWriter, r *http.Request) {
 		writeReactErr(cw, err)
 		return
 	}
-	out := logToContract(page)
+	out := logToContract(page, a)
 	status, rows, more = out.Status, len(out.Rows), out.More
 	if status == proto.ReactLogResync {
 		slog.InfoContext(r.Context(), "react.resync_required", "trace_id", trace.ID(trace.From(r.Context())),
@@ -193,7 +193,7 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 }
 
 // logToContract maps the use case's page to the wire's; the rows are never null.
-func logToContract(p reaction.LogPage) proto.ReactLogResponse {
+func logToContract(p reaction.LogPage, reader reaction.Actor) proto.ReactLogResponse {
 	status := p.Status
 	if status == reaction.LogStatusOK {
 		status = proto.ReactLogOK
@@ -203,6 +203,11 @@ func logToContract(p reaction.LogPage) proto.ReactLogResponse {
 	for i, r := range p.Rows {
 		out.Rows[i] = proto.ReactLogRow{Seq: r.Seq, Msg: r.ServerID, User: r.User, Key: r.Key, Op: r.Op.String(),
 			Amount: r.Amount, At: r.At}
+		// A clear-all can write intermediate rows with derived, longer IDs.
+		// The original ID is on its final row, whose seq is also returned by ACK.
+		if r.User == reader.User && r.Device == reader.Device && len(r.ClientReactID) <= reaction.MaxReactIdentifierBytes {
+			out.Rows[i].ClientReactID = r.ClientReactID
+		}
 	}
 	return out
 }

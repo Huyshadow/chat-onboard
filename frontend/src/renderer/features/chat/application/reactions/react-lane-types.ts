@@ -20,8 +20,6 @@ export interface ReactLaneDeps {
   setTimer(fn: () => void, ms: number): () => void;
   /** One batch for the chat process; false when the socket did not take it (the lane then goes the retry way). */
   transmit(conv: number, ops: ReactOpWire[]): boolean;
-  /** What I already have on a message: the local DB and the ACKed ops. The lane adds the ops it sent. */
-  mine(conv: number, serverId: number): ReadonlySet<string>;
   /**
    * My taps of `emoji` on a message as the local DB has them (the stored row of mine), for a clear's `amount` hint. The lane adds
    * the ACKed ops it still holds. Absent: a clear carries no amount.
@@ -73,7 +71,9 @@ export interface ReactLane {
   /** Load pending, pull, resend, flush. */
   onAppStart(): Promise<void>;
   /** The ops of a message that are drawn as +1 / clear: unsent, in flight, ACKed and not yet read back. By server_id, or for my own unsent message by client_msg_id. */
-  overlay(conv: number, serverId: number | null, clientMsgId?: string): OverlayEntry[];
+  overlay(conv: number, serverId: number | null, clientMsgId?: string, baseRev?: number): OverlayEntry[];
+  /** A pull identified an operation from this device before its ACK arrived. */
+  pulledOp(conv: number, serverId: number, id: string, seq: number): void;
   /** The page read this message's reactions at `rev` (the seq of the last log row the store applied to it): the ACKed overlay with an ACK seq up to it goes. */
   observed(conv: number, serverId: number, rev: number): void;
   /** A restored operation may already be committed, so the page shows "sending" while it awaits its ACK. */
@@ -100,6 +100,7 @@ export interface Op {
   /** Loaded at start. An operation that might already be committed stays out of the optimistic count. */
   restored: boolean;
   t: Stamps;
+  pulledSeq?: number;
   /** Its `react.latency` row is out (or on its way, behind the paint). */
   rowed?: boolean;
   /** Waiting for the next paint to stamp `paintOpt`. */
