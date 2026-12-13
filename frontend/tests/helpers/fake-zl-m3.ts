@@ -34,6 +34,8 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
     redirect: false,
     hugeJson: false,
     ignoreRange: false,
+    /** Sent as Retry-After on a forced status (the core's brake: 429 / 503). */
+    retryAfter: null as string | null,
     /** Holds each chunk PUT (served over HTTP only) until the promise settles, so a spec can act mid-upload. A PUT whose caller left meanwhile is dropped unstored. */
     beforeChunk: null as ((index: number) => Promise<void>) | null,
   };
@@ -45,7 +47,10 @@ export function fakeZlM3(CHUNK = 512 * 1024) {
     if (faults.hang) return;
     if (faults.redirect) return new Response(null, { status: 302, headers: { Location: '/elsewhere' } });
     const forced = faults.status.get(`${req.method} ${req.url!.replace(/[0-9a-f-]{36}/, ':id')}`);
-    if (forced) return send(forced, { code: 'x' });
+    if (forced) {
+      if (faults.retryAfter === null) return send(forced, { code: 'x' });
+      return new Response(JSON.stringify({ code: 'x' }), { status: forced, headers: { 'Content-Type': 'application/json', 'Retry-After': faults.retryAfter } });
+    }
     const user = req.headers['x-chat-user'];
     if (!user || !req.headers['x-chat-device']) return send(400, { code: 'bad_request' });
 

@@ -50,6 +50,13 @@ interface Identity {
   cookies: string[];
 }
 
+/** A Retry-After worth passing on: delay-seconds, or an HTTP date (RFC 9110); anything else (or a header too long) is dropped. */
+function retryAfterOf(value: string | null): string | null {
+  const v = value?.trim() ?? '';
+  if (/^\d{1,9}$/.test(v)) return v;
+  return v.length > 0 && v.length <= 64 && /^[A-Za-z0-9 ,:-]+$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null;
+}
+
 const fail = (status: number, error: MediaErrorKind | 'session_ended', cookies: string[] = []): BridgeReply => ({ status, body: { error }, cookies });
 const unavailable = (cookies: string[] = []) => fail(503, 'unavailable', cookies);
 
@@ -125,6 +132,16 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
     if (up === null) return send(res, unavailable(cookies));
     if (!up.ok) {
       await up.body?.cancel();
+      // The core's brake (a react part download, spec diagram 3): a 429 or 503 with a Retry-After keeps both, so the page's
+      // download queue waits as long as the core asked. Without a readable Retry-After it is the plain 503 below.
+      const after = (up.status === 429 || up.status === 503) ? retryAfterOf(up.headers.get('Retry-After')) : null;
+      if (after !== null) {
+        if (res.destroyed) return;
+        if (cookies.length > 0) res.setHeader('Set-Cookie', cookies);
+        res.writeHead(up.status, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': after });
+        res.end(JSON.stringify({ error: 'unavailable' }));
+        return;
+      }
       return send(res, KIND[up.status] ? fail(up.status, KIND[up.status]!, cookies) : unavailable(cookies));
     }
     if (up.status === 204) {
