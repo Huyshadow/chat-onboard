@@ -16,7 +16,6 @@ import (
 	"sort"
 
 	"github.com/google/uuid"
-	appmedia "github.com/huydang/backend/internal/core/application/media"
 	"github.com/huydang/backend/internal/domain/reaction"
 )
 
@@ -25,11 +24,19 @@ type Store interface {
 	UpsertReacts(ctx context.Context, as []reaction.Asset) error
 }
 
+// Blobs is the byte side of a load: the part of the media blob store it writes through, so a
+// part lands on disk the same durable way an upload does.
+type Blobs interface {
+	Open(mediaID string) (io.ReadSeekCloser, int64, error)
+	PutChunk(ctx context.Context, mediaID string, n int, r io.Reader, limit int64, accept func(written int64, sha256hex string) bool) (stored bool, err error)
+	Assemble(ctx context.Context, mediaID string, chunks int, accept func(sha256hex string) bool) error
+}
+
 // Load loads one manifest file into st and reports how many reacts it held (split from the CLI so
 // tests and the test environment load the same way). Order matters: every part file is read and checked against its manifest
 // sha256 and size first (a mismatch loads nothing, not even blobs), then the bytes go to blobs,
 // then the one DB transaction. A crash in between leaves orphan files, never a row without bytes.
-func Load(ctx context.Context, st Store, blobs appmedia.Blobs, path string, out io.Writer) error {
+func Load(ctx context.Context, st Store, blobs Blobs, path string, out io.Writer) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -113,7 +120,7 @@ func sortedIDs(m map[uuid.UUID]partFile) []uuid.UUID {
 // putBlob stores f as the whole file of media id through the same durable path an upload uses:
 // chunk 0, then Assemble. A file that is already there with the right size is left alone, so a
 // rerun writes nothing.
-func putBlob(ctx context.Context, blobs appmedia.Blobs, id uuid.UUID, f partFile) error {
+func putBlob(ctx context.Context, blobs Blobs, id uuid.UUID, f partFile) error {
 	if r, size, err := blobs.Open(id.String()); err == nil {
 		r.Close()
 		if size == int64(len(f.data)) {
