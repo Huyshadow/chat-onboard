@@ -13,7 +13,8 @@ class FakeWorker {
   terminate() { this.terminated = true; }
   reply(data: unknown) { this.onmessage?.({ data } as MessageEvent<unknown>); }
   plays() { return this.posted.filter((p) => p.msg.type === 'play').map((p) => p.msg as Extract<WorkerRequest, { type: 'play' }>); }
-  stops() { return this.posted.filter((p) => p.msg.type === 'stop').map((p) => p.msg.id); }
+  stops() { return this.posted.filter((p) => p.msg.type === 'stop').map((p) => (p.msg as Extract<WorkerRequest, { type: 'stop' }>).id); }
+  limits() { return this.posted.filter((p) => p.msg.type === 'limit').map((p) => (p.msg as Extract<WorkerRequest, { type: 'limit' }>).maxLoaded); }
 }
 
 // happy-dom has no OffscreenCanvas; the renderer only hands the returned object to postMessage.
@@ -82,7 +83,7 @@ describe('ThorvgWorkerRenderer', () => {
     expect(offscreen).toEqual({ offscreenOf: canvases[0] });
     expect(sent!.transfer).toEqual([offscreen]);
 
-    workers[0]!.reply({ type: 'ended', id: sent!.msg.id, frames: 30, ms: 1000 });
+    workers[0]!.reply({ type: 'ended', id: (sent!.msg as Extract<WorkerRequest, { type: 'play' }>).id, frames: 30, ms: 1000 });
     await expect(handle.done).resolves.toEqual({ outcome: 'ended', frames: 30, ms: 1000 });
     expect(r.host.querySelector('canvas')).toBeNull();
   });
@@ -383,5 +384,48 @@ describe('adaptive pool (maxWorkers above poolSize)', () => {
     for (let i = 0; i <= 2 * WORKER_GROW_AT; i += 1) renderer.play(req());
     vi.advanceTimersByTime(WORKER_IDLE_MS * 2);
     expect(workers[2]!.terminated).toBe(false);
+  });
+});
+
+describe('power limits (limit())', () => {
+  const adaptive = () => setup({ poolSize: 2, maxWorkers: 4 } as RendererOptions & { poolSize?: number });
+  const end = (w: FakeWorker, id: number) => w.reply({ type: 'ended', id, frames: 1, ms: 1 });
+
+  it('a lower small cap refuses new plays past it; the plays running keep going', () => {
+    const { renderer } = setup();
+    const running = Array.from({ length: 10 }, () => renderer.play(req()));
+    renderer.limit({ smallCap: 8, maxLoaded: 24, addWorkers: true });
+    expect(renderer.play(req())).toBeNull();
+    expect(renderer.stats()).toMatchObject({ small: 10, refused: 1 });
+    for (const h of running.slice(0, 3)) h!.stop();
+    expect(renderer.play(req())).not.toBeNull();
+  });
+
+  it('maxLoaded reaches every running worker once, and each worker started later', () => {
+    const { renderer, workers } = setup();
+    renderer.play(req());
+    renderer.limit({ smallCap: 40, maxLoaded: 6, addWorkers: true });
+    renderer.limit({ smallCap: 40, maxLoaded: 6, addWorkers: true });
+    expect(workers.map((w) => w.limits())).toEqual([[6]]);
+    renderer.play(req());
+    expect(workers.map((w) => w.limits())).toEqual([[6], [6]]);
+  });
+
+  it('addWorkers off: no worker past the fixed pool, idle added ones stop now, busy ones once idle', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { renderer, workers } = adaptive();
+    for (let i = 0; i <= 3 * WORKER_GROW_AT; i += 1) renderer.play(req());
+    expect(workers).toHaveLength(4);
+    for (const p of workers[3]!.plays()) end(workers[3]!, p.id);
+    renderer.limit({ smallCap: 40, maxLoaded: 24, addWorkers: false });
+    expect(workers[3]!.terminated).toBe(true);
+    expect(workers[2]!.terminated).toBe(false);
+    for (const p of workers[2]!.plays()) end(workers[2]!, p.id);
+    vi.advanceTimersByTime(2_000);
+    expect(workers[2]!.terminated).toBe(true);
+    expect(workers[0]!.terminated || workers[1]!.terminated).toBe(false);
+    for (let i = 0; i < 2; i += 1) renderer.play(req());
+    expect(workers).toHaveLength(4);
   });
 });

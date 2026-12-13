@@ -74,7 +74,16 @@ export interface ReactionRenderer {
   /** Starts what the first play needs (a worker pool) ahead of it, so the first picker open does not pay for it. Optional, idempotent. */
   warm?(): void;
   stats(): RendererStats;
+  /** The power ladder (power-ladder.ts): limits for the plays that start from now on. Optional: a renderer without it keeps its own. */
+  limit?(limits: RenderLimits): void;
   dispose(): void;
+}
+
+/** `smallCap` replaces SMALL_CAP; `maxLoaded`: clips each worker keeps loaded; `addWorkers` false = no worker past the fixed pool. */
+export interface RenderLimits {
+  smallCap: number;
+  maxLoaded: number;
+  addWorkers: boolean;
 }
 
 export interface RendererOptions {

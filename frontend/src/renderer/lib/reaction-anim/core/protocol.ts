@@ -21,7 +21,9 @@ export type StopMsg = { type: 'stop'; id: number };
 export type StillMsg = { type: 'still'; id: number; data: string };
 /** cached-blit-shared: rasterize frames from..from+count-1 of `src` at width × height px and send each back as an ImageBitmap. */
 export type FramesMsg = { type: 'frames'; id: number; src: string; width: number; height: number; from: number; count: number };
-export type WorkerRequest = PlayMsg | StopMsg | StillMsg | PauseMsg | FramesMsg;
+/** The power ladder: keep at most `maxLoaded` clips loaded (idle ones above it are destroyed now). */
+export type LimitMsg = { type: 'limit'; maxLoaded: number };
+export type WorkerRequest = PlayMsg | StopMsg | StillMsg | PauseMsg | FramesMsg | LimitMsg;
 
 // zod's instanceof would read the ImageBitmap global at load, which node test runs do not have.
 const isBitmap = (v: unknown): v is ImageBitmap => typeof v === 'object' && v !== null && typeof (v as ImageBitmap).close === 'function'

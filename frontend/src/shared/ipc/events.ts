@@ -3,6 +3,7 @@ import { EVENTS } from './channel-names';
 import { ChatStatus, ReactEventWire } from './channels/chat';
 import { SettingsView } from './channels/settings';
 import { ClientMsgId } from './primitives';
+import { PowerSignalsWire } from '../power-signals';
 
 export interface EventDef<Name extends string, Payload extends z.ZodType> {
   readonly name: Name;
@@ -63,4 +64,10 @@ export const dalPort = defineEvent({
   payload: z.object({ portId: z.uuid(), session: z.string().min(1).max(194) }).strict().nullable(),
 });
 
-export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatReactEvent, chatReactLibraryChanged, chatPort, dalPort] as const;
+/** The reaction power ladder's machine signals (REACTION_POWER_LADDER=1): on every change, and to each window when it loads. */
+export const powerSignals = defineEvent({
+  name: EVENTS.powerSignals,
+  payload: PowerSignalsWire,
+});
+
+export const ALL_EVENTS = [settingsChanged, chatStatusChanged, chatChanged, chatUploadProgress, chatReactEvent, chatReactLibraryChanged, chatPort, dalPort, powerSignals] as const;

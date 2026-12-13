@@ -58,6 +58,7 @@ async function bootstrap(): Promise<void> {
     dialogs,
     preloadPath: path.join(__dirname, 'preload.cjs'),
     startUrl: withObserveQuery(devServerUrl ?? `${APP_ORIGIN}/index.html`),
+    broadcast: ipc.broadcast,
   });
 
   ipc.register({

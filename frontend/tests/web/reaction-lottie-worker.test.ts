@@ -390,6 +390,23 @@ describe('reaction lottie worker', () => {
     expect(c!.destroyed).toBe(false);
   });
 
+  it('a limit message lowers maxLoaded now: idle clips above it are destroyed, a clip a play is drawing stays', async () => {
+    const { play, player } = setup();
+    play(1, { src: '/a.json' });
+    play(2, { src: '/b.json' });
+    await vi.advanceTimersByTimeAsync(1100);
+    play(3, { src: '/c.json', loop: true });
+    await vi.advanceTimersByTimeAsync(10);
+    player.handle({ type: 'limit', maxLoaded: 1 } satisfies WorkerRequest);
+    const [a, b, c] = FakeLottie.made;
+    expect([a!.destroyed, b!.destroyed, c!.destroyed]).toEqual([true, true, false]);
+    // A bad value is ignored.
+    player.handle({ type: 'limit', maxLoaded: 0 } satisfies WorkerRequest);
+    play(4, { src: '/d.json' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(FakeLottie.made[3]!.destroyed).toBe(false);
+  });
+
   it('frames: rasterizes the asked window once per frame into transferred bitmaps, clipped to the clip', async () => {
     const posts: { reply: WorkerReply; transfer?: Transferable[] }[] = [];
     let n = 0;

@@ -3,7 +3,7 @@ import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chat
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
-import type { chatChanged, chatReactEvent, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from './ipc/events';
+import type { chatChanged, chatReactEvent, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress, PayloadOf, powerSignals, settingsChanged } from './ipc/events';
 
 import type { ReactionConfig } from './reaction-config';
 
@@ -12,6 +12,10 @@ export type Unsubscribe = () => void;
 export interface DesktopApi {
   /** REACTION_* startup config from the main process (renderer benchmark); absent in fakes, the page then uses the default. */
   readonly reactionConfig?: ReactionConfig;
+  /** The reaction power ladder's machine signals (REACTION_POWER_LADDER=1); absent in fakes. */
+  readonly power?: {
+    onSignals(listener: (signals: PayloadOf<typeof powerSignals>) => void): Unsubscribe;
+  };
   readonly app: {
     getInfo(): Promise<ResultOf<typeof appGetInfo>>;
   };

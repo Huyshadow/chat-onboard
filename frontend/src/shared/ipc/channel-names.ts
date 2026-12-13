@@ -52,6 +52,7 @@ export const EVENTS = {
   chatReactLibraryChanged: 'chat:reactLibraryChanged',
   chatPort: 'chat:port',
   dalPort: 'dal:port',
+  powerSignals: 'power:signals',
 } as const;
 
 export type EventName = (typeof EVENTS)[keyof typeof EVENTS];

@@ -46,7 +46,7 @@ export interface LottiePlayerDeps {
  * Loaded animations kept per player: a clip at one size is one. The picker's six hover clips, a tap's two, a long press's two
  * at both sizes stay loaded; a clip falls out when the least recently used of more than this many.
  */
-const MAX_LOADED = 24;
+export const MAX_LOADED = 24;
 
 /** The files are 60 fps; draw every frame (the product floor is 50 fps, so halving is not an option). */
 const FPS = 60;
@@ -140,11 +140,15 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
     settled.delete(key);
     if (l) destroy(l.anim);
   };
+  // The power ladder lowers it (a `limit` message); a clip in use is never forgotten, so the cache may sit above it until plays end.
+  let maxLoaded = deps.maxLoaded ?? MAX_LOADED;
+  // The newest clip is never forgotten: it has just loaded for a play that has not taken it yet (users counts from the next microtask).
   const trim = () => {
+    const newest = [...cache.keys()].at(-1);
     for (const key of cache.keys()) {
-      if (cache.size <= (deps.maxLoaded ?? MAX_LOADED)) return;
+      if (cache.size <= maxLoaded) return;
       const l = settled.get(key);
-      if (l && l.users === 0) forget(key);
+      if (l && l.users === 0 && key !== newest) forget(key);
     }
   };
   const loadAt = (src: string, width: number, height: number, dpr: number, inline?: string): Promise<Loaded> => {
@@ -339,6 +343,9 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
       } else if ((msg?.type === 'pause' || msg?.type === 'resume') && typeof msg.id === 'number') {
         const p = plays.get(msg.id);
         if (p) (msg.type === 'pause' ? pause : resume)(p);
+      } else if (msg?.type === 'limit' && Number.isInteger(msg.maxLoaded) && msg.maxLoaded > 0) {
+        maxLoaded = msg.maxLoaded;
+        trim();
       }
     },
   };

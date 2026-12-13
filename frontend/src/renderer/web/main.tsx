@@ -12,6 +12,8 @@ import { createWorkerChatApi } from '../features/chat/adapters/web/worker-api';
 import { createRespawningWorker } from '../features/chat/adapters/web/respawning-worker';
 import { withOfflineTitles } from '../features/chat/application/directory/offline-directory';
 import { ReactionRendererFactory } from '../lib/reaction-anim/core/renderer-factory';
+import { browserPower } from '../lib/reaction-anim/browser-power';
+import { startPagePower } from '../lib/reaction-anim/page-power';
 import { loadBenchRenderers } from '../lib/reaction-anim/bench/register-renderers';
 import { ReactionFactoryContext } from '../features/chat/presentation/reactions/renderer-context';
 import { DEFAULT_REACTION_CONFIG, reactionConfigOf } from '@shared/reaction-config';
@@ -45,6 +47,8 @@ async function start(): Promise<void> {
   const api = createWorkerChatApi(worker);
   // One probe, one set of receive rules and one picker flag for this page, made here and passed down.
   const probe = createPageProbe();
+  // REACTION_POWER_LADDER: the browser's battery and this page's CPU pressure (a browser shows no heat or memory signal).
+  startPagePower(reactions, { ...browserPower({ battery: true }), observer: () => probe.observer() });
   const services = createPageServices(probe, createWebPartSource({ ...(isSecureContext && { caches }), probe, want: (key, part, missingFile) => (missingFile ? api.wantReactPart(key, part, true) : api.wantReactPart(key, part)), prefetch: (keys) => api.prefetchReactParts(keys) }));
   root.render(<ReactionFactoryContext.Provider value={reactions}><PageServicesProvider services={services}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api, probe)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate></PageServicesProvider></ReactionFactoryContext.Provider>);
 }

@@ -34,6 +34,19 @@
 //   REACTION_WORKER_CLOCK=raf|timeout         default raf: a worker play draws on the worker's requestAnimationFrame (display frames,
 //                                             still at most 60 fps); timeout = a 60 fps timer per play (8 Dec bench: raf ~25% less
 //                                             worker CPU, play FPS min a few frames lower)
+//
+// The power ladder (renderer/lib/reaction-anim/core/power-ladder.ts): full, reduced or minimal from battery, heat, CPU and memory.
+//   REACTION_POWER_LADDER=0|1                 default 0; 1 = the level follows the signals, 0 = always full
+//   REACTION_POWER_ON_BATTERY=full|reduced    default reduced; the level on battery alone
+//   REACTION_POWER_MEM_REDUCED_PCT=<0..50>    default 10; free memory under this percent of the total = reduced
+//   REACTION_POWER_MEM_MINIMAL_PCT=<0..50>    default 5; under this = minimal
+//   REACTION_POWER_UP_MS=<0..600000>          default 60000; better signals this long before the level climbs one step
+//   REACTION_POWER_OOM_MS=<0..3600000>        default 300000; after the window's renderer died out of memory it reloads at reduced this long
+//   REACTION_POWER_REDUCED_SHARE=<0..32>      default 12; received small plays at once at reduced (full: 32)
+//   REACTION_POWER_REDUCED_SMALL_CAP=<1..40>  default 20; small plays at once at reduced (full: 40)
+//   REACTION_POWER_REDUCED_LOADED=<1..24>     default 12; clips each worker keeps loaded at reduced (full: 24)
+//   REACTION_POWER_MINIMAL_SMALL_CAP=<1..40>  default 8; small plays at once at minimal (my own taps and the picker only)
+//   REACTION_POWER_MINIMAL_LOADED=<1..24>     default 6; clips each worker keeps loaded at minimal
 
 export const RENDERER_KINDS = [
   'thorvg-main', 'thorvg-worker', 'cached-blit-shared', 'lottie-svg', 'lottie-canvas', 'lottie-worker', 'raw-worker', 'raw-main', 'tlottie', 'js-sprite', 'css', 'static',
@@ -79,10 +92,25 @@ export interface ReactionConfig {
   myReacts: boolean;
   /** What paces a worker play's frames: a 60 fps timer, or the worker's requestAnimationFrame. */
   workerClock: WorkerClock;
+  /** The power ladder: the level follows battery, heat, CPU and memory; off = always full. */
+  powerLadder: boolean;
+  powerOnBattery: PowerOnBattery;
+  powerMemReducedPct: number;
+  powerMemMinimalPct: number;
+  powerUpMs: number;
+  powerOomMs: number;
+  powerReducedShare: number;
+  powerReducedSmallCap: number;
+  powerReducedLoaded: number;
+  powerMinimalSmallCap: number;
+  powerMinimalLoaded: number;
 }
 
 export const WORKER_CLOCKS = ['timeout', 'raf'] as const;
 export type WorkerClock = (typeof WORKER_CLOCKS)[number];
+
+export const POWER_ON_BATTERY = ['full', 'reduced'] as const;
+export type PowerOnBattery = (typeof POWER_ON_BATTERY)[number];
 
 export const RECEIVE_PLAYS = ['trailing', 'restart'] as const;
 export type ReceivePlay = (typeof RECEIVE_PLAYS)[number];
@@ -92,6 +120,8 @@ export const DEFAULT_REACTION_CONFIG: ReactionConfig = {
   scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
   adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true, myReacts: false,
   workerClock: 'raf',
+  powerLadder: false, powerOnBattery: 'reduced', powerMemReducedPct: 10, powerMemMinimalPct: 5, powerUpMs: 60_000, powerOomMs: 300_000,
+  powerReducedShare: 12, powerReducedSmallCap: 20, powerReducedLoaded: 12, powerMinimalSmallCap: 8, powerMinimalLoaded: 6,
 };
 
 export const isRendererKind = (value: unknown): value is RendererKind => RENDERER_KINDS.includes(value as RendererKind);
@@ -127,6 +157,17 @@ const KEYS: { [K in keyof ReactionConfig]: Key } = {
   countBump: flag('REACTION_COUNT_BUMP'),
   myReacts: flag('REACTION_MY_REACTS'),
   workerClock: { env: 'REACTION_WORKER_CLOCK', read: (t) => t, valid: (v) => WORKER_CLOCKS.includes(v as WorkerClock), says: WORKER_CLOCKS.join(' or ') },
+  powerLadder: flag('REACTION_POWER_LADDER'),
+  powerOnBattery: { env: 'REACTION_POWER_ON_BATTERY', read: (t) => t, valid: (v) => POWER_ON_BATTERY.includes(v as PowerOnBattery), says: POWER_ON_BATTERY.join(' or ') },
+  powerMemReducedPct: int('REACTION_POWER_MEM_REDUCED_PCT', 0, 50),
+  powerMemMinimalPct: int('REACTION_POWER_MEM_MINIMAL_PCT', 0, 50),
+  powerUpMs: int('REACTION_POWER_UP_MS', 0, 600_000),
+  powerOomMs: int('REACTION_POWER_OOM_MS', 0, 3_600_000),
+  powerReducedShare: int('REACTION_POWER_REDUCED_SHARE', 0, 32),
+  powerReducedSmallCap: int('REACTION_POWER_REDUCED_SMALL_CAP', 1, 40),
+  powerReducedLoaded: int('REACTION_POWER_REDUCED_LOADED', 1, 24),
+  powerMinimalSmallCap: int('REACTION_POWER_MINIMAL_SMALL_CAP', 1, 40),
+  powerMinimalLoaded: int('REACTION_POWER_MINIMAL_LOADED', 1, 24),
 };
 const FIELDS = Object.keys(KEYS) as (keyof ReactionConfig)[];
 
