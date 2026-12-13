@@ -156,6 +156,20 @@ func (p *Pool) CanReadMedia(ctx context.Context, id, user string) (bool, error) 
 	return ok, err
 }
 
+// IsReactPart answers "is this media one of the parts of some react?": any react version (builtin or
+// custom, published or retired) that lists it in reacts.parts. The download brake uses it to limit
+// react part downloads and nothing else. It is the same index-served jsonpath as CanReadMedia, and
+// an id that is no uuid is simply no part.
+func (p *Pool) IsReactPart(ctx context.Context, id string) (bool, error) {
+	uid, err := uuid.Parse(id)
+	if err != nil {
+		return false, nil
+	}
+	var ok bool
+	err = p.pgx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM reacts r WHERE `+partOf("$1")+`)`, uid).Scan(&ok)
+	return ok, err
+}
+
 // partOf is the condition "media idParam is one of this react's parts". idParam must be a
 // parsed-UUID parameter ($n bound to a uuid.UUID): its canonical text is the only thing that gets
 // formatted into the jsonpath, so no caller-supplied text can change the path.

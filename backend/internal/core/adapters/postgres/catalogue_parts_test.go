@@ -148,3 +148,39 @@ func TestCanReadMediaPartsUsesIndex(t *testing.T) {
 		t.Fatalf("plan does not use reacts_parts: %s", b)
 	}
 }
+
+// TestIsReactPart: a media id is a react part when some react version lists it in reacts.parts
+// (builtin or custom, published or retired). An attachment, a system media no react lists and a
+// string that is no uuid are not.
+func TestIsReactPart(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	sha := func(c string) string { return strings.Repeat(c, 64) }
+	pub := partsAsset("t3-ispart", 2, false, map[string]reaction.Part{
+		"idle": {File: "p/idle.webp", SHA256: sha("a"), Bytes: 10},
+	})
+	old := partsAsset("t3-ispart", 1, true, map[string]reaction.Part{
+		"idle": {File: "p/idle1.webp", SHA256: sha("b"), Bytes: 10},
+	})
+	partsFixture(t, st, pub, old)
+	rogue := uuid.NewString()
+	if _, err := st.pgx.Exec(ctx, `INSERT INTO media (id, owner, sha256, size, mime, name, chunk_size, complete)
+		VALUES ($1, 'system', $2, 5, 'image/webp', 't3-ispart-rogue', 5, true)`, rogue, sha("c")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, id string
+		want     bool
+	}{
+		{"published part", partMedia(pub, "idle"), true},
+		{"retired part", partMedia(old, "idle"), true},
+		{"system media of no react", rogue, false},
+		{"unknown id", uuid.NewString(), false},
+		{"not a uuid", "x\" || true || \"", false},
+	} {
+		got, err := st.IsReactPart(ctx, c.id)
+		if err != nil || got != c.want {
+			t.Errorf("%s: IsReactPart(%s) = %v, %v, want %v", c.what, c.id, got, err, c.want)
+		}
+	}
+}
