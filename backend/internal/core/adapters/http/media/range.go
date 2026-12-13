@@ -1,8 +1,12 @@
 package media
 
 import (
+	"compress/gzip"
+	"io"
 	"mime"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	appmedia "github.com/huydang/backend/internal/core/application/media"
@@ -15,6 +19,10 @@ var inline = map[string]bool{
 	"image/png": true, "image/jpeg": true, "image/webp": true, "image/gif": true,
 	"video/mp4": true, "video/webm": true,
 }
+
+// compressible lists the stored types worth encoding on the wire: a react's Lottie part is JSON
+// and shrinks about 8x with gzip. Images and video are compressed already.
+var compressible = map[string]bool{"application/json": true}
 
 // serve writes the finished file.
 //
@@ -45,5 +53,57 @@ func serve(w http.ResponseWriter, r *http.Request, d appmedia.Download) {
 	} else {
 		h.Set("Content-Disposition", disposition)
 	}
+	if compressible[d.Mime] {
+		h.Add("Vary", "Accept-Encoding")
+		// A range is of the stored bytes, and HEAD has no body: both keep the plain answer below.
+		if r.Method == http.MethodGet && r.Header.Get("Range") == "" && acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			serveGzip(w, r, d)
+			return
+		}
+	}
 	http.ServeContent(w, r, "", time.Time{}, d.Body)
+}
+
+// serveGzip writes the file gzip-encoded. The encoded bytes are another representation, so they
+// get their own ETag (a cache must not answer a plain request with them); no Content-Length and
+// no ranges, since the encoded size is only known at the end.
+func serveGzip(w http.ResponseWriter, r *http.Request, d appmedia.Download) {
+	h := w.Header()
+	etag := `"` + d.SHA256 + `-gzip"`
+	h.Set("ETag", etag)
+	if inm := r.Header.Get("If-None-Match"); inm == etag || inm == "*" {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Encoding", "gzip")
+	w.WriteHeader(http.StatusOK)
+	zw := gzip.NewWriter(w)
+	// The status is already sent: a read or write failure can only cut the body short, and the
+	// client's sha256 check refuses a part that does not decode to the stored bytes.
+	if _, err := io.Copy(zw, d.Body); err == nil {
+		_ = zw.Close()
+	}
+}
+
+// acceptsGzip reads an Accept-Encoding list: true when gzip (or *) is named with a q above 0.
+func acceptsGzip(header string) bool {
+	for _, item := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(item), ";")
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name != "gzip" && name != "*" {
+			continue
+		}
+		q := 1.0
+		for _, p := range strings.Split(params, ";") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(p), "="); ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+					q = f
+				}
+			}
+		}
+		if q > 0 {
+			return true
+		}
+	}
+	return false
 }
