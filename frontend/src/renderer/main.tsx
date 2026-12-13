@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { createPageReadyReporter } from './lib/perf';
 import { createPageProbe } from './observe/probe';
+import { createDesktopPartSource } from './features/chat/adapters/desktop/desktop-part-source';
 import { createDesktopChatAccess } from './features/chat/adapters/desktop/desktop-chat-access';
 import { ReactionRendererFactory } from './lib/reaction-anim/core/renderer-factory';
 import { loadBenchRenderers } from './lib/reaction-anim/bench/register-renderers';
@@ -31,8 +32,8 @@ async function start(root: HTMLElement): Promise<void> {
 
   // One probe, one set of receive rules and one picker flag for this window, made here and passed down.
   const probe = createPageProbe();
-  const services = createPageServices(probe);
   const access = createDesktopChatAccess(desktop, probe);
+  const services = createPageServices(probe, createDesktopPartSource(access.chat, probe));
   const readyReporter = createPageReadyReporter((marks) => desktop.perf.rendererReady(marks));
   createRoot(root).render(
     <StrictMode>

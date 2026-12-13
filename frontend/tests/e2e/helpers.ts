@@ -29,6 +29,8 @@ export async function launchApp(
     ...(packaged && { executablePath }),
     args: [...(packaged ? [] : ['.']), `--user-data-dir=${userDataDir}`, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])],
     colorScheme: null,
+    // RECORD_VIDEO=<dir>: a .webm of every window, written when the app closes (off by default).
+    ...(process.env.RECORD_VIDEO && { recordVideo: { dir: process.env.RECORD_VIDEO, size: { width: 1280, height: 900 } } }),
     env: {
       ...(process.env as Record<string, string>),
       DESKFLOW_LOG_LEVEL: 'debug',
@@ -46,8 +48,14 @@ export async function launchApp(
 /** The login screen: account name and the fake account service's password (the live password on the live stack). `timeout`: how long
  * the chat may take to come up after the click (a live stack with several app windows starting is slower). */
 export async function signInDesktop(page: Page, login = 'bob', timeout = 15_000): Promise<void> {
-  await page.getByLabel('Account name').fill(login);
-  await page.getByLabel('Password', { exact: true }).fill(E2E_PASSWORD);
+  // The form may still be settling after the reload: a fill can land beside a stray keystroke (seen: "lme-…" for "me-…", refused as
+  // invalid). Each field is filled until it holds exactly what was typed.
+  for (const [field, value] of [[page.getByLabel('Account name'), login], [page.getByLabel('Password', { exact: true }), E2E_PASSWORD]] as const) {
+    await expect(async () => {
+      await field.fill(value);
+      await expect(field).toHaveValue(value, { timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
+  }
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByTestId('chat-status')).toBeVisible({ timeout });
 }

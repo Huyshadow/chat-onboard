@@ -1,9 +1,12 @@
 import { type CSSProperties, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
-import { REACT_LONG_PRESS_MS } from '@shared/limits';
+import { REACT_LONG_PRESS_MS, REACT_LONG_PRESS_WANT_MS } from '@shared/limits';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { labelOf } from './react-totals';
+import { ReactPartSourceContext } from '../part-source';
+import { usePageProbe } from '../../shared/page-probe-context';
+import { partUrl } from '@renderer/lib/reaction-anim/assets/part-url';
 import { useReactionConfig, useReactionRenderer } from '../renderer-context';
 import type { ReactionRenderer } from '@renderer/lib/reaction-anim/core/renderer';
 
@@ -169,9 +172,13 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   const trigger = useRef<HTMLButtonElement>(null);
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A press held REACT_LONG_PRESS_WANT_MS asks for the long press's parts; released before that (a tap), it asks for nothing.
+  const pressWant = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPress = () => {
     if (press.current !== null) clearTimeout(press.current);
     press.current = null;
+    if (pressWant.current !== null) clearTimeout(pressWant.current);
+    pressWant.current = null;
     setHolding(null);
   };
   const cancelClosing = () => {
@@ -236,6 +243,42 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
       {wide && 'Remove my reactions'}
     </button>
   );
+  // The full panel shows every builtin: the chat side downloads their parts in the background (low priority, stills first), once per
+  // opening, so the tiles and their clips are on the device before the pointer reaches them.
+  const parts = useContext(ReactPartSourceContext);
+  const panelKeys = wide && tab === 'all' ? builtins.map((r) => r.key).join(',') : '';
+  useEffect(() => {
+    if (open && panelKeys) parts.prefetch?.(panelKeys.split(','));
+  }, [open, panelKeys, parts]);
+  // Panel tiles whose opening hover could not play (no clip on the device yet): each plays it once, when its clip is saved while the
+  // panel is still open (the preload after sign-in or the panel's prefetch), so a first opening animates every react it can.
+  const stored = useContext(FrameCatalogue);
+  const hasHover = (key: string) => stored?.find((r) => r.key === key)?.parts?.hover !== undefined;
+  // A press held REACT_LONG_PRESS_WANT_MS may become a long press: its effect and activate are asked for at once, so the rest of the hold
+  // covers their download. The long press reads the catalogue as it is when it fires (react.long_press says whether the effect made it).
+  const probe = usePageProbe();
+  const storedNow = useRef(stored);
+  storedNow.current = stored;
+  const effectOnDevice = (key: string) => {
+    const row = storedNow.current?.find((r) => r.key === key);
+    return row?.parts?.effect !== undefined || partUrl(key, row, 'effect', parts.url) !== null;
+  };
+  const wantLongPress = (key: string) => {
+    const row = storedNow.current?.find((r) => r.key === key);
+    for (const part of ['effect', 'activate'] as const) if (row?.parts?.[part] === undefined && partUrl(key, row, part, parts.url) === null) parts.want?.(key, part);
+  };
+  const missedIntro = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open || !panelKeys) {
+      missedIntro.current.clear();
+      return;
+    }
+    const ready = builtins.filter((r) => missedIntro.current.has(r.id) && hasHover(r.key)).map((r) => r.id);
+    if (ready.length === 0) return;
+    for (const id of ready) missedIntro.current.delete(id);
+    setIntro((s) => new Set([...s, ...ready]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored, open, panelKeys, builtins]);
   useEffect(() => {
     if (!open || !wide) return;
     widePanelOpen.current = true;
@@ -312,10 +355,15 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                 onPointerDown={() => {
                   cancelPress();
                   setHolding(r.id);
+                  pressWant.current = setTimeout(() => {
+                    pressWant.current = null;
+                    wantLongPress(r.key);
+                  }, REACT_LONG_PRESS_WANT_MS);
                   press.current = setTimeout(() => {
                     press.current = null;
                     setHolding(null);
                     setPlaying(null);
+                    probe?.observer()?.emit('react.long_press', { react_key: r.key, effect_ready: effectOnDevice(r.key) });
                     onTap(r.key, 'big');
                     onPlayed?.(r.key, 'big');
                     // The bar gives way to the big play: the choice keeps growing as the bar fades (it takes no pointer
@@ -338,7 +386,11 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                 {r.custom
                   ? <ReactIcon reactKey={r.key} size={32} />
                   : <ReactionLottie reactKey={r.key} size={32} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
-                    onDone={playing === r.id ? undefined : () => endIntro(r.id)} />}
+                    onDone={playing === r.id ? undefined : (outcome) => {
+                      endIntro(r.id);
+                      if (outcome === 'failed' && panelKeys && !hasHover(r.key)) missedIntro.current.add(r.id);
+                    }}
+                    wantParts={!(panelKeys && intro.has(r.id) && playing !== r.id)} />}
               </button>
               {tab === 'mine' && custom?.onDelete && (
                 // Small round badges on the tile's top corners: Replace on the left, Delete on the right.

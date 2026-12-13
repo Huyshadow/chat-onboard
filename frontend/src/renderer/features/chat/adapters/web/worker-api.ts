@@ -6,13 +6,12 @@ import { observeFromSearch } from '@shared/observe/event';
 import { SIGNED_OUT, type WebAction, type WebChatSnapshot } from '@shared/web-chat';
 import { FromWorker, type ConversationTitleRow, type ToWorker } from '@shared/web-worker-protocol';
 import type { WorkerChatApi } from '../../ports/web-chat-api';
-import { reactStillUrls, type ReactStillUrls } from './react-still-urls';
 
 type StatusMessage = Extract<FromWorker, { type: 'status' }>;
 type ProgressMessage = Extract<FromWorker, { type: 'progress' }>;
 
 /** The page's copy of the Worker's view: it answers `snapshot` locally and mirrors the Worker's snapshots and deltas. */
-export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>, stills: ReactStillUrls = reactStillUrls): WorkerChatApi {
+export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEventListener'>): WorkerChatApi {
   let head: Omit<WebChatSnapshot, 'messages'> = SIGNED_OUT;
   let messages = new Map<string, ChatViewMessage>();
   let titles: ConversationTitleRow[] = [];
@@ -23,6 +22,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   const progressListeners = new Set<(p: ProgressMessage) => void>();
   const engineListeners = new Set<(e: ChatViewEngineEvent) => void>();
   const reactListeners = new Set<(e: ReactEvent) => void>();
+  const catalogueListeners = new Set<() => void>();
   // The running engine's ENGINE_READY, replayed to a listener that comes later; null while none is ready.
   let ready: Extract<ChatViewEngineEvent, { type: 'ready' }> | null = null;
   const sendCounts = new Map<number, number>();
@@ -130,7 +130,6 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
           watched = undefined;
           titles = [];
           loadedList = null;
-          stills.clear();
         } else {
           head = { ...head, state: message.state, ...(message.node !== undefined && { node: message.node }) };
         }
@@ -139,12 +138,10 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
       case 'titles':
         titles = message.items;
         return;
-      case 'reactStills':
-        for (const { mediaId, still } of message.items) stills.add(mediaId, still);
-        return;
       case 'reacts':
         head = { ...head, reacts: message.items };
-        stills.keep(message.items.flatMap((r) => (r.stillMediaId ? [r.stillMediaId] : [])));
+        // A saved part must draw now (a long press at 400 ms reads it), not at the page's next poll.
+        for (const cb of [...catalogueListeners]) cb();
         return;
       case 'reactUploads':
         head = { ...head, reactUploads: message.items };
@@ -228,6 +225,8 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     reattach: () => { if (attached !== null) post(attachMessage(attached)); },
     markRead: (convId) => post({ type: 'read', convId }),
     front: () => post({ type: 'front' }),
+    wantReactPart: (key, part, missingFile) => post({ type: 'wantReactPart', key, part, ...(missingFile && { missingFile }) }),
+    prefetchReactParts: (keys) => post({ type: 'prefetchReactParts', keys: [...keys] }),
     titleCache: () => ({
       save(items) {
         titles = items;
@@ -243,6 +242,10 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     onProgress(cb) {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };
+    },
+    onReactsChanged(cb) {
+      catalogueListeners.add(cb);
+      return () => { catalogueListeners.delete(cb); };
     },
     onReact(cb) {
       reactListeners.add(cb);

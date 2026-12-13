@@ -1,13 +1,14 @@
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
 import type { ReactUploads } from '../reactions/react-uploads';
 import type { ReactCatalogue } from '../reactions/react-catalogue';
-import type { OutboxAttachment, ReactOpWire, ReactView } from '@shared/domain/chat-domain';
+import type { OutboxAttachment, ReactOpWire, ReactPartName, ReactView } from '@shared/domain/chat-domain';
 import type { ChatEngine, PeerReceipts } from '../engine/chat-engine';
 
 export interface SessionIdentity {
   user: string;
   device: string;
   reactUploadDir?: string;
+  reactPartsDir?: string;
   servers: { host: string; port: number }[];
 }
 
@@ -44,6 +45,10 @@ export type SessionCommand =
   | { op: 'reactUploads' }
   | { op: 'reactDismiss'; uploadId: string }
   | { op: 'reactDelete'; reactKey: string }
+  /** The page wants one part of a react (a pill's still, a clip): the catalogue downloads it first in line. */
+  | { op: 'wantReactPart'; key: string; part: ReactPartName; missingFile?: boolean }
+  /** The page opened the picker's full panel: the catalogue queues these reacts' parts at low priority. */
+  | { op: 'prefetchReactParts'; keys: string[] }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };
 
 export type SessionReply = { clientMsgId: string } | { readSeq: number } | { receipts: PeerReceipts | null } | { discarded: boolean } | { retried: boolean } | { sent: boolean } | { pulled: true } | { read: number } | { played: boolean } | { loaded: number; more: boolean }
@@ -72,7 +77,7 @@ export interface SessionResources {
   history?(convId: number, older: boolean, beforeSeq?: number): Promise<{ loaded: number; more: boolean }>;
   /** v1/5 custom reacts: my uploads (react_uploads) and the catalogue they land in. */
   reactUploads?: ReactUploads;
-  reactCatalogue?: Pick<ReactCatalogue, 'load' | 'rows' | 'sync'>;
+  reactCatalogue?: Pick<ReactCatalogue, 'load' | 'rows' | 'sync' | 'want' | 'prefetch'>;
   stageReact?(pick: SelectedReact): Promise<{ uploadId: string }>;
   /** Settles after prior writes and their outcomes; false explicitly reports undurable work. */
   flush(): Promise<boolean>;

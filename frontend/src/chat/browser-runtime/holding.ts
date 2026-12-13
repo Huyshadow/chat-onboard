@@ -54,11 +54,6 @@ export interface Holding {
   reactLast: Map<number, ReactLast>;
   /** G6: the stored unread count per conversation (IndexedDB `convs.unread`), read again after every change. */
   unread: Map<number, number>;
-  /** The custom react stills the page has the bytes of (v1/5): a still goes once, before the catalogue row that names it. */
-  readonly stills: Set<string>;
-  /** The catalogue posts in order: each waits for the bytes of its new stills. */
+  /** The catalogue posts in order. */
   reactPosts: Promise<void>;
 }
-
-/** Where a downloaded custom react still is kept (IndexedDB `reactUploadBlobs`, next to the upload blobs). */
-export const reactStillKey = (mediaId: string): string => `still-${mediaId}`;

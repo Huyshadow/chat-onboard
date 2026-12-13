@@ -187,6 +187,23 @@ describe('browser media bridge', () => {
     }
   });
 
+  it("the core's brake reaches the page: a 429 or 503 keeps its status and its Retry-After (seconds or a date); a bad one is dropped", async () => {
+    const { cookie } = await signIn();
+    const date = new Date(Date.now() + 45_000).toUTCString();
+    const cases: Array<[number, string | null, number, string | null]> = [
+      [503, '30', 503, '30'], [429, date, 429, date], [429, '7', 429, '7'],
+      [503, 'soon', 503, null], [503, null, 503, null], [429, null, 503, null], [500, '30', 503, null],
+    ];
+    for (const [upstreamStatus, after, status, sent] of cases) {
+      upstream.faults.status.set('GET /media/:id', upstreamStatus);
+      upstream.faults.retryAfter = after;
+      const res = await call(cookie, 'GET', `/${ID}`);
+      expect([upstreamStatus, after, res.status, res.headers.get('Retry-After')]).toEqual([upstreamStatus, after, status, sent]);
+      expect(await res.json()).toEqual({ error: 'unavailable' });
+    }
+    upstream.faults.retryAfter = null;
+  });
+
   it('unknown media paths 404', async () => {
     const { cookie } = await signIn();
     for (const route of ['/x/y/z', '/not-a-uuid', '/not-a-uuid/status', `/${ID}/chunks/abc`, `/${ID}/other`]) {

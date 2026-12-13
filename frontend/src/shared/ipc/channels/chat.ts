@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_LOG_ROWS, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from '@shared/limits';
-import { MAX_REACT_BYTES, type ReactEvent } from '@shared/domain/chat-domain';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_LOG_ROWS, MAX_PREFETCH_REACTS, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from '@shared/limits';
+import { MAX_REACT_BYTES, REACT_PART_NAMES, type ReactEvent } from '@shared/domain/chat-domain';
+import { REACT_PART_VIEW_PATH } from '@shared/react-part-path';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
 
 export { CHAT_PAGE, MAX_CHAT_BODY };
@@ -199,6 +200,19 @@ export const chatConversationTitles = defineChannel({
   response: z.object({ items: z.array(ConversationTitle).max(500) }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 12_000,
+  log: [],
+});
+
+/**
+ * A saved Lottie part's JSON (react asset sync). `media:` bytes are not script-readable, so the page asks main, which reads
+ * only `userData/reacts/<sha256>`: the request is the part's `r/<sha256>` path and nothing else.
+ */
+export const chatReactPartText = defineChannel({
+  name: CHANNELS.chatReactPartText,
+  request: z.object({ localPath: z.string().regex(/^r\/[0-9a-f]{64}$/) }).strict(),
+  response: z.object({ text: z.string() }).strict(),
+  errors: ['E_NOT_FOUND'],
+  timeoutMs: 3_000,
   log: [],
 });
 
@@ -463,6 +477,7 @@ const ReactUploadView = z.object({
 const ReactView = z.object({
   id: ReactKey, key: ReactKey, name: z.string().max(64), ownerId: ReactKey.nullable(),
   rev: z.number().int().positive(), deleted: z.boolean(), stillMediaId: z.uuid().nullable(),
+  parts: z.partialRecord(z.enum(REACT_PART_NAMES), z.string().regex(REACT_PART_VIEW_PATH)).optional(),
 }).strict();
 
 const reactLibraryErrors = ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'] as const;
@@ -500,6 +515,34 @@ export const chatReactDelete = defineChannel({
   response: z.object({ accepted: z.literal(true) }).strict(),
   errors: reactLibraryErrors,
   timeoutMs: 12_000,
+  log: [],
+});
+
+/**
+ * The page wants one part of a react (a pill with no still, a clip that is not on the device): the chat process downloads that
+ * part and puts it first in line. Fire and forget: the reply only says the ask was taken; the saved part arrives as a catalogue
+ * change (`chat:reactLibraryChanged` / the view's reacts), never in this reply. `missingFile`: the page could not read the part's
+ * saved file; the chat process checks it and, when it is gone, clears the path and downloads the part again.
+ */
+export const chatWantReactPart = defineChannel({
+  name: CHANNELS.chatWantReactPart,
+  request: z.object({ key: ReactKey, part: z.enum(REACT_PART_NAMES), missingFile: z.boolean().optional() }).strict(),
+  response: z.object({ accepted: z.literal(true) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: [],
+});
+
+/**
+ * The page opened the picker's full panel: the chat process queues these reacts' parts (stills, then hover clips, then each
+ * react's tap pair) at low priority, in this order, behind anything the page wants now. Fire and forget, like `chatWantReactPart`.
+ */
+export const chatPrefetchReactParts = defineChannel({
+  name: CHANNELS.chatPrefetchReactParts,
+  request: z.object({ keys: z.array(ReactKey).max(MAX_PREFETCH_REACTS) }).strict(),
+  response: z.object({ accepted: z.literal(true) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
   log: [],
 });
 

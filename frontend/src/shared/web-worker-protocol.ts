@@ -1,7 +1,7 @@
 import { z } from 'zod/mini';
-import { MAX_REACT_BYTES, type ReactEvent, type ReactOpWire } from './domain/chat-domain';
+import { REACT_PART_NAMES, type ReactEvent, type ReactOpWire, type ReactPartName } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState, ReactLast } from './domain/chat-view';
-import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_REACTS, MAX_DAL_UNSENT, MAX_LOG_ROWS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from './limits';
+import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_LOG_ROWS, MAX_PREFETCH_REACTS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from './limits';
 import { WebChatSnapshot, WebMessage, WebReactLast, WebReacts, WebReceipts } from './web-chat';
 
 /** Typed messages between the page and the chat Worker. `src/shared` may not import `src/chat`, so both sides meet here. */
@@ -93,6 +93,10 @@ export type ToWorker =
   | { type: 'receipts'; convId: number }
   // The person sees this conversation (shown, tab visible): the Worker marks it read up to what it has.
   | { type: 'read'; convId: number }
+  // The page wants one part of a react (a pill's still, a clip): the Worker's catalogue downloads it first in line. No reply.
+  | { type: 'wantReactPart'; key: string; part: ReactPartName; missingFile?: boolean }
+  // The page opened the picker's full panel: the Worker's catalogue queues these reacts' parts at low priority. No reply.
+  | { type: 'prefetchReactParts'; keys: string[] }
   // The tab became visible: the Worker's engine asks getDifference.
   | { type: 'front' }
   // "Load older" (G7): the page before `beforeSeq` from the store, and from the server once the store runs out.
@@ -106,6 +110,8 @@ export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('receipts'), convId: Id }),
   z.object({ type: z.literal('read'), convId: Id }),
+  z.object({ type: z.literal('wantReactPart'), key: Text(64), part: z.enum(REACT_PART_NAMES), missingFile: z.optional(z.boolean()) }),
+  z.object({ type: z.literal('prefetchReactParts'), keys: z.array(Text(64)).check(z.maxLength(MAX_PREFETCH_REACTS)) }),
   // The tab became visible: getDifference (spec §6.3 "app back to front").
   z.object({ type: z.literal('front') }),
   z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, beforeSeq: Id }),
@@ -133,10 +139,8 @@ export type FromWorker =
   | { type: 'reactEvent'; event: ReactEvent }
   // The chat list rows kept from the account service's last answer, sent once the store is open.
   | { type: 'titles'; items: ConversationTitleRow[] }
-  // The stored react catalogue, sent once the store is open and again whenever it changes (GET /reacts, a lookup, a still).
+  // The stored react catalogue, sent once the store is open and again whenever it changes (GET /reacts, a lookup, a downloaded part).
   | { type: 'reacts'; items: ChatViewReact[] }
-  // v1/5 (web): the downloaded stills of custom reacts, posted before the `reacts` that names them; the page draws a blob URL of them.
-  | { type: 'reactStills'; items: { mediaId: string; still: Blob }[] }
   // v1/5: my custom react uploads (newest first), whenever one is added, moves on, is rejected or becomes ready.
   | { type: 'reactUploads'; items: ChatViewReactUpload[] }
   // The shown conversation's receipts changed (or were first known).
@@ -165,10 +169,6 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reactEvent'), event: ReactEventMsg }),
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('reacts'), items: WebReacts }),
-  z.object({
-    type: z.literal('reactStills'),
-    items: z.array(z.object({ mediaId: Text(64), still: z.custom<Blob>((v) => v instanceof Blob && v.size <= MAX_REACT_BYTES) })).check(z.maxLength(MAX_DAL_REACTS)),
-  }),
   z.object({
     type: z.literal('reactUploads'),
     items: z.array(z.object({

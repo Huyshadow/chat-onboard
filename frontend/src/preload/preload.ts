@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared/desktop-api';
 import { reactionConfigFromArgv } from '../shared/reaction-config';
 import { CHANNELS, EVENTS, type ChannelName, type EventName } from '../shared/ipc/channel-names';
-import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
+import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatConversations, chatDiscard, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatWantReactPart, chatPrefetchReactParts, chatMessages, chatRetry, chatSend } from '../shared/ipc/channels/chat';
 import type { PortChannel } from '../shared/ipc/chat-port';
 import type { ResultOf } from '../shared/ipc/contract';
 import type { RequestEnvelopeShape } from '../shared/ipc/errors';
@@ -153,6 +153,7 @@ const desktop: DesktopApi = {
     searchUsers: ({ query }) => invoke(CHANNELS.chatSearchUsers, { query }),
     createConversation: ({ kind, title, members }) => invoke(CHANNELS.chatCreateConversation, { kind, title, members }),
     conversationTitles: () => invoke(CHANNELS.chatConversationTitles, undefined),
+    reactPartText: ({ localPath }) => invoke(CHANNELS.chatReactPartText, { localPath }),
     presence: ({ users }) => invoke(CHANNELS.chatPresence, { users }),
     conversations: () => dalCall(chatConversations, undefined),
     messages: ({ convId, beforeSeq, limit }) => dalCall(chatMessages, { convId, beforeSeq, limit }),
@@ -173,6 +174,8 @@ const desktop: DesktopApi = {
     reactUploads: () => chatCall(chatReactUploads, undefined),
     reactDismiss: (req) => chatCall(chatReactDismiss, req),
     reactDelete: (req) => chatCall(chatReactDelete, req),
+    wantReactPart: (req) => chatCall(chatWantReactPart, req),
+    prefetchReactParts: (req) => chatCall(chatPrefetchReactParts, req),
     onReactLibraryChanged: (listener) => subscribe(EVENTS.chatReactLibraryChanged, listener),
     attach: ({ convId, clientMsgId, ts, caption }) => invoke(CHANNELS.chatAttach, { convId, clientMsgId, ts, caption }),
     saveAttachment: (mediaId) => invoke(CHANNELS.chatSaveAttachment, { mediaId }),

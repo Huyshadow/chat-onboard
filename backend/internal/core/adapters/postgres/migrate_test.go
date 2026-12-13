@@ -355,3 +355,66 @@ func TestUpgradeKeepsPendingOutbox(t *testing.T) {
 	// The point of the key: a second row for message 2 (a later react row).
 	mustExec(t, conn, `INSERT INTO outbox (conv_id, server_id, kind, rev) VALUES (5, 2, 'react', 1)`)
 }
+
+// TestMigrate008ReactParts: 008 adds reacts.parts (default {}), indexes it, and backfills a custom
+// react written before 008 (still_media_id -> idle, media_id -> center) with the media rows' hash
+// and size. Builtin rows keep {}, and running Migrate again changes nothing.
+func TestMigrate008ReactParts(t *testing.T) {
+	ctx := context.Background()
+	before := strings.TrimSuffix(migrations.SQL, migrations.ReactParts)
+	if before == migrations.SQL {
+		t.Fatal("migrations.SQL does not end with ReactParts")
+	}
+	conn := applyIn(t, schemaFor(t), before)
+
+	const stillID, fileID = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	stillSha, fileSha := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	mustExec(t, conn, `INSERT INTO users (user_id, display_name) VALUES ('owner', 'Owner')`)
+	mustExec(t, conn, `INSERT INTO media (id, owner, sha256, size, mime, name, chunk_size, complete) VALUES
+		($1, 'owner', $2, 111, 'image/png', 'still.png', 1024, true),
+		($3, 'owner', $4, 2222, 'application/json', 'file.json', 1024, true)`, stillID, stillSha, fileID, fileSha)
+	mustExec(t, conn, `INSERT INTO reacts (react_id, react_key, asset_version, display_name, renderer, static_path,
+		content_sha256, owner_id, media_id, still_media_id)
+		VALUES (gen_random_uuid(), 'custom-1', 1, 'Custom', 'lottie', 'media/x', $1, 'owner', $2, $3)`, fileSha, fileID, stillID)
+
+	mustExec(t, conn, migrations.SQL)
+
+	var colDefault string
+	if err := conn.QueryRow(ctx, `SELECT column_default FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'reacts' AND column_name = 'parts'`).Scan(&colDefault); err != nil {
+		t.Fatalf("reacts.parts missing: %v", err)
+	}
+	if !strings.Contains(colDefault, "'{}'") {
+		t.Fatalf("parts default = %q, want {}", colDefault)
+	}
+	var idx int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema()
+		AND indexname = 'reacts_parts' AND indexdef LIKE '%gin%jsonb_path_ops%'`).Scan(&idx); err != nil || idx != 1 {
+		t.Fatalf("reacts_parts gin index count = %d, %v; want 1", idx, err)
+	}
+	var builtinNonEmpty int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM reacts WHERE owner_id IS NULL AND parts <> '{}'`).Scan(&builtinNonEmpty); err != nil || builtinNonEmpty != 0 {
+		t.Fatalf("builtin reacts with parts = %d, %v; want 0", builtinNonEmpty, err)
+	}
+
+	wantParts := func() string {
+		var got string
+		if err := conn.QueryRow(ctx, `SELECT parts::text FROM reacts WHERE react_key = 'custom-1'`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	var ok bool
+	if err := conn.QueryRow(ctx, `SELECT parts = jsonb_build_object(
+			'idle',   jsonb_build_object('media_id', $1::text, 'sha256', $2::text, 'bytes', 111),
+			'center', jsonb_build_object('media_id', $3::text, 'sha256', $4::text, 'bytes', 2222))
+		FROM reacts WHERE react_key = 'custom-1'`, stillID, stillSha, fileID, fileSha).Scan(&ok); err != nil || !ok {
+		t.Fatalf("custom react parts = %s (%v), want idle=still and center=file with sha256/bytes", wantParts(), err)
+	}
+
+	first := wantParts()
+	mustExec(t, conn, migrations.SQL)
+	if second := wantParts(); second != first {
+		t.Fatalf("second Migrate changed parts:\n%s\n%s", first, second)
+	}
+}

@@ -73,6 +73,8 @@ export const RECEIVE_PLAY_TTL_MS = 10_000;
 export const RECEIVE_PLAY_MAX_MS = 6_000;
 /** Minimum time between consecutive pull requests for one chat. */
 export const REACT_PULL_MIN_INTERVAL_MS = 100;
+/** Most reacts one prefetch of the picker's panel may name (the panel lists 26 builtins). */
+export const MAX_PREFETCH_REACTS = 100;
 /** A failed pull of a chat on screen is asked again after this long, then twice as long each time (up to REACT_BACKOFF_MAX_MS). */
 export const REACT_PULL_RETRY_MS = 1_000;
 /** The sender lane waits this long for the priority pull of a reconnect or app start; after it the resend goes out and the pull finishes on its own. */
@@ -88,6 +90,8 @@ export const MAX_REACT_APPLIED = 5_000;
 export const PENDING_REACT_TTL_MS = 86_400_000;
 /** Holding a react choice this long sends one tap with the big play (spec 5.5, 6.6 A1 → A2 + A3). */
 export const REACT_LONG_PRESS_MS = 400;
+/** A press held this long may become a long press: its effect and activate are asked for now, so the rest of the hold covers their download (a quick tap asks for nothing). */
+export const REACT_LONG_PRESS_WANT_MS = 150;
 
 /** v1/5: one custom react file (the user decided 10 MB on 26 Nov); SRC/backend proto.MaxReactBytes. */
 /** v1/5: an SVG or Lottie react's client-rendered still (Ruling R4); SRC/backend proto.MaxReactStillBytes. */

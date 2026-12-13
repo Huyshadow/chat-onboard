@@ -6,6 +6,9 @@ import { ReactionRendererContext } from '../../src/renderer/features/chat/presen
 import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
 import { BAR_REACTS, FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
+import { ReactPartSourceContext, createIdlePartSource } from '../../src/renderer/features/chat/presentation/reactions/part-source';
+import { PageProbeContext } from '../../src/renderer/features/chat/presentation/shared/page-probe-context';
+import type { PageProbe } from '../../src/renderer/features/chat/ports/page-probe';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
@@ -56,7 +59,7 @@ const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}
 const TARGET = { convId: 2, seq: 1, clientMsgId: null, mine: false };
 
 /** `live`: the lane's timers run (on the test's fake timers), so a tap is flushed into a batch in flight. */
-function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false, members?: { userId: string; name: string }[]) {
+function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false, members?: { userId: string; name: string }[], parts = createIdlePartSource(), probe: PageProbe | null = null) {
   const controlsAct = vi.fn(async () => true);
   const lane = createPageReacts({
     storage: null, transmit: () => undefined, now: () => 0, newId: () => 'r1',
@@ -65,17 +68,22 @@ function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot[
   lane.identity({ user: 'alice', device: 'd1' });
   lane.connection('online');
   const tap = vi.spyOn(lane, 'tap');
-  const snapshot: ChatViewSnapshot = { state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages, ...(catalogue && { reacts: catalogue }) };
+  const snapshotOf = (cat?: ChatViewSnapshot['reacts']): ChatViewSnapshot => ({ state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages, ...(cat && { reacts: cat }) });
   renderer = new FakeRenderer();
-  render(
+  const tree = (snapshot: ChatViewSnapshot) => (
+    <PageProbeContext.Provider value={probe}>
+    <ReactPartSourceContext.Provider value={parts}>
     <ReactionRendererContext.Provider value={renderer}>
       <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, ...(members && { members }), presence: undefined }}
         busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act: controlsAct, send: async () => undefined, sendFile: async () => undefined }}
         onBack={() => undefined} reacts={lane} />
-    </ReactionRendererContext.Provider>,
+    </ReactionRendererContext.Provider>
+    </ReactPartSourceContext.Provider>
+    </PageProbeContext.Provider>
   );
-  // `act` counts the taps the thread hands to the lane.
-  return { act: tap, tap, lane };
+  const view = render(tree(snapshotOf(catalogue)));
+  // `act` counts the taps the thread hands to the lane. `rerender`: the same thread with a newer stored catalogue.
+  return { act: tap, tap, lane, rerender: (cat: ChatViewSnapshot['reacts']) => view.rerender(tree(snapshotOf(cat))) };
 }
 
 describe('react picker on a message', () => {
@@ -409,6 +417,49 @@ describe('sender plays: hover once, click small, long press big', () => {
     expect(act).not.toHaveBeenCalled();
   });
 
+  it('opening the panel prefetches every builtin\'s parts once; the bar alone prefetches nothing', () => {
+    const prefetch = vi.fn();
+    renderThread([message()], undefined, false, undefined, { ...createIdlePartSource(), prefetch });
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    expect(prefetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    expect(prefetch.mock.calls).toEqual([[FRAME_REACTS.map((r) => r.key)]]);
+  });
+
+  it('the panel\'s opening plays leave a missing hover to the prefetch; a hover by the pointer still wants it', async () => {
+    const missing = vi.fn();
+    renderThread([message()], undefined, false, undefined, { ...createIdlePartSource(), missing, prefetch: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    missing.mockClear();
+    await actReact(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(missing.mock.calls.filter(([, part]) => part === 'hover')).toEqual([]);
+    fireEvent.pointerEnter(screen.getByRole('menuitem', { name: 'Whale' }));
+    await vi.waitFor(() => expect(missing).toHaveBeenCalledWith('whale', 'hover'));
+  });
+
+  it('a panel tile whose hover clip was not on the device plays it once the clip is saved, while the panel is open', async () => {
+    const SHA = 'ab'.repeat(32);
+    const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, text: async () => '{"v":"5"}' };
+    const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    await actReact(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    const whaleHovers = () => renderer.plays.filter((p) => p.req.reactKey === 'whale' && p.req.file === 'hover.json');
+    expect(whaleHovers()).toHaveLength(0); // no clip on the device: the still stays
+    // The preload (or the panel's prefetch) saves the hover clip: the open panel plays it now.
+    view.rerender([row({ idle: `r/${SHA}`, hover: `r/${SHA}` })]);
+    await vi.waitFor(() => expect(whaleHovers()).toHaveLength(1));
+    expect(whaleHovers()[0]!.req.loop).toBe(false);
+    // Once: a later catalogue update plays nothing more.
+    await actReact(async () => { whaleHovers()[0]!.finish('ended'); });
+    view.rerender([row({ idle: `r/${SHA}`, hover: `r/${SHA}` })]);
+    await actReact(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(whaleHovers()).toHaveLength(1);
+  });
+
   it('opening the panel plays every react\'s hover clip once, the panel-only ones too', async () => {
     openPicker();
     assets.urls.set('whale/hover.json', '/assets/whale/hover.json');
@@ -481,6 +532,52 @@ describe('sender plays: hover once, click small, long press big', () => {
     expect(act).toHaveBeenCalledTimes(2);
     expect(smallOnPill()).toHaveLength(2);
     expect(smallOnPill()[0]!.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('a press held 150 ms asks for a long press\'s effect and activate when the device lacks them; a quick tap and a react that has them ask nothing', () => {
+    vi.useFakeTimers();
+    const SHA = 'cd'.repeat(32);
+    const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const want = vi.fn();
+    const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, want };
+    const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    const whaleItem = () => screen.getByRole('menuitem', { name: 'Whale' });
+    // A quick tap (released before 150 ms): nothing is asked.
+    fireEvent.pointerDown(whaleItem());
+    advance(149);
+    fireEvent.pointerUp(whaleItem());
+    advance(500);
+    expect(want).not.toHaveBeenCalled();
+    // Held 150 ms: it may become a long press, its two parts are asked for at once.
+    fireEvent.pointerDown(whaleItem());
+    advance(150);
+    expect(want.mock.calls).toEqual([['whale', 'effect'], ['whale', 'activate']]);
+    fireEvent.pointerUp(whaleItem());
+    want.mockClear();
+    view.rerender([row({ idle: `r/${SHA}`, effect: `r/${SHA}`, activate: `r/${SHA}` })]);
+    fireEvent.pointerDown(whaleItem());
+    advance(150);
+    expect(want).not.toHaveBeenCalled();
+  });
+
+  it('a long press reports react.long_press with whether the effect was on the device when it fired', () => {
+    vi.useFakeTimers();
+    const SHA = 'cd'.repeat(32);
+    const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const seen: { event: string; [k: string]: unknown }[] = [];
+    const observer = { emit: (event: string, fields: Record<string, unknown>) => seen.push({ event, ...fields }) };
+    const probe = { observer: () => observer } as unknown as PageProbe;
+    const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, want: vi.fn() };
+    const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source, probe);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'Whale' }));
+    // The effect is saved during the hold: it counts as ready when the long press fires.
+    view.rerender([row({ idle: `r/${SHA}`, effect: `r/${SHA}`, activate: `r/${SHA}` })]);
+    advance(400);
+    expect(seen.filter((e) => e.event === 'react.long_press')).toEqual([{ event: 'react.long_press', react_key: 'whale', effect_ready: true }]);
   });
 
   it('hold 400 ms → the choice grows, then 1 tap at 400 ms and the big flash; the bar plays out, then closes', () => {

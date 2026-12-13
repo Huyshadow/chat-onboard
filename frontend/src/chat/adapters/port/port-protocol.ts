@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
-import { MAX_CHAT_BODY, MAX_DAL_UNSENT } from '@shared/limits';
+import { MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_PREFETCH_REACTS } from '@shared/limits';
+import { REACT_PART_NAMES } from '@shared/domain/chat-domain';
 import { ChatName, ClientMsgId, ConvId } from '@shared/ipc/primitives';
 import { ReactEventWire, ReactFilePick, ReactOpWire, ReactViewWire } from '@shared/ipc/channels/chat';
 
@@ -12,6 +13,8 @@ export const ChatIdentity = z
     user: ChatName,
     device: ChatName,
     reactUploadDir: z.string().min(1).max(4096).optional(),
+    /** `userData/reacts`: the downloaded react parts, shared by every identity on this machine. */
+    reactPartsDir: z.string().min(1).max(4096).optional(),
     // Loopback addresses only; the client starts at a device-specific one and fails over along the list.
     servers: z.array(z.object({ host: z.enum(['127.0.0.1', '::1']), port: z.number().int().min(1).max(65_535) }).strict()).min(1).max(8),
   })
@@ -58,6 +61,8 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('reactUploads') }).strict(),
   z.object({ op: z.literal('reactDismiss'), uploadId: z.uuid() }).strict(),
   z.object({ op: z.literal('reactDelete'), reactKey: z.string().min(1).max(64) }).strict(),
+  z.object({ op: z.literal('wantReactPart'), key: z.string().min(1).max(64), part: z.enum(REACT_PART_NAMES), missingFile: z.boolean().optional() }).strict(),
+  z.object({ op: z.literal('prefetchReactParts'), keys: z.array(z.string().min(1).max(64)).max(MAX_PREFETCH_REACTS) }).strict(),
   z.object({ op: z.literal('discard'), clientMsgId: ClientMsgId }).strict(),
   z.object({ op: z.literal('retry'), clientMsgId: ClientMsgId }).strict(),
   AttachOp,

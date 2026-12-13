@@ -6,6 +6,7 @@ import { AttachmentActionError } from '@main/application/attachment-action-ports
 import { createDesktopChatSession } from '@main/application/chat-session';
 import { ChatSessionError, type ChatServerAddress } from '@shared/domain/chat-session-domain';
 import { MediaError } from '@chat/adapters/media/media-api';
+import { reactPartsDir } from '@chat/adapters/media/desktop-react-parts';
 import type { AttachOp } from '@chat/adapters/port/port-protocol';
 import {
   type chatAttach,
@@ -143,7 +144,7 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
       clearDrafts: () => deps.db.clearDrafts(),
     },
     worker: {
-      start: (endpoint) => deps.host.configure({ identity: { ...endpoint, reactUploadDir: path.join(chatDirFor(deps.userDataDir, endpoint), 'react-uploads') } }),
+      start: (endpoint) => deps.host.configure({ identity: { ...endpoint, reactUploadDir: path.join(chatDirFor(deps.userDataDir, endpoint), 'react-uploads'), reactPartsDir: reactPartsDir(deps.userDataDir) } }),
       stop: () => deps.host.configure(null),
       status: () => deps.host.status(),
     },

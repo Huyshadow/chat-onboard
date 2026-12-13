@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatReactPartText, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatWantReactPart, chatPrefetchReactParts, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -32,6 +32,8 @@ export interface DesktopApi {
     createConversation(req: RequestIn<typeof chatCreateConversation>): Promise<ResultOf<typeof chatCreateConversation>>;
     conversationTitles(): Promise<ResultOf<typeof chatConversationTitles>>;
     presence(req: RequestIn<typeof chatPresence>): Promise<ResultOf<typeof chatPresence>>;
+    /** A saved react part's Lottie JSON (`r/<sha256>`), read by main from its own folder. */
+    reactPartText(req: RequestIn<typeof chatReactPartText>): Promise<ResultOf<typeof chatReactPartText>>;
     conversations(): Promise<ResultOf<typeof chatConversations>>;
     messages(req: RequestIn<typeof chatMessages>): Promise<ResultOf<typeof chatMessages>>;
     loadDraft(req: RequestIn<typeof chatLoadDraft>): Promise<ResultOf<typeof chatLoadDraft>>;
@@ -55,6 +57,10 @@ export interface DesktopApi {
     reactUploads(): Promise<ResultOf<typeof chatReactUploads>>;
     reactDismiss(req: RequestIn<typeof chatReactDismiss>): Promise<ResultOf<typeof chatReactDismiss>>;
     reactDelete(req: RequestIn<typeof chatReactDelete>): Promise<ResultOf<typeof chatReactDelete>>;
+    /** The page wants one part of a react: the chat process downloads it first in line (fire and forget). */
+    wantReactPart(req: RequestIn<typeof chatWantReactPart>): Promise<ResultOf<typeof chatWantReactPart>>;
+    /** The page opened the picker's full panel: the chat process queues these reacts' parts at low priority (fire and forget). */
+    prefetchReactParts(req: RequestIn<typeof chatPrefetchReactParts>): Promise<ResultOf<typeof chatPrefetchReactParts>>;
     onReactLibraryChanged(listener: (event: PayloadOf<typeof chatReactLibraryChanged>) => void): Unsubscribe;
     attach(req: RequestIn<typeof chatAttach>): Promise<ResultOf<typeof chatAttach>>;
     saveAttachment(mediaId: string): Promise<ResultOf<typeof chatSaveAttachment>>;

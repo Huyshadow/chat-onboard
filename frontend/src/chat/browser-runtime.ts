@@ -51,6 +51,12 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         case 'read':
           state.holding?.resources?.engine.markRead(msg.convId);
           return;
+        case 'wantReactPart':
+          state.holding?.resources?.reactCatalogue?.want(msg.key, msg.part, msg.missingFile ? { missingFile: true } : undefined);
+          return;
+        case 'prefetchReactParts':
+          state.holding?.resources?.reactCatalogue?.prefetch(msg.keys);
+          return;
         case 'front':
           void state.holding?.application?.front();
           return;

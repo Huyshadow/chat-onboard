@@ -33,7 +33,7 @@ Tokens live in `app/theme.css` and use the ZaUI names the design canvas uses (`-
 (a unit test checks it).
 
 Access is injected, never imported (UI names its types from `features/chat/ports/`): `main.tsx` builds `createDesktopChatAccess(desktop)` and passes it to `App`;
-`web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`, with the Worker's custom react stills as `stillUrl`. Desktop access
+`web/main.tsx` builds `createBrowserChatAccess(createWorkerChatApi(worker))` and passes it to `WebChat`. Desktop access
 owns history, read marking, drafts, search and the preload chat API; browser access owns only a snapshot, the
 messages the page holds and the login/logout/send/retry actions, so the browser never acquires a desktop-only capability.
 Both platforms give the conversation list and the New chat dialog a `DirectoryPort` (IPC on desktop, the bridge's

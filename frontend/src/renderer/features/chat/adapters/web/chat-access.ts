@@ -45,5 +45,6 @@ export function createBrowserChatAccess(api: WebChatApi, probe: PageProbe = crea
     ...(api.onProgress && { onProgress: (cb) => api.onProgress!(cb) }),
     ...(api.onEngine && { onEngine: (cb) => api.onEngine!(cb) }),
     ...(api.onReact && { onReact: (cb) => api.onReact!(cb) }),
+    ...(api.onReactsChanged && { onReactsChanged: (cb) => api.onReactsChanged!(cb) }),
   };
 }

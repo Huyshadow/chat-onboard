@@ -18,6 +18,7 @@ import { createUploadManager } from './adapters/media/upload-manager';
 import type { ServedPort } from '../platform/port-router';
 import { createPortClient, type PortClient, type PortEnd } from '../shared/ipc/port-client';
 import { createDesktopReactFiles } from './adapters/media/desktop-react-files';
+import { createDesktopReactParts } from './adapters/media/desktop-react-parts';
 import { openChatPersistence } from './adapters/storage/dal-store';
 
 export { STORE_RETRY_MS } from './application/session/session';
@@ -86,6 +87,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
     ...(deps.createDifference && { createDifference: deps.createDifference }),
     ...(observe && { observe }),
     reactFiles: createDesktopReactFiles({ makeMedia, upload, hash, getToken }),
+    reactParts: (identity, observer) => (identity.reactPartsDir ? createDesktopReactParts({ dir: identity.reactPartsDir, log: deps.log, observe: observer }) : null),
     reactUploadsChanged: () => deps.post({ type: 'reactLibraryChanged' }),
     reactsChanged: () => deps.post({ type: 'reactLibraryChanged' }),
     attachments: {

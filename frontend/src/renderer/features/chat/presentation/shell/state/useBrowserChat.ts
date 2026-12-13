@@ -49,14 +49,35 @@ export function useBrowserChat(access: BrowserChatAccess, pollMs: number): Brows
   useEffect(() => {
     if (!coordinator) return;
     let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // One loop: a poll asked for while one runs (a catalogue update) runs once more when it ends, never alongside it.
+    let running = false;
+    let again = false;
     async function poll() {
-      await coordinator!.poll();
-      if (alive) timer = setTimeout(() => { void poll(); }, pollMs);
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      clearTimeout(timer);
+      try {
+        await coordinator!.poll();
+      } finally {
+        running = false;
+      }
+      if (!alive) return;
+      if (again) {
+        again = false;
+        void poll();
+        return;
+      }
+      timer = setTimeout(() => { void poll(); }, pollMs);
     }
     void poll();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [coordinator, selected, pollMs]);
+    // A saved react part draws at once (the long press at 400 ms reads it), not up to pollMs later.
+    const stopReacts = access.onReactsChanged?.(() => { if (alive) void poll(); });
+    return () => { alive = false; clearTimeout(timer); stopReacts?.(); };
+  }, [coordinator, selected, pollMs, access]);
 
   const act = useCallback(async (action: BrowserAction) => (coordinator ? coordinator.act(action) : false), [coordinator]);
   const select = useCallback((convId: number | undefined) => coordinator?.selectConversation(convId), [coordinator]);

@@ -2,6 +2,7 @@ package media_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -529,4 +530,75 @@ func (e *env) upload(user string, data []byte) string {
 		e.t.Fatalf("complete = %d", resp.StatusCode)
 	}
 	return up.MediaID
+}
+
+// TestJSONPartIsGzipped: a stored JSON file (a react's Lottie part) goes out gzip-encoded to a
+// client that accepts it, with its own ETag and no ranges. A range, HEAD, or a client that asks
+// for no encoding gets the stored bytes, and other types are never encoded.
+func TestJSONPartIsGzipped(t *testing.T) {
+	e := newEnv(t)
+	data := bytes.Repeat([]byte(`{"v":"5.7.4","layers":[{"ty":4,"ks":{}}]},`), 400)
+	up, _ := e.start("alice", int64(len(data)), hexSum(data), "application/json")
+	e.put("alice", up.MediaID, 0, data)
+	if resp, _ := e.do("alice", http.MethodPost, "/media/"+up.MediaID+"/complete", nil, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("complete = %d", resp.StatusCode)
+	}
+	path := "/media/" + up.MediaID
+	gzETag := `"` + hexSum(data) + `-gzip"`
+
+	resp, body := e.do("alice", http.MethodGet, path, nil, map[string]string{"Accept-Encoding": "br;q=1, gzip;q=0.8"})
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Encoding") != "gzip" || resp.Header.Get("ETag") != gzETag {
+		t.Fatalf("gzip GET = %d, encoding %q, etag %q", resp.StatusCode, resp.Header.Get("Content-Encoding"), resp.Header.Get("ETag"))
+	}
+	if resp.Header.Get("Vary") != "Accept-Encoding" || resp.Header.Get("Accept-Ranges") != "" {
+		t.Errorf("gzip GET: Vary %q, Accept-Ranges %q", resp.Header.Get("Vary"), resp.Header.Get("Accept-Ranges"))
+	}
+	if len(body) >= len(data)/4 {
+		t.Errorf("gzip body = %d bytes for %d stored", len(body), len(data))
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, _ := io.ReadAll(zr); !bytes.Equal(plain, data) {
+		t.Error("gzip body does not decode to the stored bytes")
+	}
+
+	if resp, _ := e.do("alice", http.MethodGet, path, nil, map[string]string{"Accept-Encoding": "gzip", "If-None-Match": gzETag}); resp.StatusCode != http.StatusNotModified {
+		t.Errorf("If-None-Match on the gzip ETag = %d, want 304", resp.StatusCode)
+	}
+
+	for _, c := range []struct {
+		name, method string
+		header       map[string]string
+		status       int
+		bodyLen      int
+	}{
+		{"identity", "GET", map[string]string{"Accept-Encoding": "identity"}, 200, len(data)},
+		{"gzip refused", "GET", map[string]string{"Accept-Encoding": "gzip;q=0"}, 200, len(data)},
+		{"range", "GET", map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"}, 206, 10},
+		{"HEAD", "HEAD", map[string]string{"Accept-Encoding": "gzip"}, 200, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resp, body := e.do("alice", c.method, path, nil, c.header)
+			if resp.StatusCode != c.status || len(body) != c.bodyLen || resp.Header.Get("Content-Encoding") != "" {
+				t.Errorf("= %d, %d bytes, encoding %q; want %d, %d bytes, none", resp.StatusCode, len(body), resp.Header.Get("Content-Encoding"), c.status, c.bodyLen)
+			}
+			if resp.Header.Get("ETag") != `"`+hexSum(data)+`"` && c.status != 304 {
+				t.Errorf("ETag = %q, want the stored sha256", resp.Header.Get("ETag"))
+			}
+			if resp.Header.Get("Vary") != "Accept-Encoding" {
+				t.Errorf("Vary = %q", resp.Header.Get("Vary"))
+			}
+		})
+	}
+
+	// An image is compressed already: never encoded, even when the client accepts gzip.
+	png := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0}, 4000)...)
+	pu, _ := e.start("alice", int64(len(png)), hexSum(png), "image/png")
+	e.put("alice", pu.MediaID, 0, png)
+	e.do("alice", http.MethodPost, "/media/"+pu.MediaID+"/complete", nil, nil)
+	if resp, body := e.do("alice", http.MethodGet, "/media/"+pu.MediaID, nil, map[string]string{"Accept-Encoding": "gzip"}); resp.Header.Get("Content-Encoding") != "" || len(body) != len(png) {
+		t.Errorf("png: encoding %q, %d bytes", resp.Header.Get("Content-Encoding"), len(body))
+	}
 }

@@ -1,0 +1,40 @@
+{
+  "reacts": [
+    {
+      "id": "00000000-0000-7000-8000-000000000001",
+      "key": "like",
+      "version": 1,
+      "display_name": "Like",
+      "parts": {
+        "idle": {
+          "file": "like/idle.webp",
+          "sha256": "ea3eb4f6b14361f4e7fc6f30196d9333b9989efaf2b06ef247f9fac2ac0af5b2",
+          "bytes": 26
+        },
+        "hover": {
+          "file": "like/hover.json",
+          "sha256": "005f27c1997c919d3a97db01fa2244a4180c0c440416933ea9474fb0be27039f",
+          "bytes": 44
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-7000-8000-000000000008",
+      "key": "fire",
+      "version": 1,
+      "display_name": "Fire",
+      "parts": {
+        "idle": {
+          "file": "fire/idle.png",
+          "sha256": "b1ff9c8ea3a780bad09b346c423d2d0e46815926879b18e841d928376a946640",
+          "bytes": 69
+        },
+        "center": {
+          "file": "fire/center.json",
+          "sha256": "a29fe8ff6c52dd3250d9d94cdb7b356fedf3c636b55ff8de7a62e829b1c6a853",
+          "bytes": 45
+        }
+      }
+    }
+  ]
+}

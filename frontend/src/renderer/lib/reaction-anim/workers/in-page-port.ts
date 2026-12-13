@@ -1,5 +1,6 @@
 import type { WorkerReply, WorkerRequest } from '../core/protocol';
 import { createLottiePlayer, type LottieAnimation, type LottieConfig, type LottiePlayerDeps } from './lottie-player';
+import { cachePartReader, globalCaches } from './part-reader';
 
 // thorvg-main (renderer benchmark): the animation worker's own player, run on the page's main thread behind the same
 // message interface, so ThorvgWorkerRenderer drives it unchanged and the only difference measured is where ThorVG runs.
@@ -55,6 +56,7 @@ export function createInPagePort(deps: InPagePortDeps = {}): WorkerPort {
   const player = createLottiePlayer({
     create: (config) => (create as Create)(config),
     fetch: deps.fetch ?? ((src) => fetch(src)),
+    readPart: cachePartReader(globalCaches()),
     post,
     now: () => performance.now(),
     // A loaded clip's own canvas: a detached page canvas, which every page has (the plays copy from it).

@@ -53,6 +53,16 @@ type React struct {
 	Rev     int
 	Deleted bool
 	Change  int64
+	// Parts are the files of this version by part name (idle, center, ...), from reacts.parts.
+	// Never nil: a react without parts has an empty map.
+	Parts map[string]PartRef
+}
+
+// PartRef is one part file: the media row that holds its bytes, their sha256 and size.
+type PartRef struct {
+	MediaID string
+	SHA256  string
+	Bytes   int64
 }
 
 // ReactScheduler starts the REACT_SIGNAL fan-out of a committed batch (v10). Like chat's

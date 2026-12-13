@@ -42,7 +42,7 @@ function storeOf(db: ChatDatabase): ReactUploadsDeps['store'] {
 
 const served = (key: string, rev = 1, over: Partial<CatalogueReact> = {}): CatalogueReact => ({
   reactKey: key, reactId: `id-${key}-${rev}`, name: 'Party', ownerId: 'me', rev, deleted: false, renderer: 'png',
-  staticPath: '00000000-0000-4000-8000-000000000001'.replace(/^/, 'media/'), animationPath: null, sha256: 'a'.repeat(64), ...over,
+  staticPath: '00000000-0000-4000-8000-000000000001'.replace(/^/, 'media/'), animationPath: null, sha256: 'a'.repeat(64), parts: {}, ...over,
 });
 
 function setup(db: ChatDatabase, answer: (req: { mediaId: string; replacesKey?: string }) => CustomReactResult = () => ({ status: 'ready', react: served('c1') })) {

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
@@ -22,7 +23,7 @@ var _ appreaction.CatalogueStore = (*Pool)(nil)
 const (
 	newestReactColumns = `DISTINCT ON (r.react_key) r.react_id::text, r.react_key, r.display_name, COALESCE(r.owner_id, ''),
 	        r.asset_version, r.status <> 'published', r.renderer, r.static_path, COALESCE(r.animation_path, ''),
-	        r.content_sha256, (extract(epoch FROM r.created_at) * 1000000)::bigint AS change`
+	        r.content_sha256, (extract(epoch FROM r.created_at) * 1000000)::bigint AS change, r.parts`
 )
 
 func reactVisibleToUser(userParam string) string {
@@ -41,9 +42,21 @@ func reactVisibleToUser(userParam string) string {
 
 func scanReact(row pgx.Row) (appreaction.React, error) {
 	var x appreaction.React
+	var parts []byte
 	err := row.Scan(&x.ID, &x.Key, &x.Name, &x.OwnerID, &x.Rev, &x.Deleted, &x.Renderer, &x.StaticPath,
-		&x.AnimationPath, &x.SHA256, &x.Change)
-	return x, err
+		&x.AnimationPath, &x.SHA256, &x.Change, &parts)
+	if err != nil {
+		return x, err
+	}
+	var wire map[string]partJSON
+	if err := json.Unmarshal(parts, &wire); err != nil {
+		return x, err
+	}
+	x.Parts = make(map[string]appreaction.PartRef, len(wire))
+	for n, p := range wire {
+		x.Parts[n] = appreaction.PartRef{MediaID: p.MediaID, SHA256: p.SHA256, Bytes: p.Bytes}
+	}
+	return x, nil
 }
 
 // Catalogue implements appreaction.CatalogueStore: the builtins, mine, and the asked-for keys I

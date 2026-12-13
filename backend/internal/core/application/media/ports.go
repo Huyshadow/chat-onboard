@@ -14,6 +14,8 @@ type Repository interface {
 	Chunks(ctx context.Context, id string) ([]int, error)
 	CompleteMedia(ctx context.Context, id string) error // also creates the job, one transaction
 	CanReadMedia(ctx context.Context, id, user string) (bool, error)
+	// IsReactPart reports whether the media is listed in some react's parts (the download brake's scope).
+	IsReactPart(ctx context.Context, id string) (bool, error)
 }
 
 // Blobs is where the bytes live. Callers never pass a path; the adapter owns the directory.

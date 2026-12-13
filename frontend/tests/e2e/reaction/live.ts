@@ -272,6 +272,8 @@ export interface CsProxy {
   answers: AnsweredReact[];
   /** The REACT_SIGNAL frames the server pushed, in order (what a device was told, before it pulled anything). */
   signals: SeenSignal[];
+  /** Cuts every connection through the proxy at once: the devices see the chat server drop and dial again (offline, then online). */
+  drop(): void;
   close(): Promise<void>;
 }
 
@@ -279,8 +281,10 @@ export interface CsProxy {
 export interface SeenSignal { at: number; user: string; conv: number; msgs: { msg: number; rev: number }[] }
 
 /** A TCP proxy to the chat server that decodes the client-to-server direction. It counts requests where the server sees them,
- * so a web device (Worker through the bridge) and a desktop device are measured the same way. */
-export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
+ * so a web device (Worker through the bridge) and a desktop device are measured the same way.
+ * `media`: the HTTP base every HELLO_OK names as the core's (a desktop device takes its /reacts and /media base from it), so a spec can
+ * put its own forwarding proxy between the desktop app and the real core, as the web bridge's mediaUrl does for a web device. */
+export async function startCsProxy(live: LiveEnv, opts: { media?: string } = {}): Promise<CsProxy> {
   const [host, port] = live.server.replace(/^localhost/, '127.0.0.1').split(':') as [string, string];
   const frames: SentFrame[] = [];
   const answers: AnsweredReact[] = [];
@@ -310,9 +314,12 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
       }
     });
     upstream.on('data', (chunk) => {
-      client.write(chunk);
+      if (!opts.media) client.write(chunk);
       let seen: Frame[];
-      try { seen = answerDecoder.push(chunk); } catch { return; }
+      try { seen = answerDecoder.push(chunk); } catch { if (opts.media) client.write(chunk); return; }
+      if (opts.media) {
+        for (const f of seen) client.write(encodeFrame(f.type as FrameType, f.type === FrameType.HelloOK ? { ...(f.payload as object), media: opts.media } : f.payload));
+      }
       for (const f of seen) {
         if (f.type === FrameType.ReactSignal) {
           const s = f.payload as { conv: number; msgs?: { msg: number; seq: number }[] };
@@ -339,6 +346,7 @@ export async function startCsProxy(live: LiveEnv): Promise<CsProxy> {
     answers,
     signals,
     reacts: (user) => frames.filter((f) => f.user === user && f.type === FrameType.React),
+    drop: () => { for (const s of sockets) s.destroy(); },
     close: async () => {
       for (const s of sockets) s.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -396,6 +404,8 @@ export interface WebDevice {
   errors: string[];
   /** Every GET /api/reacts/log of this device: when it ended, the status, the chat and cursor it asked from, and the newest seq it got per message. */
   pulls: PullTrace[];
+  /** Desktop: the app's userData folder (its downloaded react parts are in `reacts/`). */
+  userDataDir?: string;
 }
 
 /** One log page a device asked for: `answered` is the newest seq per message among its rows (`rev` is that seq), `since` the cursor it asked from. */
@@ -405,7 +415,11 @@ export interface PullTrace { at: number; status: number; conv: number; since: nu
  * The rAF and long-task probes are installed from the first frame. */
 /** `init`: more init scripts for the device's page (the renderer bench's), installed with the probes, before the first load. */
 export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp, init?: (context: BrowserContext) => Promise<void>): Promise<WebDevice> {
-  const context = await web.browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // RECORD_VIDEO=<dir>: a .webm of the device's page, written when its context closes (off by default).
+  const context = await web.browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    ...(process.env.RECORD_VIDEO && { recordVideo: { dir: process.env.RECORD_VIDEO, size: { width: 1280, height: 900 } } }),
+  });
   await installProbes(context);
   await init?.(context);
   await installPlayCounter(context);
@@ -442,9 +456,12 @@ export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, t
  * side); its chat socket goes through the run's CS proxy, and CHAT_OBSERVE reaches it from this process's environment, so the board
  * gets the desktop's process CPU, GPU and memory. Its main process fetches the react log straight from the core (HELLO_OK.media),
  * not from the page: `pulls` stays empty there, and the specs only use it for their diagnostic traces. */
-export async function openLiveDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp, init?: (context: BrowserContext) => Promise<void>): Promise<WebDevice> {
+/** `opts.userDataDir` (desktop): start from this folder instead of a fresh one (a spec that puts files there first). */
+export async function openLiveDevice(
+  web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp, init?: (context: BrowserContext) => Promise<void>, opts: { userDataDir?: string } = {},
+): Promise<WebDevice> {
   if (okrClient() === 'web') return openWebDevice(web, live, user, title, init);
-  const { app, page } = await launchApp({ live: { chatServer: web.chatServer, authUrl: live.authUrl } });
+  const { app, page, userDataDir } = await launchApp({ live: { chatServer: web.chatServer, authUrl: live.authUrl }, ...(opts.userDataDir && { userDataDir: opts.userDataDir }) });
   web.apps.push(app);
   // The probes and the play counter are init scripts: the first window has already loaded, so they run from the reload on.
   const context = app.context();
@@ -460,7 +477,7 @@ export async function openLiveDevice(web: LiveWeb, live: LiveEnv, user: string, 
   await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
   const rail = typeof title === 'string' ? new RegExp(`^${title}\\b`) : title;
   await page.getByRole('button', { name: rail }).click({ timeout: 30_000 });
-  return { user, context, page, errors, pulls: [] };
+  return { user, context, page, errors, pulls: [], userDataDir };
 }
 
 /** The performance.now() of the page: the clock of the probes' frames and long tasks. */
@@ -512,6 +529,9 @@ export const barItem = (msg: Locator, label: string) => msg.getByRole('menuitem'
 
 /** The centre of each react of the open bar, in page pixels. */
 export async function barCentres(page: Page): Promise<Record<string, { x: number; y: number }>> {
+  // The bar grows out of its corner (scale 0.5 -> 1) and each cell slides in after it: boxes read before that ends are squeezed
+  // toward the corner, and a click at an outer react's centre lands on its neighbour.
+  await page.getByRole('menu', { name: 'Pick a reaction' }).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished)));
   const out: Record<string, { x: number; y: number }> = {};
   for (const label of REACT_LABELS) {
     const box = await page.getByRole('menuitem', { name: label, exact: true }).boundingBox();
@@ -604,7 +624,8 @@ export async function readReacts(page: Page, msg: Locator): Promise<{ counts: Re
 
 // ---- did the animation really run? ----
 
-interface PlayCounter { tap: number; big: number }
+/** `fallback`: the code-drawn burst a tap or long press plays while its clip is not on the device (not counted in tap / big). */
+interface PlayCounter { tap: number; big: number; fallback: number }
 declare global {
   interface Window { __okrPlays?: PlayCounter }
 }
@@ -613,10 +634,14 @@ declare global {
  * nothing animated says nothing, so the specs report this number next to it. Runs before the app's own scripts. */
 export async function installPlayCounter(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => {
-    const counter: PlayCounter = { tap: 0, big: 0 };
+    const counter: PlayCounter = { tap: 0, big: 0, fallback: 0 };
     window.__okrPlays = counter;
     const count = (el: Element) => {
       if (!el.matches('[data-testid=reaction-lottie-host]') || el.hasAttribute('hidden')) return;
+      if (el.hasAttribute('data-fallback')) {
+        counter.fallback += 1;
+        return;
+      }
       const clip = el.getAttribute('data-clip');
       if (clip === 'tap') counter.tap += 1;
       else if (clip === 'big') counter.big += 1;
@@ -630,7 +655,7 @@ export async function installPlayCounter(context: BrowserContext): Promise<void>
   });
 }
 
-export const readPlays = (page: Page): Promise<PlayCounter> => page.evaluate(() => ({ ...(window.__okrPlays ?? { tap: 0, big: 0 }) }));
+export const readPlays = (page: Page): Promise<PlayCounter> => page.evaluate(() => ({ ...(window.__okrPlays ?? { tap: 0, big: 0, fallback: 0 }) }));
 
 /** The built-in react icons on the page now: how many are an <img> of an .svg file, and which are anything else. The SVG run asserts this
  * where the Lottie run asserts plays. Open a message's bar first so all six keys are on the page. */
