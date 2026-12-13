@@ -93,7 +93,7 @@ export interface SessionWiringDeps<S extends SourceRegistry = SourceRegistry> {
    */
   reactSyncAllowed?(): boolean;
   /** The react catalogue client per connection (default: HELLO_OK.media with the device token); the browser uses /api. */
-  createReacts?(raw: string | undefined, who: { user: string; device: string }): ReactsApi | null;
+  createReacts?(raw: string | undefined, who: { user: string; device: string }, signal: AbortSignal): ReactsApi | null;
   /** GET /reacts/log per connection; the same base and identity as createReacts (the browser uses /api). */
   createReactLog?(raw: string | undefined, who: { user: string; device: string }): ReactLogPort | null;
   /** POST /reacts/custom and DELETE /reacts/{key} per connection; the same base and identity as createReacts. */
@@ -224,9 +224,11 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     });
     // Per connection: HELLO_OK names the HTTP base before the engine hears onConnected.
     let difference: DifferencePort | null = null;
-    const makeReacts = deps.createReacts ?? ((raw: string | undefined, who: { user: string; device: string }) => {
+    // Ends with the session (halt): react uploads, lookups and part downloads in flight are aborted.
+    const reactLifetime = new AbortController();
+    const makeReacts = deps.createReacts ?? ((raw: string | undefined, who: { user: string; device: string }, signal: AbortSignal) => {
       const base = mediaBaseUrl(raw);
-      return base === null ? null : createReactsClient({ base, ...who, token: deps.getToken });
+      return base === null ? null : createReactsClient({ base, ...who, token: deps.getToken, signal });
     });
     let reactsApi: ReactsApi | null = null;
     const makeCustomReacts = deps.createCustomReacts ?? ((raw: string | undefined, who: { user: string; device: string }) => {
@@ -266,7 +268,6 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
     });
     const offline = () => new ReactsError('unavailable', null);
     const files = deps.reactFiles;
-    const reactLifetime = new AbortController();
     const stage = files?.stage;
     const reactUploads = files && isUploadStore(persistence)
       ? createReactUploads({
@@ -497,7 +498,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         if (state === 'signedOut') { signOut(); return; }
         // Before onConnected: the engine's 'login'/'reconnect' getDifference uses this connection's base.
         difference = state === 'syncing' ? makeDifference(mediaUrl, { user, device }) : null;
-        reactsApi = state === 'syncing' ? makeReacts(mediaUrl, { user, device }) : null;
+        reactsApi = state === 'syncing' ? makeReacts(mediaUrl, { user, device }, reactLifetime.signal) : null;
         if (reactsApi) for (const cb of [...onlineListeners]) cb();
         reactLogApi = state === 'syncing' ? makeReactLog(mediaUrl, { user, device }) : null;
         customApi = state === 'syncing' ? makeCustomReacts(mediaUrl, { user, device }) : null;
@@ -558,7 +559,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         dalProbe?.start();
         void postEngineReady();
       },
-      halt: () => { reactLifetime.abort(); puller?.stop(); reactSync?.stop(); dalProbe?.stop(); uploads.stop(); s.client.stop(); },
+      halt: () => { catalogue.stop(); reactLifetime.abort(); puller?.stop(); reactSync?.stop(); dalProbe?.stop(); uploads.stop(); s.client.stop(); },
       reconnect: () => s.client.reconnectNow(),
       front: () => engine.front(),
       history: (convId, older, beforeSeq) => (older ? history.older(convId, beforeSeq) : history.open(convId)),

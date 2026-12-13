@@ -78,6 +78,22 @@ describe('createReactsClient part()', () => {
     }
   });
 
+  it('the session signal aborts a request in flight (sign-out)', async () => {
+    const session = new AbortController();
+    let seen: AbortSignal | undefined;
+    const fetch = ((_url: string, init: RequestInit) => {
+      seen = init.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true }));
+    }) as unknown as typeof globalThis.fetch;
+    const api = createReactsClient({ base: 'http://core', user: 'bob', device: 'pc', fetch, token: async () => 'tok', signal: session.signal });
+    const pending = api.part('m1', 9);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seen?.aborted).toBe(false);
+    session.abort();
+    await expect(pending).rejects.toBeInstanceOf(ReactsError);
+    expect(seen?.aborted).toBe(true);
+  });
+
   it('refuses a media id that is not a plain id before any request', async () => {
     const { urls, api } = clientFor(() => new Response(body));
     for (const id of ['../x', 'a/b', 'a?b', '']) await expect(api.part(id, 9)).rejects.toMatchObject({ kind: 'bad_request' });

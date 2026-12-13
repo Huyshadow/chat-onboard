@@ -303,6 +303,32 @@ describe('react catalogue', () => {
     expect(t.server.api.byKey).toHaveBeenCalledTimes(9);
   });
 
+  it('stop() while a lookup or a sync is in flight: what comes back is not stored, and nothing new starts', async () => {
+    const t = setup();
+    let answer!: () => void;
+    t.server.put(custom('late', 'bob'));
+    const real = t.server.api.byKey.getMockImplementation()!;
+    t.server.api.byKey.mockImplementationOnce(async (key: string) => { await new Promise<void>((r) => { answer = r; }); return real(key); });
+    let page!: () => void;
+    const list = t.server.api.list.getMockImplementation()!;
+    t.server.api.list.mockImplementationOnce(async (since: number, keys?: readonly string[]) => { await new Promise<void>((r) => { page = r; }); return list(since, keys); });
+    t.catalogue.need('late');
+    const synced = t.catalogue.sync().catch(() => undefined);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await vi.waitFor(() => expect(page).toBeDefined());
+    t.catalogue.stop();
+    answer();
+    page();
+    await synced;
+    await t.catalogue.settled();
+    expect(await t.stored('late')).toBeUndefined();
+    t.catalogue.need('other');
+    t.catalogue.want('late', 'idle');
+    await t.catalogue.settled();
+    expect(t.server.api.byKey).toHaveBeenCalledTimes(1);
+    expect(t.lines.filter((l) => l.event === 'chat.react_asset_failed')).toEqual([]);
+  });
+
   it('404 lookup → stays placeholder, asked again only after next sync', async () => {
     const t = setup();
     t.catalogue.need('hidden');

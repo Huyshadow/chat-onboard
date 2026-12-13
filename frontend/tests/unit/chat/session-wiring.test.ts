@@ -460,6 +460,47 @@ describe('session wiring: a pull asks the catalogue for the emoji it brings', ()
   });
 });
 
+describe('session wiring: halt aborts the react downloads', () => {
+  const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+
+  it('the reacts client gets the session signal; halt aborts it', async () => {
+    let client!: ClientOptions;
+    const clock = createFakeScheduler();
+    const { store } = reactionStore(0);
+    const log = fakeLog();
+    const signals: AbortSignal[] = [];
+    const opener = createSessionResources({
+      openStore: async () => store as never,
+      createDifference: () => fakeDifference(),
+      createReacts: (_raw, _who, signal) => {
+        signals.push(signal);
+        return { list: async () => ({ reacts: [], rev: 0 }), byKey: async () => null, still: async () => '', part: async () => new Uint8Array() };
+      },
+      createReactLog: () => log.api,
+      connect: () => { throw new Error('not dialed'); },
+      getToken: async () => 'token',
+      createClient: (opts) => {
+        client = opts;
+        return { start: vi.fn(), stop: vi.fn(), reconnectNow: vi.fn(), send: () => true };
+      },
+      log: createLogger([]),
+      post: () => undefined,
+      schedule: clock.schedule,
+      now: () => 0,
+    });
+    const resources = await opener(IDENTITY, () => true);
+    resources.start();
+    client.onState('syncing', 'cs-1', 'http://127.0.0.1:9000');
+    client.engine.onConnected();
+    await settle();
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((s) => !s.aborted)).toBe(true);
+    resources.halt();
+    expect(signals.every((s) => s.aborted)).toBe(true);
+    resources.dispose();
+  });
+});
+
 describe('session wiring: a pull draws before it saves', () => {
   const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 

@@ -189,6 +189,7 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     } else {
       // One byte over the catalogue's size: a longer body reaches `checkPart` as too_big instead of looking like a network error.
       const body = await deps.fetch(ref.mediaId, Math.min(ref.bytes, MAX_REACT_PART_BYTES) + 1);
+      if (stopped) return;
       const verdict = checkPart(part, ref, body);
       if (verdict !== 'ok') {
         const reason = verdict === 'too_big' ? 'size' : verdict;
@@ -198,6 +199,8 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
       bytes = body.byteLength;
       localPath = await deps.files.save(ref.sha256, body);
     }
+    // Sign-out while the file was being saved: the file stays (cleanup or a later session reuses it), the row is not touched.
+    if (stopped) return;
     const recorded = await deps.store.setReactPart(reactKey, rev, part, localPath);
     if (stopped) return;
     if (!recorded) {

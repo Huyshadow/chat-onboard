@@ -51,7 +51,7 @@ export function buildSessionResources(rt: RuntimeContext, h: Holding, record: Ch
     // cookie and calls the core with that session's Bearer token. No token is handled here.
     createDifference: (_raw, who) => (rt.deps.createDifference ?? ((w) => createDifferenceClient({ base: '/api', ...w })))(who),
     // The react catalogue goes the same way: /api/reacts on the page's own origin, the web server holds the token.
-    createReacts: (_raw, who) => createReactsClient({ base: '/api', ...who, ...(rt.deps.reactsFetch && { fetch: rt.deps.reactsFetch }) }),
+    createReacts: (_raw, who, signal) => createReactsClient({ base: '/api', ...who, signal, ...(rt.deps.reactsFetch && { fetch: rt.deps.reactsFetch }) }),
     createCustomReacts: (_raw, who) => createCustomReactClient({ base: '/api', ...who }),
     createReactLog: (_raw, who) => createReactLogClient({ base: '/api', ...who, ...(rt.deps.reactsFetch && { fetch: rt.deps.reactsFetch }) }),
     // Custom react files are kept in IndexedDB until ready (Ruling R5: file_path = the blob key).

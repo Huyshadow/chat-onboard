@@ -446,6 +446,36 @@ describe('part queue', () => {
     expect(t.fetchPart).toHaveBeenCalledTimes(1);
   });
 
+  it('stop() while a GET is in flight: the late body is not saved and no row is written', async () => {
+    const t = setup({ holdFetch: true });
+    const p = part(1);
+    t.bodies.set('m1', p.body);
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await flush();
+    t.queue.stop();
+    t.release.get('m1')!();
+    await flush();
+    expect(t.files.save).not.toHaveBeenCalled();
+    expect(t.setReactPart).not.toHaveBeenCalled();
+    expect(t.events('react.part_failed')).toEqual([]);
+  });
+
+  it('stop() while the file is being saved: no row is written', async () => {
+    let saved!: () => void;
+    const t = setup();
+    const p = part(1);
+    t.bodies.set('m1', p.body);
+    vi.mocked(t.files.save).mockImplementationOnce(async (s) => { await new Promise<void>((r) => { saved = r; }); return `r/${s}`; });
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await flush();
+    expect(t.files.save).toHaveBeenCalledTimes(1);
+    t.queue.stop();
+    saved();
+    await flush();
+    expect(t.setReactPart).not.toHaveBeenCalled();
+    expect(t.saved).toEqual([]);
+  });
+
   // Every event also reaches the observer (Loki's `event` label, the live page) with the log line's fields, minus the level.
   describe('observer', () => {
     const fieldsOf = (e: { level: string; event: string; [k: string]: unknown }) => { const { level: _l, ...rest } = e; return rest; };

@@ -80,6 +80,8 @@ export interface ReactsClientOptions {
   token?: () => Promise<string>;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** The session's lifetime: sign-out aborts every request in flight (spec diagram 5). */
+  signal?: AbortSignal;
 }
 
 export const reactFromWire = (r: z.infer<typeof WireReact>): CatalogueReact => ({
@@ -100,7 +102,7 @@ export function reactsRequester(opts: ReactsClientOptions) {
     const headers: Record<string, string> = { ...(init.body !== undefined && { 'Content-Type': 'application/json' }), ...await identity() };
     try {
       // redirect: 'error': a 3xx would carry the identity headers to wherever it pointed.
-      return await doFetch(`${opts.base}${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+      return await doFetch(`${opts.base}${path}`, { ...init, headers, signal: opts.signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), opts.signal]) : AbortSignal.timeout(timeoutMs), redirect: 'error' });
     } catch {
       throw new ReactsError('unavailable', null);
     }

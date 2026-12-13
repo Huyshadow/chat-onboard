@@ -134,6 +134,8 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
   const lookupTries = new Map<string, number>();
   const lookupCooldown = new Map<string, number>();
   const random = deps.random ?? Math.random;
+  // Sign-out (stop): nothing new starts, and an answer that comes back after it is not stored.
+  let stopped = false;
   const inflight = new Map<string, Promise<void>>();
   // Every job started and not finished yet, lookups waiting for the first read included (settled()).
   const tasks = new Set<Promise<unknown>>();
@@ -250,13 +252,14 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
 
   /** Looks an unknown react up by key and stores it. */
   function lookup(reactKey: string): Promise<void> {
-    if ((lookupCooldown.get(reactKey) ?? 0) > Date.now()) return Promise.resolve();
+    if (stopped || (lookupCooldown.get(reactKey) ?? 0) > Date.now()) return Promise.resolve();
     lookupCooldown.delete(reactKey);
     return run(reactKey, async () => {
       let r: Awaited<ReturnType<typeof deps.api.byKey>>;
       try {
         r = await deps.api.byKey(reactKey);
       } catch (err) {
+        if (stopped) return;
         const tries = (lookupTries.get(reactKey) ?? 0) + 1;
         if (tries >= MAX_LOOKUP_TRIES) {
           const cooldownMs = Math.round(LOOKUP_COOLDOWN_MS * (0.8 + 0.4 * random()));
@@ -268,6 +271,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
         }
         throw err;
       }
+      if (stopped) return;
       lookupTries.delete(reactKey);
       if (!r) {
         notFound.add(reactKey);
@@ -288,7 +292,15 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       // A row stored before parts existed (a browser's older database) has none: ask for the whole catalogue again so it gets them.
       const since = list.some((r) => !r.deleted && Object.keys(r.parts).length === 0) ? 0 : await deps.store.reactsRev();
       const others = list.filter((r) => r.ownerId !== null && r.ownerId !== deps.user).slice(0, MAX_SYNC_KEYS).map((r) => r.reactKey);
-      const page = await deps.api.list(since, others);
+      if (stopped) return;
+      let page: Awaited<ReturnType<typeof deps.api.list>>;
+      try {
+        page = await deps.api.list(since, others);
+      } catch (err) {
+        if (stopped) return;
+        throw err;
+      }
+      if (stopped) return;
       await deps.store.upsertReacts(page.reacts.map(recordOf), page.rev);
       notFound.clear();
       await refresh();
@@ -361,6 +373,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     },
 
     stop() {
+      stopped = true;
       if (windowTimer !== null) clearTimeout(windowTimer);
       windowTimer = null;
       trailing?.done();
