@@ -7,9 +7,9 @@ import type { ReactionCache } from './reaction-cache';
 
 // The download queue of the react catalogue (react asset sync): a part the page wants (the catalogue's `want`) is fetched here,
 // a few at a time, wanted keys first (low jobs, a prefetch, leave two slots free for them: a long press wants effect and activate at once), each one checked against the catalogue's sha256 / size before it is kept.
-// A part already on disk under that sha256 is not fetched again. Failures (spec diagram 3): a network error, 5xx, 408 or timeout
+// A part already on disk under that sha256 is not fetched again, and two jobs of the same sha256 share one GET. Failures (spec diagram 3): a network error, 5xx, 408 or timeout
 // retries after a random share of 1 s, 2 s, ... up to 60 s, and the 5th failure drops the part for a 5 min cooldown; a 429 / 503 with
-// Retry-After pauses the whole queue that long (no try used); another 4xx or bad bytes block the part until its rev changes (or a
+// Retry-After pauses the whole queue that long (a part's first 3 pauses use no try, each later one uses one); another 4xx or bad bytes block the part until its rev changes (or a
 // restart). Asked for while cooling down or blocked, nothing is sent. Offline, nothing starts until `onOnline` fires.
 // Events are `react.*` log lines (docs/observability.md).
 
@@ -56,6 +56,8 @@ export const DEFAULT_PART_CONCURRENCY = 4;
 export const MAX_PART_TRIES = 5;
 /** How long a part that failed MAX_PART_TRIES times is not asked for (x 0.8 to 1.2). */
 export const PART_COOLDOWN_MS = 300_000;
+/** Retry-After pauses one part gets without using a try; each later one counts as a failure (a server that always says "later" ends in the cooldown). */
+export const FREE_RETRY_AFTER_PAUSES = 3;
 /** A Retry-After longer than this (a broken server) pauses the queue this long. */
 const RETRY_AFTER_MAX_MS = 600_000;
 export const defaultBackoffMs = (attempt: number): number => Math.min(60_000, 1000 * 2 ** Math.max(0, attempt - 1));
@@ -70,6 +72,8 @@ interface Job {
   seq: number;
   /** Failures so far. */
   attempts: number;
+  /** Retry-After pauses so far. */
+  pauses: number;
   state: 'ready' | 'running' | 'waiting';
   retry?: ReturnType<typeof setTimeout>;
 }
@@ -110,6 +114,8 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
   /** A Retry-After: nothing starts until it ends. */
   let backoffTimer: ReturnType<typeof setTimeout> | null = null;
   const fronted = new Map<string, number>();
+  /** sha256 → the download running for it (two reacts sharing a file fetch it once). */
+  const inflight = new Map<string, Promise<{ localPath: string; bytes: number; fetched: boolean } | null>>();
   let seq = 0;
   let running = 0;
   let paused = false;
@@ -176,29 +182,44 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     notify();
   }
 
+  /** The file of `job`'s sha256: already on disk (`fetched` false), or GET, checked and saved (null: stopped meanwhile). */
+  async function obtain(job: Job): Promise<{ localPath: string; bytes: number; fetched: boolean } | null> {
+    const { part, ref } = job;
+    // Known sha256 (another react or an earlier session saved it): no GET.
+    if (await deps.files.has(ref.sha256)) return { localPath: reactPartLocalPath(ref.sha256), bytes: ref.bytes, fetched: false };
+    // One byte over the catalogue's size: a longer body reaches `checkPart` as too_big instead of looking like a network error.
+    const body = await deps.fetch(ref.mediaId, Math.min(ref.bytes, MAX_REACT_PART_BYTES) + 1);
+    if (stopped) return null;
+    const verdict = checkPart(part, ref, body);
+    if (verdict !== 'ok') {
+      const reason = verdict === 'too_big' ? 'size' : verdict;
+      emit('warn', 'react.part_rejected', { ...ids(job), reason, bytes: body.byteLength });
+      throw new Rejected(reason);
+    }
+    return { localPath: await deps.files.save(ref.sha256, body), bytes: body.byteLength, fetched: true };
+  }
+
   async function perform(job: Job): Promise<void> {
     const started = Date.now();
     const { reactKey, rev, part, ref } = job;
-    let localPath: string;
-    let skippedGet = false;
-    let bytes = ref.bytes;
-    if (await deps.files.has(ref.sha256)) {
-      // Known sha256 (another react or an earlier session saved it): no GET.
-      skippedGet = true;
-      localPath = reactPartLocalPath(ref.sha256);
+    // Another react's job already getting the same bytes: wait for it, no second GET.
+    const shared = inflight.get(ref.sha256);
+    let done: Awaited<ReturnType<typeof obtain>>;
+    if (shared) {
+      done = await shared;
     } else {
-      // One byte over the catalogue's size: a longer body reaches `checkPart` as too_big instead of looking like a network error.
-      const body = await deps.fetch(ref.mediaId, Math.min(ref.bytes, MAX_REACT_PART_BYTES) + 1);
-      if (stopped) return;
-      const verdict = checkPart(part, ref, body);
-      if (verdict !== 'ok') {
-        const reason = verdict === 'too_big' ? 'size' : verdict;
-        emit('warn', 'react.part_rejected', { ...ids(job), reason, bytes: body.byteLength });
-        throw new Rejected(reason);
+      const own = obtain(job);
+      inflight.set(ref.sha256, own);
+      try {
+        done = await own;
+      } finally {
+        inflight.delete(ref.sha256);
       }
-      bytes = body.byteLength;
-      localPath = await deps.files.save(ref.sha256, body);
     }
+    if (!done) return;
+    const { localPath } = done;
+    const skippedGet = shared !== undefined || !done.fetched;
+    const bytes = shared ? ref.bytes : done.bytes;
     // Sign-out while the file was being saved: the file stays (cleanup or a later session reuses it), the row is not touched.
     if (stopped) return;
     const recorded = await deps.store.setReactPart(reactKey, rev, part, localPath);
@@ -231,6 +252,16 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     }
   }
 
+  /** The MAX_PART_TRIES-th failure: the part is dropped for a cooldown. */
+  function giveUp(job: Job, status: number | null): boolean {
+    if (job.attempts < MAX_PART_TRIES) return false;
+    const cooldownMs = Math.round(PART_COOLDOWN_MS * (0.8 + 0.4 * random()));
+    emit('warn', 'react.part_failed', { ...ids(job), status, attempt: job.attempts, retry_ms: null, gave_up: true, cooldown_ms: cooldownMs });
+    cooldown.set(job.id, Date.now() + cooldownMs);
+    jobs.delete(job.id);
+    return true;
+  }
+
   function fail(job: Job, err: unknown): void {
     if (err instanceof Rejected) {
       // Bad bytes for this rev will not change by asking again (react.part_rejected is already out).
@@ -240,8 +271,7 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     }
     const { status, retryable, retryAfterMs } = failureOf(err);
     if (retryable && retryAfterMs !== null) {
-      // The server said when: the whole queue waits, and the job keeps its tries.
-      job.state = 'ready';
+      // The server said when: the whole queue waits. The first few pauses keep the job's tries; later ones use one each.
       const waitMs = Math.round(Math.min(retryAfterMs, RETRY_AFTER_MAX_MS) * (1 + 0.2 * random()));
       emit('info', 'react.queue_backoff', { ...ids(job), status, wait_ms: waitMs });
       if (backoffTimer !== null) clearTimeout(backoffTimer);
@@ -249,6 +279,11 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
         backoffTimer = null;
         schedulePump();
       }, waitMs);
+      job.state = 'ready';
+      if (++job.pauses <= FREE_RETRY_AFTER_PAUSES) return;
+      job.attempts++;
+      if (giveUp(job, status)) return;
+      emit(job.attempts > 3 ? 'warn' : 'info', 'react.part_failed', { ...ids(job), status, attempt: job.attempts, retry_ms: waitMs });
       return;
     }
     job.attempts++;
@@ -260,13 +295,7 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
       jobs.delete(job.id);
       return;
     }
-    if (job.attempts >= MAX_PART_TRIES) {
-      const cooldownMs = Math.round(PART_COOLDOWN_MS * (0.8 + 0.4 * random()));
-      emit('warn', 'react.part_failed', { ...fields, retry_ms: null, gave_up: true, cooldown_ms: cooldownMs });
-      cooldown.set(job.id, Date.now() + cooldownMs);
-      jobs.delete(job.id);
-      return;
-    }
+    if (giveUp(job, status)) return;
     const retryMs = Math.round(backoff(job.attempts) * random());
     // First tries are routine (a flaky link); a part that keeps failing is worth a warning.
     emit(job.attempts > 3 ? 'warn' : 'info', 'react.part_failed', { ...fields, retry_ms: retryMs });
@@ -305,7 +334,7 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
           jobs.delete(old.id);
         }
       }
-      jobs.set(id, { id, reactKey, rev, part, ref, priority, seq: ++seq, attempts: 0, state: 'ready' });
+      jobs.set(id, { id, reactKey, rev, part, ref, priority, seq: ++seq, attempts: 0, pauses: 0, state: 'ready' });
       schedulePump();
     },
 

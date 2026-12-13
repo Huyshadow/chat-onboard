@@ -383,6 +383,46 @@ describe('part queue', () => {
     u.queue.stop();
   });
 
+  it('after 3 free Retry-After pauses each further one uses a try, so a server that keeps saying "later" ends in the cooldown', async () => {
+    const t = setup({ random: () => 0 });
+    const p = part(1);
+    t.fetchPart.mockRejectedValue(Object.assign(new Error('busy'), { status: 429, retryable: true, retryAfterMs: 1000 }));
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await flush();
+    for (let i = 0; i < 2; i++) await vi.advanceTimersByTimeAsync(1000);
+    expect(t.fetchPart).toHaveBeenCalledTimes(3);
+    expect(t.events('react.part_failed')).toEqual([]);
+    for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1000);
+    expect(t.fetchPart).toHaveBeenCalledTimes(8);
+    expect(t.events('react.queue_backoff')).toHaveLength(8);
+    expect(t.events('react.part_failed').map((l) => l.attempt)).toEqual([1, 2, 3, 4, 5]);
+    expect(t.events('react.part_failed').at(-1)).toMatchObject({ level: 'warn', gave_up: true, cooldown_ms: 240_000 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.fetchPart).toHaveBeenCalledTimes(8);
+    t.queue.enqueue('like', 1, 'idle', p.ref, 'high');
+    await t.queue.settled();
+    expect(t.events('react.part_skipped')).toEqual([expect.objectContaining({ why: 'cooldown' })]);
+  });
+
+  it('two reacts sharing one file (same sha256) in flight at once: one GET, one save, both rows written', async () => {
+    const t = setup({ holdFetch: true });
+    const p = part(1, 'hover');
+    t.bodies.set('m1', p.body);
+    t.bodies.set('m9', p.body);
+    t.queue.enqueue('a', 1, 'hover', p.ref, 'high');
+    t.queue.enqueue('b', 1, 'hover', { ...p.ref, mediaId: 'm9' }, 'high');
+    await flush();
+    expect(t.started).toEqual(['m1']);
+    t.release.get('m1')!();
+    await t.queue.settled();
+    expect(t.fetchPart).toHaveBeenCalledTimes(1);
+    expect(t.files.save).toHaveBeenCalledTimes(1);
+    expect(t.setReactPart).toHaveBeenCalledWith('a', 1, 'hover', `r/${p.ref.sha256}`);
+    expect(t.setReactPart).toHaveBeenCalledWith('b', 1, 'hover', `r/${p.ref.sha256}`);
+    expect(t.saved.sort()).toEqual(['a', 'b']);
+    expect(t.events('react.part_saved').map((l) => l.skipped_get).sort()).toEqual([false, true]);
+  });
+
   it('offline pauses, onOnline resumes', async () => {
     const t = setup();
     const p = part(1);

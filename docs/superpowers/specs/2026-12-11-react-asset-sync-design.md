@@ -127,6 +127,9 @@ the other 20 show the existing placeholder until their stills arrive.
   react) moves that react's parts to the front.
 - Each download: `GET /media/{media_id}`, size ≤ `bytes` and ≤ 10 MB, sha256 must match, format
   check (idle = PNG/WebP, animation = Lottie JSON); a mismatch drops the bytes and logs.
+- The sha256 is over the decoded bytes (the PNG/WebP or the plain Lottie JSON as saved), never the
+  gzip body: `GET /media` may send `Content-Encoding: gzip` and `fetch` unzips it before `checkPart`.
+  Two jobs of the same sha256 in flight share one GET.
 - Formats *(my call)*: the server holds the Lottie set only — `idle` PNG/WebP, animation parts
   Lottie JSON. The SVG set and the baked sprite sheets stay bench-only (`REACTION_BENCH=1` builds),
   generated locally as today, and never ship in a normal build.
@@ -343,7 +346,7 @@ There is one queue lane per origin (asset root, `/media`). Each lane pauses on i
 
 | Failure | What the lane does | When the part can be asked for again |
 |---|---|---|
-| 429 or 503 with `Retry-After` | **Pause this lane** for `Retry-After` (+0–20 % jitter). No try used. | Automatically after the pause |
+| 429 or 503 with `Retry-After` | **Pause this lane** for `Retry-After` (+0–20 % jitter). A part's first 3 pauses use no try; each later one uses one, so the 5-try cooldown still ends it. | Automatically after the pause |
 | Network error, 5xx, 408 | Full-jitter backoff: `random(0, min(60 s, 1 s × 2^(n-1)))` | Next try, up to **5 tries** per episode |
 | 5 transient tries used up | Job stops. The part enters a **cooldown of 5 min ± 20 %**. | After the cooldown, on the next `want` |
 | Other 4xx, or `Rejected` (size, sha256, format) | Job stops. The part is **blocked for this rev**. | When the react's rev changes, or after a restart |
