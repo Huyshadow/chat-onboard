@@ -7,6 +7,8 @@ import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
 import { BAR_REACTS, FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
 import { ReactPartSourceContext, createIdlePartSource } from '../../src/renderer/features/chat/presentation/reactions/part-source';
+import { PageProbeContext } from '../../src/renderer/features/chat/presentation/shared/page-probe-context';
+import type { PageProbe } from '../../src/renderer/features/chat/ports/page-probe';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
@@ -57,7 +59,7 @@ const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}
 const TARGET = { convId: 2, seq: 1, clientMsgId: null, mine: false };
 
 /** `live`: the lane's timers run (on the test's fake timers), so a tap is flushed into a batch in flight. */
-function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false, members?: { userId: string; name: string }[], parts = createIdlePartSource()) {
+function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false, members?: { userId: string; name: string }[], parts = createIdlePartSource(), probe: PageProbe | null = null) {
   const controlsAct = vi.fn(async () => true);
   const lane = createPageReacts({
     storage: null, transmit: () => undefined, now: () => 0, newId: () => 'r1',
@@ -69,6 +71,7 @@ function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot[
   const snapshotOf = (cat?: ChatViewSnapshot['reacts']): ChatViewSnapshot => ({ state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages, ...(cat && { reacts: cat }) });
   renderer = new FakeRenderer();
   const tree = (snapshot: ChatViewSnapshot) => (
+    <PageProbeContext.Provider value={probe}>
     <ReactPartSourceContext.Provider value={parts}>
     <ReactionRendererContext.Provider value={renderer}>
       <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, ...(members && { members }), presence: undefined }}
@@ -76,6 +79,7 @@ function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot[
         onBack={() => undefined} reacts={lane} />
     </ReactionRendererContext.Provider>
     </ReactPartSourceContext.Provider>
+    </PageProbeContext.Provider>
   );
   const view = render(tree(snapshotOf(catalogue)));
   // `act` counts the taps the thread hands to the lane. `rerender`: the same thread with a newer stored catalogue.
@@ -528,6 +532,41 @@ describe('sender plays: hover once, click small, long press big', () => {
     expect(act).toHaveBeenCalledTimes(2);
     expect(smallOnPill()).toHaveLength(2);
     expect(smallOnPill()[0]!.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('press-down asks for a long press\'s effect and activate when the device lacks them (the 400 ms hold covers the download); not when it has them', () => {
+    const SHA = 'cd'.repeat(32);
+    const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const want = vi.fn();
+    const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, want };
+    const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'Whale' }));
+    expect(want.mock.calls).toEqual([['whale', 'effect'], ['whale', 'activate']]);
+    fireEvent.pointerUp(screen.getByRole('menuitem', { name: 'Whale' }));
+    want.mockClear();
+    view.rerender([row({ idle: `r/${SHA}`, effect: `r/${SHA}`, activate: `r/${SHA}` })]);
+    fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'Whale' }));
+    expect(want).not.toHaveBeenCalled();
+  });
+
+  it('a long press reports react.long_press with whether the effect was on the device when it fired', () => {
+    vi.useFakeTimers();
+    const SHA = 'cd'.repeat(32);
+    const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const seen: { event: string; [k: string]: unknown }[] = [];
+    const observer = { emit: (event: string, fields: Record<string, unknown>) => seen.push({ event, ...fields }) };
+    const probe = { observer: () => observer } as unknown as PageProbe;
+    const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, want: vi.fn() };
+    const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source, probe);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'Whale' }));
+    // The effect is saved during the hold: it counts as ready when the long press fires.
+    view.rerender([row({ idle: `r/${SHA}`, effect: `r/${SHA}`, activate: `r/${SHA}` })]);
+    advance(400);
+    expect(seen.filter((e) => e.event === 'react.long_press')).toEqual([{ event: 'react.long_press', react_key: 'whale', effect_ready: true }]);
   });
 
   it('hold 400 ms → the choice grows, then 1 tap at 400 ms and the big flash; the bar plays out, then closes', () => {

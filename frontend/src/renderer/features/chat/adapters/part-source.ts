@@ -36,6 +36,7 @@ export function createPartSource(deps: PartSourceDeps): ReactPartSource {
     ...(deps.whenUrlReady && { whenUrlReady: deps.whenUrlReady }),
     ...(deps.workerReads && { workerReads: true }),
     ...(deps.prefetch && { prefetch: deps.prefetch }),
+    want: (key: string, part: ReactPartName) => deps.want(key, part),
     missing(key: string, part: ReactPartName, opts?: { missingFile?: boolean }) {
       if (opts?.missingFile) deps.want(key, part, true);
       else deps.want(key, part);

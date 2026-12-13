@@ -27,4 +27,6 @@ export interface ReactPartSource {
   missing(key: string, part: ReactPartName, opts?: { missingFile?: boolean }): void;
   /** The picker's full panel opened with these reacts: the chat side queues their parts at low priority. Absent: nothing is prefetched. */
   prefetch?(keys: readonly string[]): void;
+  /** Asks the chat side for a part ahead of need (a press that may become a long press), at the front; not reported as missing. */
+  want?(key: string, part: ReactPartName): void;
 }
