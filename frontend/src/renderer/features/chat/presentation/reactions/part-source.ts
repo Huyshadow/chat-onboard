@@ -23,15 +23,17 @@ export const ReactPartSourceContext = createContext<ReactPartSource>(createIdleP
 /**
  * The URL react `key` draws its `part` from (`partUrl`'s rules), or null. A downloaded part the web page cannot name yet re-renders
  * the caller once it can. Reports `react.part_missing` when there is nothing to draw (after paint, never during render).
+ * `catalogue`: the stored catalogue as the page has it. A saved file that could not be read (evicted) is read again on each update of
+ * it: the chat side saves the same file again under the same path, so the row alone may never change.
  */
-export function usePartUrl(key: string, row: ChatViewReact | undefined, part: ReactPartName): string | null {
+export function usePartUrl(key: string, row: ChatViewReact | undefined, part: ReactPartName, catalogue?: unknown): string | null {
   const source = useContext(ReactPartSourceContext);
   const [, ready] = useReducer((n: number) => n + 1, 0);
   const url = partUrl(key, row, part, source.url);
   const localPath = row?.parts?.[part];
   const waiting = url === null && localPath !== undefined && !localPath.startsWith('bundled:');
   // A saved file the page cannot read (web: evicted from Cache Storage) is reported, and the chat side downloads it again.
-  useEffect(() => (waiting ? source.whenUrlReady?.(localPath, ready, () => source.missing(key, part, { missingFile: true })) : undefined), [waiting, source, localPath, key, part]);
+  useEffect(() => (waiting ? source.whenUrlReady?.(localPath, ready, () => source.missing(key, part, { missingFile: true })) : undefined), [waiting, source, localPath, key, part, catalogue]);
   const none = url === null && !waiting;
   useEffect(() => { if (none) source.missing(key, part); }, [none, source, key, part]);
   return url;

@@ -35,10 +35,11 @@ export function ReactIcon({ reactKey, size, className }: { reactKey: string; siz
   const catalogue = useContext(FrameCatalogue);
   const source = useContext(ReactPartSourceContext);
   const row = catalogue?.find((r) => r.key === reactKey);
-  const src = usePartUrl(reactKey, row, 'idle');
+  const src = usePartUrl(reactKey, row, 'idle', catalogue);
   const [failed, setFailed] = useState<string | null>(null);
-  // The path was cleared (the file was gone): the same file saved again has the same URL, so the failure is forgotten.
-  useEffect(() => { if (src === null) setFailed(null); }, [src]);
+  // A failed image is tried again on the next catalogue update: the chat side saves the same file again under the same path (and URL),
+  // so the page may only see the row as it was.
+  useEffect(() => { setFailed(null); }, [catalogue, src]);
   const downloaded = row?.parts?.idle !== undefined && !row.parts.idle.startsWith('bundled:');
   const onError = () => {
     setFailed(src);

@@ -105,6 +105,45 @@ describe('ReactIcon draws parts', () => {
     expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`blob:r/${SHA}`);
   });
 
+  it('desktop: a still whose file failed draws again on the next catalogue update, though its row reads the same (the same file saved again)', () => {
+    const { s } = source();
+    const view = mount('mine-x', [row('mine-x', { idle: `r/${SHA}` })], s);
+    fireEvent.error(view.container.querySelector('img')!);
+    expect(view.container.querySelector('img')).toBeNull();
+    // The page only sees the end state: the same path, in a new catalogue.
+    view.rerender(
+      <ReactPartSourceContext.Provider value={s}>
+        <FrameCatalogue.Provider value={[row('mine-x', { idle: `r/${SHA}` })]}><ReactIcon reactKey="mine-x" size={16} /></FrameCatalogue.Provider>
+      </ReactPartSourceContext.Provider>,
+    );
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`blob:r/${SHA}`);
+  });
+
+  it('web: a still the cache did not have is read again on the next catalogue update, and drawn once it is there', async () => {
+    let calls = 0;
+    let url: string | null = null;
+    const { s } = source({
+      url: () => url,
+      whenUrlReady: (_lp, ready, gone) => {
+        calls += 1;
+        const first = calls === 1;
+        queueMicrotask(() => { if (first) gone?.(); else { url = `blob:r/${SHA}`; ready(); } });
+        return () => undefined;
+      },
+    });
+    const view = mount('mine-x', [row('mine-x', { idle: `r/${SHA}` })], s);
+    await act(async () => undefined);
+    expect(view.container.querySelector('img')).toBeNull();
+    view.rerender(
+      <ReactPartSourceContext.Provider value={s}>
+        <FrameCatalogue.Provider value={[row('mine-x', { idle: `r/${SHA}` })]}><ReactIcon reactKey="mine-x" size={16} /></FrameCatalogue.Provider>
+      </ReactPartSourceContext.Provider>,
+    );
+    await act(async () => undefined);
+    expect(calls).toBe(2);
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`blob:r/${SHA}`);
+  });
+
   it('a bundled still that fails to load is not a missing file (the build has it)', () => {
     assets.urls.set('heart/idle.webp', '/assets/heart/idle.webp');
     const { s, missingCalls } = source();
