@@ -85,8 +85,11 @@ const LOOKUP_COOLDOWN_MS = 300_000;
 
 /** The parts a prefetch asks for, one wave after the other: every still, then every hover clip, then every tap's pair. */
 const PREFETCH_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover'], ['center', 'around']];
-/** The preload after sign-in: what the picker draws and plays the moment it opens (each still, then each hover clip). */
-const PRELOAD_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover']];
+/**
+ * The preload after sign-in: every part of every builtin, in the order the page needs them (each still, each hover clip, each tap's
+ * pair, then each long press's pair). Gzip on the wire makes the whole set about 2.6 MB; a device keeps it until a react changes.
+ */
+const PRELOAD_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover'], ['center', 'around'], ['effect', 'activate']];
 /** The preload starts this long after the session's first sync, so it does not compete with the start (Telegram Web K waits 7.5 s). */
 export const PRELOAD_DELAY_MS = 5_000;
 
@@ -301,8 +304,8 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     return queued;
   }
 
-  // Once per session, PRELOAD_DELAY_MS after the first sync: every builtin's still and hover clip, low, so the first opening of the
-  // picker draws every tile and plays every hover (the tap pair waits for the panel, a long press's parts for a long press).
+  // Once per session, PRELOAD_DELAY_MS after the first sync: every part of every builtin, low (PRELOAD_WAVES), so every animation is on
+  // the device before it is needed. What is already saved is skipped; a custom react is still downloaded when it is shown.
   let preloaded = false;
   let preloadTimer: ReturnType<typeof setTimeout> | null = null;
   function schedulePreload(): void {

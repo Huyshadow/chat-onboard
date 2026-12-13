@@ -679,17 +679,21 @@ describe('react catalogue', () => {
       expect(t.server.api.byKey).toHaveBeenCalledTimes(1);
     });
 
-    it('after the first sync, every builtin\'s still and hover are preloaded (low, stills first); not custom or retired reacts, not tap parts', async () => {
+    it('after the first sync, every part of every builtin is preloaded (low; stills, hovers, tap pairs, then long-press pairs); not custom or retired reacts', async () => {
       const t = setup({ concurrency: 1, preloadDelayMs: 0 });
-      t.server.put(full('a', 1));
+      t.server.put({ ...builtin('a', 1), parts: partsOf('a', 1, ['idle', 'hover', 'center', 'around', 'effect', 'activate']) });
       t.server.put(full('b', 2));
       t.server.put({ ...full('gone', 3), deleted: true });
       t.server.put(custom('mine', 'me'));
       await t.catalogue.sync();
       await vi.waitFor(() => expect(t.events('react.prefetch')).toHaveLength(1));
       await t.catalogue.settled();
-      expect(t.gets).toEqual([mediaOf('a', 'idle'), mediaOf('b', 'idle'), mediaOf('a', 'hover'), mediaOf('b', 'hover')]);
-      expect(t.events('react.prefetch')).toEqual([{ level: 'debug', event: 'react.prefetch', reason: 'preload', keys: 2, queued: 4 }]);
+      expect(t.gets).toEqual([
+        mediaOf('a', 'idle'), mediaOf('b', 'idle'), mediaOf('a', 'hover'), mediaOf('b', 'hover'),
+        mediaOf('a', 'center'), mediaOf('a', 'around'), mediaOf('b', 'center'), mediaOf('b', 'around'),
+        mediaOf('a', 'effect'), mediaOf('a', 'activate'),
+      ]);
+      expect(t.events('react.prefetch')).toEqual([{ level: 'debug', event: 'react.prefetch', reason: 'preload', keys: 2, queued: 10 }]);
       // Once per session: a later sync preloads nothing more.
       await t.catalogue.sync();
       await new Promise((r) => setTimeout(r, 20));
