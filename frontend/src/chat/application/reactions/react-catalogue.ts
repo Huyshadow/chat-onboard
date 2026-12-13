@@ -91,7 +91,7 @@ const PREFETCH_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover
  */
 const PRELOAD_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover'], ['center', 'around'], ['effect', 'activate']];
 /** The preload starts this long after the session's first sync, so it does not compete with the start (Telegram Web K waits 7.5 s). */
-export const PRELOAD_DELAY_MS = 5_000;
+export const PRELOAD_DELAY_MS = 3_000;
 
 /** Saved parts are drawn at most this often: a burst of saves is one re-read now and one trailing re-read after this window. */
 const REFRESH_WINDOW_MS = 100;

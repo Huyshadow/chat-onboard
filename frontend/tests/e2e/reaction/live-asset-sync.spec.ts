@@ -28,7 +28,7 @@ import {
 //   7. (diagram 4) a saved part's file goes (web: evicted from Cache Storage; desktop: deleted): it is downloaded again.
 //   8. (diagram 5) sign-out while a part's GET is held at the proxy: the request is aborted and nothing is saved.
 //   9. (diagram 6, desktop) the app starts on a userData folder holding an unknown part file and a temp file: both are deleted.
-//  10. (diagram 7, preload) a fresh device that never opens the picker: ~5 s after its first sync it has every part of every builtin
+//  10. (diagram 7, preload) a fresh device that never opens the picker: ~3 s after its first sync it has every part of every builtin
 //      the build does not bundle (stills, hovers, tap pairs, long-press pairs), each once.
 //  11. (diagram 1, long press) a tap plays the clip; the first long press plays the effect (react.long_press effect_ready,
 //      react.effect_play), its effect + activate brought by the preload, or, before it, by the hold (a press held 150 ms asks for that
@@ -427,7 +427,7 @@ test.describe('live: react asset sync', () => {
       const e = eventsOf(obs, FLOW, since);
       return count(e, 'react.part_saved') + count(e, 'react.part_bundled');
     }, { message: 'the queue settles', timeout: 150_000, intervals: [500] }).toBeGreaterThanOrEqual(want.total);
-    // Then the preload (5 s after the first sync) brings the rest, the long-press pairs: every part the build does not hold, once.
+    // Then the preload (3 s after the first sync) brings the rest, the long-press pairs: every part the build does not hold, once.
     const all = new Set([...want.fetch, ...want.onDemand]);
     await expect.poll(() => new Set(core.mediaIds(mediaSince)).size, { message: 'the preload brings every long-press pair', timeout: 60_000, intervals: [500] }).toBeGreaterThanOrEqual(all.size);
     await pause(1_000);
@@ -754,9 +754,6 @@ test.describe('live: react asset sync', () => {
       await tile(menu).click();
       await expect.poll(async () => (await readPlays(dev.page)).tap, { message: 'the tap plays the clip', timeout: 5_000 }).toBeGreaterThan(p0.tap);
       await pause(500);
-      // Before the preload (5 s after sign-in) a quick tap asks for no long-press part; after it, they are on the device anyway.
-      const preloadedAt = () => wall(eventsOf(obs, ['react.prefetch'], begin).find((e) => e.reason === 'preload') ?? { ts_client: { wall: Infinity } });
-      if (preloadedAt() > Date.now()) expect(core.mediaIds(tapAt).filter((id) => longPress.has(id)), 'a quick tap fetches no long-press part').toEqual([]);
 
       // The first long press: press-down asks for effect + activate (only those), the 400 ms hold covers their download, the effect plays.
       const since = Date.now();
@@ -764,17 +761,23 @@ test.describe('live: react asset sync', () => {
       const fetchedBefore = new Set(core.mediaIds(begin).filter((id) => longPress.has(id))).size === 2;
       const down = await hold(menu);
       await expect.poll(() => new Set(core.mediaIds(begin).filter((id) => longPress.has(id))).size, { message: 'effect + activate are fetched', timeout: 30_000 }).toBe(2);
+      // The preload (3 s after sign-in) may overlap the tap and the hold: wait for its event (the collector lags) before judging what they asked.
+      await expect.poll(() => eventsOf(obs, ['react.prefetch'], begin).filter((e) => e.reason === 'preload').length, { message: 'the preload runs', timeout: 30_000 }).toBe(1);
+      const preloadedAt = wall(eventsOf(obs, ['react.prefetch'], begin).find((e) => e.reason === 'preload')!);
+      // Before the preload a quick tap asks for no long-press part; after it, they are on the device anyway.
+      const tapAsked = core.requests.filter((r) => r.at >= tapAt && r.at < Math.min(since, preloadedAt) && longPress.has(r.path.slice('/media/'.length)));
+      expect(tapAsked, 'a quick tap fetches no long-press part').toEqual([]);
       const asked = core.requests.filter((r) => r.at >= since && longPress.has(r.path.slice('/media/'.length))).map((r) => r.at - down);
-      if (!fetchedBefore && preloadedAt() > down) {
+      if (!fetchedBefore && preloadedAt > down + 400) {
         // The hold asked for them (the preload had not run): after 150 ms, within the 400 ms, and nothing of another react's.
         expect(Math.min(...asked), 'asked after 150 ms of holding (a quick tap asks nothing)').toBeGreaterThanOrEqual(150);
         expect(Math.max(...asked), 'both asked within the hold (from press-down)').toBeLessThan(400);
-        expect(core.mediaIds(since).filter((id) => otherLongPress.has(id)), 'no other react\'s long-press part').toEqual([]);
+        expect(core.requests.filter((r) => r.at >= since && r.at < preloadedAt).map((r) => r.path.slice('/media/'.length)).filter((id) => otherLongPress.has(id)), 'no other react\'s long-press part (before the preload)').toEqual([]);
       }
       const saved = eventsOf(obs, ['react.part_saved'], since).filter((e) => e.key === key && (e.part === 'effect' || e.part === 'activate'));
       await expect.poll(() => eventsOf(obs, ['react.long_press'], since).filter((e) => e.react_key === key).map((e) => e.effect_ready), { message: 'react.long_press', timeout: 10_000 }).toEqual([true]);
       await expect.poll(() => eventsOf(obs, ['react.effect_play'], since).filter((e) => e.react_key === key).length, { message: 'the first long press plays the effect', timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-      console.log(`[asset-sync ${okrClient()}] S11 ok: ${key}: tap played the clip; effect + activate ${fetchedBefore || preloadedAt() <= down ? 'came with the preload' : `asked by the hold at +${asked.join('/')} ms`}, saved at ${JSON.stringify(saved.map((e) => wall(e) - down))} ms from press-down; the first long press played the effect`);
+      console.log(`[asset-sync ${okrClient()}] S11 ok: ${key}: tap played the clip; effect + activate ${fetchedBefore || preloadedAt <= down + 400 ? 'came with the preload' : `asked by the hold at +${asked.join('/')} ms`}, saved at ${JSON.stringify(saved.map((e) => wall(e) - down))} ms from press-down; the first long press played the effect`);
     } finally {
       await dev.context.close().catch(() => undefined);
     }
