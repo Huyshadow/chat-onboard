@@ -28,11 +28,11 @@ import {
 //   7. (diagram 4) a saved part's file goes (web: evicted from Cache Storage; desktop: deleted): it is downloaded again.
 //   8. (diagram 5) sign-out while a part's GET is held at the proxy: the request is aborted and nothing is saved.
 //   9. (diagram 6, desktop) the app starts on a userData folder holding an unknown part file and a temp file: both are deleted.
-//  10. (diagram 7, preload) a fresh device that never opens the picker: ~5 s after its first sync it has every builtin's still and
-//      hover clip (the first opening plays every hover), and no tap or long-press part.
-//  11. (diagram 1, long press) a tap plays the clip and fetches no long-press part; a press held 150 ms asks for that react's `effect` +
-//      `activate` (only those, between 150 and 400 ms after press-down), so the first long press plays the effect (react.long_press
-//      effect_ready, react.effect_play).
+//  10. (diagram 7, preload) a fresh device that never opens the picker: ~5 s after its first sync it has every part of every builtin
+//      the build does not bundle (stills, hovers, tap pairs, long-press pairs), each once.
+//  11. (diagram 1, long press) a tap plays the clip; the first long press plays the effect (react.long_press effect_ready,
+//      react.effect_play), its effect + activate brought by the preload, or, before it, by the hold (a press held 150 ms asks for that
+//      react's pair only, between 150 and 400 ms after press-down; a quick tap asks for nothing).
 //  12. the same on a slow network (effect + activate 1.5 s late): the first long press reports effect_ready false and still animates
 //      (center big, or the burst); once they are saved the next long press plays the effect.
 //   Diagrams 1 and 7 (download on demand, panel prefetch) are scenario 2.
@@ -427,12 +427,15 @@ test.describe('live: react asset sync', () => {
       const e = eventsOf(obs, FLOW, since);
       return count(e, 'react.part_saved') + count(e, 'react.part_bundled');
     }, { message: 'the queue settles', timeout: 150_000, intervals: [500] }).toBeGreaterThanOrEqual(want.total);
+    // Then the preload (5 s after the first sync) brings the rest, the long-press pairs: every part the build does not hold, once.
+    const all = new Set([...want.fetch, ...want.onDemand]);
+    await expect.poll(() => new Set(core.mediaIds(mediaSince)).size, { message: 'the preload brings every long-press pair', timeout: 60_000, intervals: [500] }).toBeGreaterThanOrEqual(all.size);
+    await pause(1_000);
     const events = eventsOf(obs, FLOW, since);
     const gets = core.mediaIds(mediaSince);
-    expect(new Set(gets), 'GET /media asked for exactly the prefetched parts the build does not hold').toEqual(want.fetch);
-    // The tap on fire was a quick press (released before 150 ms): it asked for no long-press part.
-    expect(gets.filter((id) => want.onDemand.has(id)), 'no long-press part (effect / activate) is fetched before a long press').toEqual([]);
+    expect(new Set(gets), 'GET /media asked for exactly the parts the build does not hold').toEqual(all);
     expect(gets.length, 'no part is fetched twice').toBe(new Set(gets).size);
+    expect(eventsOf(obs, ['react.prefetch'], since).filter((e) => e.reason === 'preload').length, 'one preload').toBe(1);
     expect(count(events, 'react.part_bundled'), 'the bundled bar parts are counted, not fetched').toBe(want.bundledParts);
     expect(count(events, 'react.catalog_synced')).toBeGreaterThanOrEqual(1);
     expect(count(events, 'react.part_rejected'), 'react.part_rejected must not appear').toBe(0);
@@ -442,7 +445,7 @@ test.describe('live: react asset sync', () => {
     const menu2 = await openPanel(dev.page, msg);
     await menu2.getByRole('menuitem', { name: 'Fire', exact: true }).click();
     await expect.poll(async () => (await readPlays(dev.page)).tap, { message: 'a tap on fire animates once settled', timeout: 5_000 }).toBeGreaterThan(before);
-    console.log(`[asset-sync ${okrClient()}] S2 ok: stills ${stillsAfter} ms after online (every one of ${cat.filter((r) => !r.deleted).length} reacts), still at ${stillAt} ms after the tap; GET /media ${gets.length} (expected ${want.fetch.size}), bundled parts ${want.bundledParts}, total parts ${want.total}, long-press parts left on demand ${want.onDemand.size}; events ${JSON.stringify(Object.fromEntries(FLOW.map((n) => [n, count(events, n)])))}`);
+    console.log(`[asset-sync ${okrClient()}] S2 ok: stills ${stillsAfter} ms after online (every one of ${cat.filter((r) => !r.deleted).length} reacts), still at ${stillAt} ms after the tap; GET /media ${gets.length} (expected ${want.fetch.size}), bundled parts ${want.bundledParts}, panel parts ${want.total}, long-press parts from the preload ${want.onDemand.size}; events ${JSON.stringify(Object.fromEntries(FLOW.map((n) => [n, count(events, n)])))}`);
     await dev.page.keyboard.press('Escape');
   });
 
@@ -677,18 +680,14 @@ test.describe('live: react asset sync', () => {
     }
   });
 
-  test('10. the stills and hovers are preloaded after sign-in, before the picker is ever opened (diagram 7)', async () => {
+  test('10. every part is preloaded after sign-in, before the picker is ever opened (diagram 7)', async () => {
     core.clearRules();
     const b = bundled();
     const cat = await coreCatalogue(me);
     const want = new Set<string>();
-    const notYet = new Set<string>();
     for (const r of cat) {
       if (r.deleted) continue;
-      for (const [name, p] of Object.entries(r.parts)) {
-        if (b[r.react_key]?.[name] === p.sha256) continue;
-        (name === 'idle' || name === 'hover' ? want : notYet).add(p.media_id);
-      }
+      for (const [name, p] of Object.entries(r.parts)) if (b[r.react_key]?.[name] !== p.sha256) want.add(p.media_id);
     }
     // The retired `fire` (scenario 4) is still drawn on the chat's old messages: its still is fetched on demand, not by the preload.
     const fireIdle = (await coreCatalogue(me, [], 1)).find((r) => r.react_key === 'fire')?.parts.idle;
@@ -697,12 +696,12 @@ test.describe('live: react asset sync', () => {
     const dev = await openLiveDevice(web, live!, me, title);
     try {
       await expect.poll(() => eventsOf(obs, ['react.prefetch'], since).filter((e) => e.reason === 'preload').length, { message: 'the preload runs', timeout: 30_000 }).toBe(1);
-      await expect.poll(() => new Set(core.mediaIds(since)).size, { message: 'every still and hover is fetched', timeout: 60_000, intervals: [500] }).toBeGreaterThanOrEqual(want.size);
+      await expect.poll(() => new Set(core.mediaIds(since)).size, { message: 'every part is fetched', timeout: 60_000, intervals: [500] }).toBeGreaterThanOrEqual(want.size);
       await pause(2_000);
       const gets = core.mediaIds(since);
-      expect(new Set(gets), 'exactly the stills and hovers the build does not hold').toEqual(want);
-      expect(gets.filter((id) => notYet.has(id)), 'no tap or long-press part before the picker opens').toEqual([]);
-      console.log(`[asset-sync ${okrClient()}] S10 ok: preload fetched ${gets.length} parts (every non-bundled still and hover), 0 tap / long-press parts`);
+      expect(new Set(gets), 'exactly the parts the build does not hold').toEqual(want);
+      expect(gets.length, 'each once').toBe(new Set(gets).size);
+      console.log(`[asset-sync ${okrClient()}] S10 ok: preload fetched ${gets.length} parts (every non-bundled part, long-press pairs included) before the picker opened`);
     } finally {
       await dev.context.close().catch(() => undefined);
     }
@@ -741,21 +740,27 @@ test.describe('live: react asset sync', () => {
       await tile(menu).click();
       await expect.poll(async () => (await readPlays(dev.page)).tap, { message: 'the tap plays the clip', timeout: 5_000 }).toBeGreaterThan(p0.tap);
       await pause(500);
-      expect(core.mediaIds(tapAt).filter((id) => longPress.has(id)), 'a quick tap fetches no long-press part').toEqual([]);
+      // Before the preload (5 s after sign-in) a quick tap asks for no long-press part; after it, they are on the device anyway.
+      const preloadedAt = () => wall(eventsOf(obs, ['react.prefetch'], begin).find((e) => e.reason === 'preload') ?? { ts_client: { wall: Infinity } });
+      if (preloadedAt() > Date.now()) expect(core.mediaIds(tapAt).filter((id) => longPress.has(id)), 'a quick tap fetches no long-press part').toEqual([]);
 
       // The first long press: press-down asks for effect + activate (only those), the 400 ms hold covers their download, the effect plays.
       const since = Date.now();
       menu = await openPanel(dev.page, msg);
+      const fetchedBefore = new Set(core.mediaIds(begin).filter((id) => longPress.has(id))).size === 2;
       const down = await hold(menu);
-      await expect.poll(() => new Set(core.mediaIds(since).filter((id) => longPress.has(id))).size, { message: 'effect + activate are fetched', timeout: 30_000 }).toBe(2);
+      await expect.poll(() => new Set(core.mediaIds(begin).filter((id) => longPress.has(id))).size, { message: 'effect + activate are fetched', timeout: 30_000 }).toBe(2);
       const asked = core.requests.filter((r) => r.at >= since && longPress.has(r.path.slice('/media/'.length))).map((r) => r.at - down);
-      expect(Math.min(...asked), 'asked after 150 ms of holding (a quick tap asks nothing)').toBeGreaterThanOrEqual(150);
-      expect(Math.max(...asked), 'both asked within the hold (from press-down)').toBeLessThan(400);
-      expect(core.mediaIds(since).filter((id) => otherLongPress.has(id)), 'no other react\'s long-press part').toEqual([]);
+      if (!fetchedBefore && preloadedAt() > down) {
+        // The hold asked for them (the preload had not run): after 150 ms, within the 400 ms, and nothing of another react's.
+        expect(Math.min(...asked), 'asked after 150 ms of holding (a quick tap asks nothing)').toBeGreaterThanOrEqual(150);
+        expect(Math.max(...asked), 'both asked within the hold (from press-down)').toBeLessThan(400);
+        expect(core.mediaIds(since).filter((id) => otherLongPress.has(id)), 'no other react\'s long-press part').toEqual([]);
+      }
       const saved = eventsOf(obs, ['react.part_saved'], since).filter((e) => e.key === key && (e.part === 'effect' || e.part === 'activate'));
       await expect.poll(() => eventsOf(obs, ['react.long_press'], since).filter((e) => e.react_key === key).map((e) => e.effect_ready), { message: 'react.long_press', timeout: 10_000 }).toEqual([true]);
       await expect.poll(() => eventsOf(obs, ['react.effect_play'], since).filter((e) => e.react_key === key).length, { message: 'the first long press plays the effect', timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-      console.log(`[asset-sync ${okrClient()}] S11 ok: ${key}: tap played the clip; press-down asked effect + activate at +${asked.join('/')} ms, saved at ${JSON.stringify(saved.map((e) => wall(e) - down))} ms; the first long press played the effect`);
+      console.log(`[asset-sync ${okrClient()}] S11 ok: ${key}: tap played the clip; effect + activate ${fetchedBefore || preloadedAt() <= down ? 'came with the preload' : `asked by the hold at +${asked.join('/')} ms`}, saved at ${JSON.stringify(saved.map((e) => wall(e) - down))} ms from press-down; the first long press played the effect`);
     } finally {
       await dev.context.close().catch(() => undefined);
     }
