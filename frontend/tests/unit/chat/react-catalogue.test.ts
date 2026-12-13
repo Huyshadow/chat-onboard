@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogueReact, ReactsApi } from '../../../src/chat/adapters/server/reacts-api';
-import { createReactCatalogue, recordOf, type ReactCatalogueDeps } from '../../../src/chat/application/reactions/react-catalogue';
+import { CATALOGUE_REFRESH_MS, createReactCatalogue, recordOf, type ReactCatalogueDeps } from '../../../src/chat/application/reactions/react-catalogue';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 import type { ReactPartName, ReactPartRef } from '../../../src/shared/domain/chat-domain';
@@ -70,7 +70,7 @@ function fakeServer() {
 
 type Entry = { level: string; event: string; [k: string]: unknown };
 
-function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number; preloadDelayMs?: number; onEvent?: (event: string, fields: Record<string, unknown>) => void } = {}) {
+function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number; preloadDelayMs?: number; refreshMs?: number; onEvent?: (event: string, fields: Record<string, unknown>) => void } = {}) {
   media.clear();
   const server = fakeServer();
   const store = sqliteStore();
@@ -86,7 +86,7 @@ function setup(opts: { concurrency?: number; bundled?: Record<string, string>; r
   let online = true;
   const onlineCbs = new Set<() => void>();
   const catalogue = createReactCatalogue({
-    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.preloadDelayMs !== undefined && { preloadDelayMs: opts.preloadDelayMs }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => { seen.push({ event, ...fields }); opts.onEvent?.(event, fields); } },
+    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.preloadDelayMs !== undefined && { preloadDelayMs: opts.preloadDelayMs }), ...(opts.refreshMs !== undefined && { refreshMs: opts.refreshMs }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => { seen.push({ event, ...fields }); opts.onEvent?.(event, fields); } },
     parts: {
       fetch: async (mediaId) => {
         gets.push(mediaId);
@@ -694,10 +694,25 @@ describe('react catalogue', () => {
         mediaOf('a', 'effect'), mediaOf('a', 'activate'),
       ]);
       expect(t.events('react.prefetch')).toEqual([{ level: 'debug', event: 'react.prefetch', reason: 'preload', keys: 2, queued: 10 }]);
-      // Once per session: a later sync preloads nothing more.
+      // A later sync that brings no change preloads nothing more.
       await t.catalogue.sync();
       await new Promise((r) => setTimeout(r, 20));
       expect(t.events('react.prefetch')).toHaveLength(1);
+    });
+
+    it('a later sync that brings a new or replaced builtin preloads its parts too', async () => {
+      const t = setup({ concurrency: 1, preloadDelayMs: 0 });
+      t.server.put(full('a', 1));
+      await t.catalogue.sync();
+      await vi.waitFor(() => expect(t.events('react.prefetch')).toHaveLength(1));
+      await t.catalogue.settled();
+      t.gets.length = 0;
+      t.server.put(full('b', 2));
+      await t.catalogue.sync();
+      await vi.waitFor(() => expect(t.events('react.prefetch')).toHaveLength(2));
+      await t.catalogue.settled();
+      expect(t.gets).toEqual([mediaOf('b', 'idle'), mediaOf('b', 'hover'), mediaOf('b', 'center'), mediaOf('b', 'around')]);
+      expect(t.events('react.prefetch')[1]).toMatchObject({ reason: 'preload', keys: 2, queued: 4 });
     });
 
     it('the preload waits its delay after the first sync, and stop() before it queues nothing', async () => {
@@ -782,6 +797,41 @@ describe('react catalogue', () => {
       await bare.sync();
       expect(() => bare.prefetch(['a'])).not.toThrow();
       await bare.settled();
+    });
+  });
+
+  describe('periodic re-sync (every 2 h)', () => {
+    it('re-syncs CATALOGUE_REFRESH_MS (x 0.9 to 1.1) after the last sync; any sync restarts the wait; stop() ends it', async () => {
+      const t = setup({ refreshMs: 50, random: () => 0.5 });
+      t.server.put(builtin('a', 1));
+      expect(CATALOGUE_REFRESH_MS).toBe(2 * 60 * 60 * 1000);
+      await t.catalogue.sync();
+      expect(t.server.api.list).toHaveBeenCalledTimes(1);
+      await new Promise((r) => setTimeout(r, 30));
+      await t.catalogue.sync(); // a reconnect: the 50 ms start again from here
+      await new Promise((r) => setTimeout(r, 30));
+      expect(t.server.api.list).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(t.server.api.list).toHaveBeenCalledTimes(3));
+      t.server.put(builtin('b', 2));
+      await vi.waitFor(() => expect(t.server.api.list).toHaveBeenCalledTimes(4));
+      await vi.waitFor(async () => expect(await t.stored('b')).toBeDefined());
+      t.catalogue.stop();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(t.server.api.list).toHaveBeenCalledTimes(4);
+    });
+
+    it('no timer before the first sync; offline when it is due: no request, it tries again one period later; a failed sync still re-arms', async () => {
+      const t = setup({ refreshMs: 40, random: () => 0.5 });
+      await new Promise((r) => setTimeout(r, 60));
+      expect(t.server.api.list).not.toHaveBeenCalled();
+      t.server.api.list.mockRejectedValueOnce(new Error('down'));
+      await expect(t.catalogue.sync()).rejects.toThrow('down');
+      t.setOnline(false);
+      await new Promise((r) => setTimeout(r, 60));
+      expect(t.server.api.list).toHaveBeenCalledTimes(1);
+      t.setOnline(true);
+      await vi.waitFor(() => expect(t.server.api.list).toHaveBeenCalledTimes(2));
+      t.catalogue.stop();
     });
   });
 

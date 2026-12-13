@@ -122,6 +122,10 @@ the other 20 show the existing placeholder until their stills arrive.
 
 - `sync()` (login / back online, already wired): upsert the delta, then enqueue every missing
   `idle` at high priority and every missing animation part at low priority.
+- Periodic re-sync: a session that stays connected syncs again 2 h (x 0.9–1.1) after its last
+  sync (connect, delete or this timer); skipped while offline (the reconnect syncs). The builtin
+  preload runs 3 s after the first sync and again after any later sync that changed rows, so a
+  builtin added or replaced on the server is preloaded too.
 - Download queue: a few at a time (start at 3), runs off the animation hot path, retries with
   backoff on network errors, pauses while offline. `need(key)` (a pill or the picker shows the
   react) moves that react's parts to the front.
@@ -172,7 +176,7 @@ sequenceDiagram
     participant M as Core /media
     participant PG as Postgres
 
-    Note over C: login or reconnect
+    Note over C: login, reconnect, or 2 h after the last sync
     C->>LS: load(): stored reacts + cursor
     C-->>UI: onReady(rows), draw what is stored
     C->>R: GET /reacts?since_rev=&keys=

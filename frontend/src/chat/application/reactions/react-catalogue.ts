@@ -76,6 +76,8 @@ export interface ReactCatalogueDeps {
   random?: () => number;
   /** How long after the session's first sync the builtins' stills and hovers are preloaded (default PRELOAD_DELAY_MS). */
   preloadDelayMs?: number;
+  /** How long after the last sync the catalogue syncs again on its own (default CATALOGUE_REFRESH_MS). */
+  refreshMs?: number;
 }
 
 /** Failed lookups of one key (network, 5xx, timeout; a 404 is an answer) before it cools down for LOOKUP_COOLDOWN_MS. */
@@ -92,6 +94,11 @@ const PREFETCH_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover
 const PRELOAD_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover'], ['center', 'around'], ['effect', 'activate']];
 /** The preload starts this long after the session's first sync, so it does not compete with the start (Telegram Web K waits 7.5 s). */
 export const PRELOAD_DELAY_MS = 3_000;
+/**
+ * A session that stays connected re-syncs this long (x 0.9 to 1.1) after its last sync, so a builtin added or replaced on the
+ * server reaches it without a reconnect. Every sync (connect, delete, this timer) starts the wait again; offline, it is skipped.
+ */
+export const CATALOGUE_REFRESH_MS = 2 * 60 * 60 * 1000;
 
 /** Saved parts are drawn at most this often: a burst of saves is one re-read now and one trailing re-read after this window. */
 const REFRESH_WINDOW_MS = 100;
@@ -101,7 +108,7 @@ export interface ReactCatalogue {
   load(): Promise<void>;
   /** Reads the stored catalogue again after someone else wrote it (an upload became ready); onReady hears it. */
   refresh(): Promise<void>;
-  /** Login / reconnect: the delta since the stored cursor (all of it while a stored row has no parts), stored; a bundled part is recorded, none is downloaded. */
+  /** Login / reconnect (and on its own CATALOGUE_REFRESH_MS after the last sync): the delta since the stored cursor (all of it while a stored row has no parts), stored; a bundled part is recorded, none is downloaded. */
   sync(): Promise<void>;
   /** A message uses `reactKey`: look it up when unknown and store it. Downloads nothing (the page asks for the parts it draws with `want`). */
   need(reactKey: string): void;
@@ -311,12 +318,13 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     return queued;
   }
 
-  // Once per session, PRELOAD_DELAY_MS after the first sync: every part of every builtin, low (PRELOAD_WAVES), so every animation is on
-  // the device before it is needed. What is already saved is skipped; a custom react is still downloaded when it is shown.
+  // PRELOAD_DELAY_MS after the first sync, and after each later sync that changed rows: every part of every builtin, low
+  // (PRELOAD_WAVES), so every animation is on the device before it is needed. What is already saved is skipped (after a later sync
+  // only the new or replaced builtins have parts left); a custom react is still downloaded when it is shown.
   let preloaded = false;
   let preloadTimer: ReturnType<typeof setTimeout> | null = null;
-  function schedulePreload(): void {
-    if (preloaded || stopped) return;
+  function schedulePreload(changed: boolean): void {
+    if ((preloaded && !changed) || preloadTimer !== null || stopped) return;
     preloaded = true;
     preloadTimer = setTimeout(() => {
       preloadTimer = null;
@@ -325,6 +333,70 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       const queued = queueWaves(keys, PRELOAD_WAVES);
       emit('debug', 'react.prefetch', { reason: 'preload', keys: keys.length, queued });
     }, deps.preloadDelayMs ?? PRELOAD_DELAY_MS);
+  }
+
+  // The next sync on its own, CATALOGUE_REFRESH_MS after the last one ended (armed by the first sync, not before).
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  function scheduleRefresh(): void {
+    if (refreshTimer !== null) clearTimeout(refreshTimer);
+    refreshTimer = null;
+    if (stopped) return;
+    const waitMs = Math.round((deps.refreshMs ?? CATALOGUE_REFRESH_MS) * (0.9 + 0.2 * random()));
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      if (stopped) return;
+      // Offline: the reconnect syncs anyway; wait one more period.
+      if (deps.parts && !deps.parts.online()) {
+        scheduleRefresh();
+        return;
+      }
+      void track(sync()).catch(() => undefined);
+    }, waitMs);
+  }
+
+  async function sync(): Promise<void> {
+    try {
+      await syncOnce();
+    } finally {
+      scheduleRefresh();
+    }
+  }
+
+  async function syncOnce(): Promise<void> {
+    const started = Date.now();
+    // Which step failed, for react.catalog_sync_failed: the stored rows, the cursor, GET /reacts or the store write.
+    let step: 'load' | 'cursor' | 'list' | 'store' = 'load';
+    let since: number | null = null;
+    let page: Awaited<ReturnType<typeof deps.api.list>>;
+    try {
+      await load();
+      step = 'cursor';
+      // A row stored before parts existed (a browser's older database) has none: ask for the whole catalogue again so it gets them.
+      since = list.some((r) => !r.deleted && Object.keys(r.parts).length === 0) ? 0 : await deps.store.reactsRev();
+      const others = list.filter((r) => r.ownerId !== null && r.ownerId !== deps.user).slice(0, MAX_SYNC_KEYS).map((r) => r.reactKey);
+      if (stopped) return;
+      step = 'list';
+      page = await deps.api.list(since, others);
+      if (stopped) return;
+      step = 'store';
+      await deps.store.upsertReacts(page.reacts.map(recordOf), page.rev);
+    } catch (err) {
+      if (stopped) return;
+      const e = err as { status?: unknown; kind?: unknown } | null;
+      emit('warn', 'react.catalog_sync_failed', {
+        since_rev: since, step, status: typeof e?.status === 'number' ? e.status : null, kind: typeof e?.kind === 'string' ? e.kind : null,
+        error: String(err).slice(0, 200), ms: Date.now() - started,
+      });
+      throw err;
+    }
+    notFound.clear();
+    await refresh();
+    for (const r of list) recordBundled(r);
+    const fields = { since_rev: since, rev: page.rev, reacts: page.reacts.length, ms: Date.now() - started };
+    if (page.reacts.length > 0) deps.log.info('react.catalog_synced', fields);
+    else deps.log.debug('react.catalog_synced', fields);
+    observe.emit('react.catalog_synced', fields);
+    schedulePreload(page.reacts.length > 0);
   }
 
   /** Looks an unknown react up by key and stores it. */
@@ -363,42 +435,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     load: () => track(load()),
     refresh: () => track(refresh()),
 
-    async sync() {
-      const started = Date.now();
-      // Which step failed, for react.catalog_sync_failed: the stored rows, the cursor, GET /reacts or the store write.
-      let step: 'load' | 'cursor' | 'list' | 'store' = 'load';
-      let since: number | null = null;
-      let page: Awaited<ReturnType<typeof deps.api.list>>;
-      try {
-        await load();
-        step = 'cursor';
-        // A row stored before parts existed (a browser's older database) has none: ask for the whole catalogue again so it gets them.
-        since = list.some((r) => !r.deleted && Object.keys(r.parts).length === 0) ? 0 : await deps.store.reactsRev();
-        const others = list.filter((r) => r.ownerId !== null && r.ownerId !== deps.user).slice(0, MAX_SYNC_KEYS).map((r) => r.reactKey);
-        if (stopped) return;
-        step = 'list';
-        page = await deps.api.list(since, others);
-        if (stopped) return;
-        step = 'store';
-        await deps.store.upsertReacts(page.reacts.map(recordOf), page.rev);
-      } catch (err) {
-        if (stopped) return;
-        const e = err as { status?: unknown; kind?: unknown } | null;
-        emit('warn', 'react.catalog_sync_failed', {
-          since_rev: since, step, status: typeof e?.status === 'number' ? e.status : null, kind: typeof e?.kind === 'string' ? e.kind : null,
-          error: String(err).slice(0, 200), ms: Date.now() - started,
-        });
-        throw err;
-      }
-      notFound.clear();
-      await refresh();
-      for (const r of list) recordBundled(r);
-      const fields = { since_rev: since, rev: page.rev, reacts: page.reacts.length, ms: Date.now() - started };
-      if (page.reacts.length > 0) deps.log.info('react.catalog_synced', fields);
-      else deps.log.debug('react.catalog_synced', fields);
-      observe.emit('react.catalog_synced', fields);
-      schedulePreload();
-    },
+    sync,
 
     need(reactKey) {
       void track(load().then(() => {
@@ -459,6 +496,8 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       stopped = true;
       if (preloadTimer !== null) clearTimeout(preloadTimer);
       preloadTimer = null;
+      if (refreshTimer !== null) clearTimeout(refreshTimer);
+      refreshTimer = null;
       if (windowTimer !== null) clearTimeout(windowTimer);
       windowTimer = null;
       trailing?.done();
