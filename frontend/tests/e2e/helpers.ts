@@ -29,6 +29,8 @@ export async function launchApp(
     ...(packaged && { executablePath }),
     args: [...(packaged ? [] : ['.']), `--user-data-dir=${userDataDir}`, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])],
     colorScheme: null,
+    // RECORD_VIDEO=<dir>: a .webm of every window, written when the app closes (off by default).
+    ...(process.env.RECORD_VIDEO && { recordVideo: { dir: process.env.RECORD_VIDEO, size: { width: 1280, height: 900 } } }),
     env: {
       ...(process.env as Record<string, string>),
       DESKFLOW_LOG_LEVEL: 'debug',

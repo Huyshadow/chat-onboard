@@ -404,6 +404,8 @@ export interface WebDevice {
   errors: string[];
   /** Every GET /api/reacts/log of this device: when it ended, the status, the chat and cursor it asked from, and the newest seq it got per message. */
   pulls: PullTrace[];
+  /** Desktop: the app's userData folder (its downloaded react parts are in `reacts/`). */
+  userDataDir?: string;
 }
 
 /** One log page a device asked for: `answered` is the newest seq per message among its rows (`rev` is that seq), `since` the cursor it asked from. */
@@ -413,7 +415,11 @@ export interface PullTrace { at: number; status: number; conv: number; since: nu
  * The rAF and long-task probes are installed from the first frame. */
 /** `init`: more init scripts for the device's page (the renderer bench's), installed with the probes, before the first load. */
 export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp, init?: (context: BrowserContext) => Promise<void>): Promise<WebDevice> {
-  const context = await web.browser.newContext({ viewport: { width: 1280, height: 900 } });
+  // RECORD_VIDEO=<dir>: a .webm of the device's page, written when its context closes (off by default).
+  const context = await web.browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    ...(process.env.RECORD_VIDEO && { recordVideo: { dir: process.env.RECORD_VIDEO, size: { width: 1280, height: 900 } } }),
+  });
   await installProbes(context);
   await init?.(context);
   await installPlayCounter(context);
@@ -450,9 +456,12 @@ export async function openWebDevice(web: LiveWeb, live: LiveEnv, user: string, t
  * side); its chat socket goes through the run's CS proxy, and CHAT_OBSERVE reaches it from this process's environment, so the board
  * gets the desktop's process CPU, GPU and memory. Its main process fetches the react log straight from the core (HELLO_OK.media),
  * not from the page: `pulls` stays empty there, and the specs only use it for their diagnostic traces. */
-export async function openLiveDevice(web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp, init?: (context: BrowserContext) => Promise<void>): Promise<WebDevice> {
+/** `opts.userDataDir` (desktop): start from this folder instead of a fresh one (a spec that puts files there first). */
+export async function openLiveDevice(
+  web: LiveWeb, live: LiveEnv, user: string, title: string | RegExp, init?: (context: BrowserContext) => Promise<void>, opts: { userDataDir?: string } = {},
+): Promise<WebDevice> {
   if (okrClient() === 'web') return openWebDevice(web, live, user, title, init);
-  const { app, page } = await launchApp({ live: { chatServer: web.chatServer, authUrl: live.authUrl } });
+  const { app, page, userDataDir } = await launchApp({ live: { chatServer: web.chatServer, authUrl: live.authUrl }, ...(opts.userDataDir && { userDataDir: opts.userDataDir }) });
   web.apps.push(app);
   // The probes and the play counter are init scripts: the first window has already loaded, so they run from the reload on.
   const context = app.context();
@@ -468,7 +477,7 @@ export async function openLiveDevice(web: LiveWeb, live: LiveEnv, user: string, 
   await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
   const rail = typeof title === 'string' ? new RegExp(`^${title}\\b`) : title;
   await page.getByRole('button', { name: rail }).click({ timeout: 30_000 });
-  return { user, context, page, errors, pulls: [] };
+  return { user, context, page, errors, pulls: [], userDataDir };
 }
 
 /** The performance.now() of the page: the clock of the probes' frames and long tasks. */

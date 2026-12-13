@@ -8,7 +8,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readRunEvents } from '../../helpers/reaction/pull-trace';
 import {
   LIVE_SKIP, WireDevice, accountName, addUsers, createGroup, liveEnv, login, messageWith, okrClient, openBar, openLiveDevice, pause, readPlays,
-  runId, startCsProxy, startLiveWeb, barItem, chipOf, type CsProxy, type LiveWeb, type WebDevice,
+  runId, startCsProxy, startLiveWeb, barItem, chipOf, statusOf, type CsProxy, type LiveWeb, type WebDevice,
 } from './live';
 
 // React asset sync, on the real stack (real Go core + CS + Postgres + media store from `scripts/test-live.sh ui`, real web bridge or the
@@ -22,6 +22,13 @@ import {
 //      held at the proxy) shows the still (no wait, nothing plays); once the queue is settled a tap animates.
 //   3. `fire`'s `center` changes on the server: only that one file is fetched.
 //   4. `fire` is retired: gone from the picker, still drawn on an old message in a fresh profile.
+//   5. (diagram 2) the catalogue and every lookup answer 503: a key on screen is looked up 5 times, then not again (5 min cooldown).
+//   6. (diagram 3) a 503 with Retry-After pauses every download that long; a 404 and bad bytes are asked once (blocked until a new rev);
+//      a 500 is tried 5 times, then the part cools down.
+//   7. (diagram 4) a saved part's file goes (web: evicted from Cache Storage; desktop: deleted): it is downloaded again.
+//   8. (diagram 5) sign-out while a part's GET is held at the proxy: the request is aborted and nothing is saved.
+//   9. (diagram 6, desktop) the app starts on a userData folder holding an unknown part file and a temp file: both are deleted.
+//   Diagrams 1 and 7 (download on demand, panel prefetch) are scenario 2.
 //
 // The key events are asserted in the observe NDJSON (react.catalog_synced, react.part_saved, react.part_bundled; react.part_rejected must not appear).
 // Run: bash scripts/test-live.sh ui tests/e2e/reaction/live-asset-sync.spec.ts   (OKR_CLIENT=desktop for the desktop app; the spec starts its own
@@ -33,15 +40,22 @@ const MANIFEST = path.resolve('.run/react-manifest/manifest.json');
 const BUNDLED = path.resolve('src/renderer/assets/reactions/bundled.json');
 const BAR = ['Like', 'Heart', 'Haha', 'Wow', 'Sad', 'Angry'];
 
+/** `at`: when the request reached the proxy (not when it was answered). */
 interface Req { at: number; method: string; path: string; status: number }
 interface CorePart { media_id: string; sha256: string; bytes: number }
 interface CoreReact { react_key: string; rev: number; deleted: boolean; parts: Record<string, CorePart> }
 type Ev = Record<string, unknown>;
 
+/** A request the proxy answers itself (`times` left): a status with headers (a 503 with Retry-After, a 404), or the real body with one byte changed. */
+interface Rule { match: (route: string) => boolean; times: number; status?: number; headers?: Record<string, string>; corrupt?: boolean }
+
 /** A forwarding HTTP proxy in front of the real core: it records every request, can refuse the react catalogue and media (the connection is
- * destroyed, as with the server's HTTP down) and can hold the answer of chosen media ids until released (a slow download). */
+ * destroyed, as with the server's HTTP down), can hold the answer of chosen media ids until released (a slow download), can answer chosen
+ * requests itself (`answer`, `corrupt`) and records the requests the client gave up on before an answer (`aborted`). */
 class CoreProxy {
   readonly requests: Req[] = [];
+  readonly aborted: { at: number; path: string }[] = [];
+  private readonly rules: Rule[] = [];
   blocked = false;
   private readonly held = new Map<string, { pending: (() => void)[]; releasedAt?: number }>();
   private server!: http.Server;
@@ -51,14 +65,42 @@ class CoreProxy {
     const proxy = new CoreProxy();
     const target = new URL(core);
     proxy.server = http.createServer((req, res) => {
+      const got = Date.now();
       const p = req.url ?? '/';
       const route = p.split('?')[0]!;
       const refused = /^\/reacts(\/(?!log\b)[^/]+)?$/.test(route) || route.startsWith('/media/');
       if (proxy.blocked && refused) { req.socket.destroy(); return; }
+      res.on('close', () => { if (refused && !res.writableFinished) proxy.aborted.push({ at: Date.now(), path: p }); });
       const mediaId = route.startsWith('/media/') ? route.slice('/media/'.length) : null;
+      const rule = proxy.rules.find((r) => r.times > 0 && r.match(route));
+      if (rule) rule.times -= 1;
+      if (rule?.status !== undefined) {
+        proxy.requests.push({ at: got, method: req.method ?? 'GET', path: p, status: rule.status });
+        req.resume();
+        res.writeHead(rule.status, rule.headers ?? {}).end();
+        return;
+      }
+      if (rule?.corrupt) {
+        // The plain body (no gzip), one byte changed: the client's sha256 check must refuse it.
+        const headers = { ...req.headers };
+        delete headers['accept-encoding'];
+        const up = http.request({ host: target.hostname, port: target.port, path: p, method: req.method, headers }, (ur) => {
+          const chunks: Buffer[] = [];
+          ur.on('data', (c: Buffer) => chunks.push(c));
+          ur.on('end', () => {
+            const body = Buffer.concat(chunks);
+            if (body.length > 0) body[body.length - 1] = body[body.length - 1]! ^ 0xff;
+            proxy.requests.push({ at: got, method: req.method ?? 'GET', path: p, status: ur.statusCode ?? 0 });
+            res.writeHead(ur.statusCode ?? 502, { ...ur.headers, 'content-length': String(body.length) }).end(body);
+          });
+        });
+        up.on('error', () => res.destroy());
+        req.pipe(up);
+        return;
+      }
       const forward = () => {
         const up = http.request({ host: target.hostname, port: target.port, path: p, method: req.method, headers: req.headers }, (ur) => {
-          if (refused) proxy.requests.push({ at: Date.now(), method: req.method ?? 'GET', path: p, status: ur.statusCode ?? 0 });
+          if (refused) proxy.requests.push({ at: got, method: req.method ?? 'GET', path: p, status: ur.statusCode ?? 0 });
           res.writeHead(ur.statusCode ?? 502, ur.headers);
           ur.pipe(res);
         });
@@ -89,10 +131,27 @@ class CoreProxy {
     return h.releasedAt;
   }
   releasedAt(mediaId: string): number | undefined { return this.held.get(mediaId)?.releasedAt; }
+  /** Requests for `mediaId` waiting in a hold. */
+  waiting(mediaId: string): number { return this.held.get(mediaId)?.pending.length ?? 0; }
 
-  /** GET /media/<id> requests since `since` (ms), each answered 200. */
+  /** Answers the next `times` requests whose route matches with `status` (and `headers`) instead of the core. */
+  answer(match: RegExp | string, status: number, opts: { times?: number; headers?: Record<string, string> } = {}): void {
+    this.rules.push({ match: (r) => (typeof match === 'string' ? r === match : match.test(r)), times: opts.times ?? Infinity, status, ...(opts.headers && { headers: opts.headers }) });
+  }
+  /** Changes one byte of the next `times` answers to GET /media/<id>. */
+  corrupt(mediaId: string, times = 1): void {
+    this.rules.push({ match: (r) => r === `/media/${mediaId}`, times, corrupt: true });
+  }
+  /** Drops every `answer` / `corrupt` rule. */
+  clearRules(): void { this.rules.splice(0); }
+
+  /** GET /media/<id> requests since `since` (ms) the core answered 200 (or the proxy did, for a corrupted one). */
   mediaIds(since = 0): string[] {
-    return this.requests.filter((r) => r.at >= since && r.path.startsWith('/media/')).map((r) => r.path.slice('/media/'.length));
+    return this.requests.filter((r) => r.at >= since && r.path.startsWith('/media/') && r.status === 200).map((r) => r.path.slice('/media/'.length));
+  }
+  /** Every request to `route` since `since`, whatever the answer. */
+  tries(route: string, since = 0): Req[] {
+    return this.requests.filter((r) => r.at >= since && r.path.split('?')[0] === route);
   }
   close(): Promise<void> { this.server.closeAllConnections(); return new Promise((resolve) => this.server.close(() => resolve())); }
 }
@@ -109,18 +168,33 @@ async function coreCatalogue(user: string, keys: string[] = []): Promise<CoreRea
 const bundled = (): Record<string, Record<string, string>> => JSON.parse(fs.readFileSync(BUNDLED, 'utf8')) as Record<string, Record<string, string>>;
 
 /** The parts of `reacts` that a device with this build must download: every part the build does not hold with the same sha256. */
-function expectedDownloads(reacts: CoreReact[]): { fetch: Set<string>; total: number; bundledParts: number } {
+/** The parts opening the full panel prefetches (diagram 7): every still, hover and tap pair. A long press's `effect` / `activate` are on demand. */
+const PREFETCHED = new Set(['idle', 'hover', 'center', 'around']);
+
+/**
+ * What a device that opened the panel ends up with: every bundled part is counted (at sync, no GET), every prefetched part the build does
+ * not hold is fetched, and no long-press part is fetched (`onDemand`: their media ids).
+ */
+function expectedDownloads(reacts: CoreReact[]): { fetch: Set<string>; total: number; bundledParts: number; onDemand: Set<string> } {
   const b = bundled();
   const fetchIds = new Set<string>();
+  const onDemand = new Set<string>();
   let total = 0, bundledParts = 0;
   for (const r of reacts) {
     if (r.deleted) continue;
     for (const [name, p] of Object.entries(r.parts)) {
-      total += 1;
-      if (b[r.react_key]?.[name] === p.sha256) bundledParts += 1; else fetchIds.add(p.media_id);
+      if (b[r.react_key]?.[name] === p.sha256) {
+        bundledParts += 1;
+        total += 1;
+      } else if (PREFETCHED.has(name)) {
+        fetchIds.add(p.media_id);
+        total += 1;
+      } else {
+        onDemand.add(p.media_id);
+      }
     }
   }
-  return { fetch: fetchIds, total, bundledParts };
+  return { fetch: fetchIds, total, bundledParts, onDemand };
 }
 
 // ---- the real loader and database ----
@@ -338,7 +412,8 @@ test.describe('live: react asset sync', () => {
     }, { message: 'the queue settles', timeout: 150_000, intervals: [500] }).toBeGreaterThanOrEqual(want.total);
     const events = eventsOf(obs, FLOW, since);
     const gets = core.mediaIds(mediaSince);
-    expect(new Set(gets), 'GET /media asked for exactly the parts the build does not hold').toEqual(want.fetch);
+    expect(new Set(gets), 'GET /media asked for exactly the prefetched parts the build does not hold').toEqual(want.fetch);
+    expect(gets.filter((id) => want.onDemand.has(id)), 'no long-press part (effect / activate) is fetched before a long press').toEqual([]);
     expect(gets.length, 'no part is fetched twice').toBe(new Set(gets).size);
     expect(count(events, 'react.part_bundled'), 'the bundled bar parts are counted, not fetched').toBe(want.bundledParts);
     expect(count(events, 'react.catalog_synced')).toBeGreaterThanOrEqual(1);
@@ -349,11 +424,11 @@ test.describe('live: react asset sync', () => {
     const menu2 = await openPanel(dev.page, msg);
     await menu2.getByRole('menuitem', { name: 'Fire', exact: true }).click();
     await expect.poll(async () => (await readPlays(dev.page)).tap, { message: 'a tap on fire animates once settled', timeout: 5_000 }).toBeGreaterThan(before);
-    console.log(`[asset-sync ${okrClient()}] S2 ok: stills ${stillsAfter} ms after online (every one of ${cat.filter((r) => !r.deleted).length} reacts), still at ${stillAt} ms after the tap; GET /media ${gets.length} (expected ${want.fetch.size}), bundled parts ${want.bundledParts}, total parts ${want.total}; events ${JSON.stringify(Object.fromEntries(FLOW.map((n) => [n, count(events, n)])))}`);
+    console.log(`[asset-sync ${okrClient()}] S2 ok: stills ${stillsAfter} ms after online (every one of ${cat.filter((r) => !r.deleted).length} reacts), still at ${stillAt} ms after the tap; GET /media ${gets.length} (expected ${want.fetch.size}), bundled parts ${want.bundledParts}, total parts ${want.total}, long-press parts left on demand ${want.onDemand.size}; events ${JSON.stringify(Object.fromEntries(FLOW.map((n) => [n, count(events, n)])))}`);
     await dev.page.keyboard.press('Escape');
   });
 
-  test('3. fire/center changes on the server: only that file is fetched', async () => {
+  test('3. fire/center changes on the server: the sync fetches nothing, the panel fetches only that file', async () => {
     const dev = device!;
     const before = await coreCatalogue(me, ['fire']);
     const v2Id = randomUUID();
@@ -366,22 +441,30 @@ test.describe('live: react asset sync', () => {
     expect(fire.rev, 'the catalogue rev moved').toBeGreaterThan(before.find((r) => r.react_key === 'fire')!.rev);
     const centre = fire.parts.center!.media_id;
     expect(centre).not.toBe(before.find((r) => r.react_key === 'fire')!.parts.center!.media_id);
-    // The device syncs again when it is back online.
+    // The device syncs again when it is back online. On demand: the sync stores the new rev and fetches nothing; the pill's still
+    // (same bytes) comes back from the file already on the device.
     cs.drop();
     await expect(dev.page.getByTestId(okrClient() === 'desktop' ? 'chat-status' : 'web-status')).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+    await expect.poll(() => count(eventsOf(obs, ['react.catalog_synced', 'react.catalog_sync_failed'], since), 'react.catalog_synced'), { message: 'the device syncs the new rev', timeout: 30_000 }).toBeGreaterThanOrEqual(1)
+      .catch((err: unknown) => {
+        // What the device asked and what came back, to tell a sync never sent from one that failed.
+        console.log(`[asset-sync ${okrClient()}] S3 reconnect: /reacts requests ${JSON.stringify(core.requests.filter((r) => r.at >= since && r.path.startsWith('/reacts')))}; sync failures ${JSON.stringify(eventsOf(obs, ['react.catalog_sync_failed'], since))}`);
+        throw err;
+      });
+    await pause(3_000);
+    expect(core.mediaIds(since), 'the sync fetches nothing').toEqual([]);
+    // Opening the panel prefetches its parts: only the changed center is not on the device.
+    const msg = messageWith(dev.page, bodies.m2);
+    const menu = await openPanel(dev.page, msg);
     await expect.poll(() => core.mediaIds(since), { message: 'the changed center is fetched', timeout: 30_000 }).toContain(centre);
-    await expect.poll(() => count(eventsOf(obs, ['react.part_saved'], since), 'react.part_saved'), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
     await pause(3_000);
     expect(core.mediaIds(since), 'only fire/center is fetched').toEqual([centre]);
     const events = eventsOf(obs, FLOW, since);
     const saved = events.filter((e) => e.event === 'react.part_saved');
     expect(saved.filter((e) => e.skipped_get !== true).map((e) => `${e.key}/${e.part}`)).toEqual(['fire/center']);
-    expect(events.some((e) => e.event === 'react.catalog_synced' && e.queued === 1), 'the sync queued the one changed part').toBe(true);
     expect(count(events, 'react.part_rejected')).toBe(0);
-    // The new center plays.
-    const msg = messageWith(dev.page, bodies.m2);
+    // The new center plays (the clip, not the fallback burst).
     const playsBefore = (await readPlays(dev.page)).tap;
-    const menu = await openPanel(dev.page, msg);
     await menu.getByRole('menuitem', { name: 'Fire', exact: true }).click();
     await expect.poll(async () => (await readPlays(dev.page)).tap, { timeout: 5_000 }).toBeGreaterThan(playsBefore);
     console.log(`[asset-sync ${okrClient()}] S3 ok: GET /media ${core.mediaIds(since).length} (fire/center only), saved events ${JSON.stringify(saved.map((e) => `${e.key}/${e.part}${e.skipped_get ? ' (known)' : ''}`))}; loader: ${log.split('\n').find((l) => l.includes('react.parts_loaded'))?.slice(0, 200)}`);
@@ -416,5 +499,188 @@ test.describe('live: react asset sync', () => {
     expect(count(events, 'react.part_rejected')).toBe(0);
     console.log(`[asset-sync ${okrClient()}] S4 ok: fire out of the picker, drawn on the old message in a fresh profile; GET /media in the fresh profile ${core.mediaIds(since).length}`);
     await fresh.context.close().catch(() => undefined);
+  });
+
+  /** Live reacts the build does not bundle (not `fire`, which scenario 4 retired), by key: their parts are downloaded, so a scenario can fail them. */
+  async function spareReacts(n: number): Promise<CoreReact[]> {
+    const b = bundled();
+    const cat = await coreCatalogue(me);
+    const spare = cat.filter((r) => !r.deleted && r.react_key !== 'fire' && !b[r.react_key] && r.parts.idle && r.parts.hover && r.parts.center)
+      .sort((x, y) => x.react_key.localeCompare(y.react_key));
+    expect(spare.length, `${n} reacts the build does not bundle`).toBeGreaterThanOrEqual(n);
+    return spare.slice(0, n);
+  }
+  const reopen = async (page: Page, msg: Locator): Promise<Locator> => {
+    await page.keyboard.press('Escape');
+    await pause(400);
+    return openPanel(page, msg);
+  };
+
+  test('5. a key the device cannot look up: 5 tries, then no request during the cooldown (diagram 2)', async () => {
+    core.clearRules();
+    // The catalogue page and every by-key lookup answer 503: the fresh device knows no react, every key the panel shows is looked up.
+    core.answer('/reacts', 503);
+    core.answer(/^\/reacts\/(?!log$)[^/]+$/, 503);
+    const since = Date.now();
+    const dev = await openLiveDevice(web, live!, me, title);
+    try {
+      const msg = messageWith(dev.page, bodies.m1);
+      await expect(msg).toHaveCount(1, { timeout: 30_000 });
+      let menu = await openPanel(dev.page, msg);
+      const b = bundled();
+      const key = (await readPicker(menu)).map((r) => r.key).find((k) => k !== 'fire' && !b[k])!;
+      expect(key, 'a panel react the build does not bundle').toBeDefined();
+      const route = `/reacts/${key}`;
+      // Each opening of the panel asks about every key it shows (its prefetch).
+      for (let i = 0; i < 15 && core.tries(route, since).length < 5; i++) menu = await reopen(dev.page, msg);
+      await expect.poll(() => core.tries(route, since).length, { message: '5 lookups of the key', timeout: 10_000 }).toBe(5);
+      await expect.poll(() => eventsOf(obs, ['react.lookup_cooldown'], since).filter((e) => e.key === key).length, { message: 'react.lookup_cooldown', timeout: 10_000 }).toBe(1);
+      for (let i = 0; i < 4; i++) menu = await reopen(dev.page, msg);
+      await pause(1_000);
+      expect(core.tries(route, since).length, 'no lookup during the cooldown').toBe(5);
+      expect(eventsOf(obs, ['react.catalog_sync_failed'], since).length, 'the failed catalogue sync is reported').toBeGreaterThanOrEqual(1);
+      console.log(`[asset-sync ${okrClient()}] S5 ok: ${route} tried ${core.tries(route, since).length} times, then cooled down (4 more openings sent nothing)`);
+    } finally {
+      core.clearRules();
+      await dev.context.close().catch(() => undefined);
+    }
+  });
+
+  test('6. download failures: Retry-After pauses the queue, a 404 and bad bytes are asked once, a 500 gives up after 5 tries (diagram 3)', async () => {
+    core.clearRules();
+    const [busy, gone, bad, flaky] = await spareReacts(4);
+    const ids = { busy: busy!.parts.idle!.media_id, gone: gone!.parts.idle!.media_id, bad: bad!.parts.hover!.media_id, flaky: flaky!.parts.center!.media_id };
+    core.answer(`/media/${ids.busy}`, 503, { times: 1, headers: { 'Retry-After': '3' } });
+    core.answer(`/media/${ids.gone}`, 404);
+    core.corrupt(ids.bad);
+    core.answer(`/media/${ids.flaky}`, 500);
+    const since = Date.now();
+    const dev = await openLiveDevice(web, live!, me, title);
+    try {
+      const msg = messageWith(dev.page, bodies.m1);
+      await expect(msg).toHaveCount(1, { timeout: 30_000 });
+      let menu = await openPanel(dev.page, msg);
+
+      // Retry-After: the whole queue waits 3 s (+ up to 20 %), and the 503 used no try.
+      await expect.poll(() => eventsOf(obs, ['react.queue_backoff'], since).length, { message: 'react.queue_backoff', timeout: 30_000 }).toBe(1);
+      const backoff = eventsOf(obs, ['react.queue_backoff'], since)[0]!;
+      expect(backoff).toMatchObject({ status: 503, media_id: ids.busy });
+      expect(Number(backoff.wait_ms)).toBeGreaterThanOrEqual(3_000);
+      expect(Number(backoff.wait_ms)).toBeLessThanOrEqual(3_600);
+      const at503 = core.tries(`/media/${ids.busy}`, since)[0]!.at;
+      await expect.poll(() => core.tries(`/media/${ids.busy}`, since).length, { message: 'the 503 part is asked again after the pause', timeout: 30_000 }).toBe(2);
+      const during = core.requests.filter((r) => r.path.startsWith('/media/') && r.at > at503 + 500 && r.at < at503 + 2_900);
+      expect(during, 'no download starts during the Retry-After pause').toEqual([]);
+
+      // A 404 and bad bytes: one request each, never again for this rev.
+      await expect.poll(() => core.tries(`/media/${ids.gone}`, since).length, { message: 'the 404 part is asked', timeout: 60_000 }).toBe(1);
+      await expect.poll(() => eventsOf(obs, ['react.part_rejected'], since).filter((e) => e.key === bad!.react_key && e.part === 'hover' && e.reason === 'sha256').length,
+        { message: 'react.part_rejected (sha256)', timeout: 60_000 }).toBe(1);
+      // A 500: 5 tries (waits of a random share of 1, 2, 4, 8 s), then a cooldown.
+      await expect.poll(() => core.tries(`/media/${ids.flaky}`, since).length, { message: '5 tries of the 500 part', timeout: 90_000, intervals: [1_000] }).toBe(5);
+      await expect.poll(() => eventsOf(obs, ['react.part_failed'], since).filter((e) => e.media_id === ids.flaky && e.gave_up === true).length,
+        { message: 'react.part_failed gave_up', timeout: 10_000 }).toBe(1);
+
+      // Asked for again (the panel reopened twice): nothing is sent for the three.
+      menu = await reopen(dev.page, msg);
+      menu = await reopen(dev.page, msg);
+      await pause(3_000);
+      expect(core.tries(`/media/${ids.gone}`, since).length, '404: blocked').toBe(1);
+      expect(core.tries(`/media/${ids.bad}`, since).length, 'bad bytes: blocked').toBe(1);
+      expect(core.tries(`/media/${ids.flaky}`, since).length, '500 x5: cooling down').toBe(5);
+      const skipped = eventsOf(obs, ['react.part_skipped'], since).map((e) => String(e.why));
+      expect(skipped, 'the queue says why it sent nothing').toEqual(expect.arrayContaining(['blocked', 'cooldown']));
+      void menu;
+      console.log(`[asset-sync ${okrClient()}] S6 ok: Retry-After ${String(backoff.wait_ms)} ms (no download in it), 404 x${core.tries(`/media/${ids.gone}`, since).length}, bad bytes x${core.tries(`/media/${ids.bad}`, since).length}, 500 x${core.tries(`/media/${ids.flaky}`, since).length} then cooldown; skipped ${JSON.stringify([...new Set(skipped)])}`);
+    } finally {
+      core.clearRules();
+      await dev.context.close().catch(() => undefined);
+    }
+  });
+
+  test('7. a saved part whose file is gone is downloaded again (diagram 4)', async () => {
+    core.clearRules();
+    const [react] = await spareReacts(1);
+    const part = react!.parts.idle!;
+    let since = Date.now();
+    const dev = await openLiveDevice(web, live!, me, title);
+    try {
+      let msg = messageWith(dev.page, bodies.m1);
+      await expect(msg).toHaveCount(1, { timeout: 30_000 });
+      await openPanel(dev.page, msg);
+      await expect.poll(() => eventsOf(obs, ['react.part_saved'], since).filter((e) => e.key === react!.react_key && e.part === 'idle').length,
+        { message: 'the still is saved', timeout: 30_000 }).toBe(1);
+      await dev.page.keyboard.press('Escape');
+      // The file goes: web, the browser evicts it from Cache Storage; desktop, it is deleted from userData/reacts.
+      if (okrClient() === 'web') {
+        await dev.page.evaluate(async (sha) => { await (await caches.open('chat-react-parts')).delete(`/react-parts/${sha}`); }, part.sha256);
+      } else {
+        fs.rmSync(path.join(dev.userDataDir!, 'reacts', part.sha256));
+      }
+      since = Date.now();
+      await dev.page.reload();
+      await expect(statusOf(dev.page)).toHaveAttribute('data-state', 'online', { timeout: 30_000 });
+      await dev.page.getByRole('button', { name: new RegExp(`^${title}\\b`) }).click({ timeout: 30_000 });
+      msg = messageWith(dev.page, bodies.m1);
+      await expect(msg).toHaveCount(1, { timeout: 30_000 });
+      const menu = await openPanel(dev.page, msg);
+      await expect.poll(() => core.mediaIds(since).filter((id) => id === part.media_id).length, { message: 'the still is downloaded again', timeout: 30_000 }).toBe(1);
+      await expect.poll(() => eventsOf(obs, ['react.part_file_gone'], since).filter((e) => e.key === react!.react_key && e.part === 'idle').length,
+        { message: 'react.part_file_gone', timeout: 15_000 }).toBe(1);
+      await expect.poll(async () => (await readPicker(menu)).find((r) => r.key === react!.react_key)?.still, { message: 'and it draws', timeout: 15_000 }).toBe(true);
+      console.log(`[asset-sync ${okrClient()}] S7 ok: ${react!.react_key}/idle removed (${okrClient() === 'web' ? 'Cache Storage' : 'userData/reacts'}), downloaded again and drawn`);
+    } finally {
+      await dev.context.close().catch(() => undefined);
+    }
+  });
+
+  test('8. sign-out during a download aborts it and saves nothing (diagram 5)', async () => {
+    core.clearRules();
+    const [react] = await spareReacts(1);
+    const held = react!.parts.hover!.media_id;
+    core.hold(held);
+    const dev = await openLiveDevice(web, live!, me, title);
+    try {
+      const msg = messageWith(dev.page, bodies.m1);
+      await expect(msg).toHaveCount(1, { timeout: 30_000 });
+      await openPanel(dev.page, msg);
+      await expect.poll(() => core.waiting(held), { message: 'the hover GET is held at the proxy', timeout: 30_000 }).toBe(1);
+      const out = Date.now();
+      await dev.page.getByRole('button', { name: 'Sign out' }).click();
+      await expect(dev.page.getByLabel('Account name')).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => core.aborted.some((a) => a.at >= out && a.path === `/media/${held}`), { message: 'the held GET is aborted', timeout: 10_000 }).toBe(true);
+      core.release(held);
+      await pause(2_000);
+      expect(eventsOf(obs, ['react.part_saved'], out).filter((e) => e.media_id === held), 'nothing saved after sign-out').toEqual([]);
+      console.log(`[asset-sync ${okrClient()}] S8 ok: sign-out aborted the held ${react!.react_key}/hover GET; nothing saved`);
+    } finally {
+      core.release(held);
+      await dev.context.close().catch(() => undefined);
+    }
+  });
+
+  test('9. desktop start deletes part files no stored react names, and leftover temp files (diagram 6)', async () => {
+    test.skip(okrClient() !== 'desktop', 'web keeps parts in Cache Storage and does no cleanup');
+    core.clearRules();
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'df-ud-clean-'));
+    const dir = path.join(userDataDir, 'reacts');
+    fs.mkdirSync(dir, { recursive: true });
+    const orphan = createHash('sha256').update(randomUUID()).digest('hex');
+    const temp = `${orphan}.${randomUUID()}.tmp`;
+    fs.writeFileSync(path.join(dir, orphan), 'an old part');
+    fs.writeFileSync(path.join(dir, temp), 'half a save');
+    const since = Date.now();
+    const dev = await openLiveDevice(web, live!, me, title, undefined, { userDataDir });
+    try {
+      await expect.poll(() => eventsOf(obs, ['react.parts_cleaned'], since).length, { message: 'react.parts_cleaned', timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+      const cleaned = eventsOf(obs, ['react.parts_cleaned'], since)[0]!;
+      expect(cleaned.temps).toBe(1);
+      expect(Number(cleaned.removed)).toBeGreaterThanOrEqual(1);
+      expect(fs.existsSync(path.join(dir, orphan)), 'the unknown part file is deleted').toBe(false);
+      expect(fs.existsSync(path.join(dir, temp)), 'the temp file is deleted').toBe(false);
+      console.log(`[asset-sync ${okrClient()}] S9 ok: cleanup removed ${String(cleaned.removed)} part file(s) and ${String(cleaned.temps)} temp file(s)`);
+    } finally {
+      await dev.context.close().catch(() => undefined);
+    }
   });
 });
