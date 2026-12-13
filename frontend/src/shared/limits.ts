@@ -90,6 +90,8 @@ export const MAX_REACT_APPLIED = 5_000;
 export const PENDING_REACT_TTL_MS = 86_400_000;
 /** Holding a react choice this long sends one tap with the big play (spec 5.5, 6.6 A1 → A2 + A3). */
 export const REACT_LONG_PRESS_MS = 400;
+/** A press held this long may become a long press: its effect and activate are asked for now, so the rest of the hold covers their download (a quick tap asks for nothing). */
+export const REACT_LONG_PRESS_WANT_MS = 150;
 
 /** v1/5: one custom react file (the user decided 10 MB on 26 Nov); SRC/backend proto.MaxReactBytes. */
 /** v1/5: an SVG or Lottie react's client-rendered still (Ruling R4); SRC/backend proto.MaxReactStillBytes. */

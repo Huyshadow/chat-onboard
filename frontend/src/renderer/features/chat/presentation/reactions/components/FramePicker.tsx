@@ -1,6 +1,6 @@
 import { type CSSProperties, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
-import { REACT_LONG_PRESS_MS } from '@shared/limits';
+import { REACT_LONG_PRESS_MS, REACT_LONG_PRESS_WANT_MS } from '@shared/limits';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { labelOf } from './react-totals';
@@ -172,9 +172,13 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   const trigger = useRef<HTMLButtonElement>(null);
   const press = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A press held REACT_LONG_PRESS_WANT_MS asks for the long press's parts; released before that (a tap), it asks for nothing.
+  const pressWant = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPress = () => {
     if (press.current !== null) clearTimeout(press.current);
     press.current = null;
+    if (pressWant.current !== null) clearTimeout(pressWant.current);
+    pressWant.current = null;
     setHolding(null);
   };
   const cancelClosing = () => {
@@ -250,8 +254,8 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   // panel is still open (the preload after sign-in or the panel's prefetch), so a first opening animates every react it can.
   const stored = useContext(FrameCatalogue);
   const hasHover = (key: string) => stored?.find((r) => r.key === key)?.parts?.hover !== undefined;
-  // A press may become a long press: its effect and activate are asked for at once, so the 400 ms hold covers their download. The long
-  // press reads the catalogue as it is when it fires (react.long_press says whether the effect made it).
+  // A press held REACT_LONG_PRESS_WANT_MS may become a long press: its effect and activate are asked for at once, so the rest of the hold
+  // covers their download. The long press reads the catalogue as it is when it fires (react.long_press says whether the effect made it).
   const probe = usePageProbe();
   const storedNow = useRef(stored);
   storedNow.current = stored;
@@ -351,7 +355,10 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                 onPointerDown={() => {
                   cancelPress();
                   setHolding(r.id);
-                  wantLongPress(r.key);
+                  pressWant.current = setTimeout(() => {
+                    pressWant.current = null;
+                    wantLongPress(r.key);
+                  }, REACT_LONG_PRESS_WANT_MS);
                   press.current = setTimeout(() => {
                     press.current = null;
                     setHolding(null);

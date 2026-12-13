@@ -534,7 +534,8 @@ describe('sender plays: hover once, click small, long press big', () => {
     expect(smallOnPill()[0]!.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('press-down asks for a long press\'s effect and activate when the device lacks them (the 400 ms hold covers the download); not when it has them', () => {
+  it('a press held 150 ms asks for a long press\'s effect and activate when the device lacks them; a quick tap and a react that has them ask nothing', () => {
+    vi.useFakeTimers();
     const SHA = 'cd'.repeat(32);
     const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
     const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
@@ -542,12 +543,22 @@ describe('sender plays: hover once, click small, long press big', () => {
     const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, want };
     const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
-    fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'Whale' }));
+    const whaleItem = () => screen.getByRole('menuitem', { name: 'Whale' });
+    // A quick tap (released before 150 ms): nothing is asked.
+    fireEvent.pointerDown(whaleItem());
+    advance(149);
+    fireEvent.pointerUp(whaleItem());
+    advance(500);
+    expect(want).not.toHaveBeenCalled();
+    // Held 150 ms: it may become a long press, its two parts are asked for at once.
+    fireEvent.pointerDown(whaleItem());
+    advance(150);
     expect(want.mock.calls).toEqual([['whale', 'effect'], ['whale', 'activate']]);
-    fireEvent.pointerUp(screen.getByRole('menuitem', { name: 'Whale' }));
+    fireEvent.pointerUp(whaleItem());
     want.mockClear();
     view.rerender([row({ idle: `r/${SHA}`, effect: `r/${SHA}`, activate: `r/${SHA}` })]);
-    fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'Whale' }));
+    fireEvent.pointerDown(whaleItem());
+    advance(150);
     expect(want).not.toHaveBeenCalled();
   });
 
