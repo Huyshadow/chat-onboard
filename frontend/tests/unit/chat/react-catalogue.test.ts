@@ -730,9 +730,8 @@ describe('react catalogue', () => {
     it('a part saved while the saved rows are not re-read yet is not queued again (no second save)', async () => {
       // The second save of a refresh window waits for the window's end to re-read the rows; a prefetch (or the preload) in that gap
       // must still see the part as saved.
-      let t!: ReturnType<typeof setup>;
       let asked = false;
-      t = setup({ concurrency: 1, onEvent: (event, f) => {
+      const t: ReturnType<typeof setup> = setup({ concurrency: 1, onEvent: (event, f) => {
         if (event !== 'react.part_saved' || f.key !== 'b' || asked) return;
         asked = true;
         setTimeout(() => t.catalogue.prefetch(['b']), 0);

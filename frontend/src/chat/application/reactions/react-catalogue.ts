@@ -217,7 +217,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
   const readLater = (): void => {
     if (trailing) return;
     let done!: () => void;
-    track(new Promise<void>((resolve) => { done = resolve; }));
+    void track(new Promise<void>((resolve) => { done = resolve; }));
     trailing = { done };
   };
   const partSaved = (saved?: { reactKey: string; rev: number; part: ReactPartName; localPath: string }) => {
