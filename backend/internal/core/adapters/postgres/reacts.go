@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"github.com/google/uuid"
 	"log/slog"
 	"sort"
 	"time"
@@ -74,12 +75,31 @@ func (p *Pool) UpsertReacts(ctx context.Context, as []reaction.Asset) error {
 			return err
 		}
 	}
+	// A builtin whose newest version the manifest retired, with no published version left, is deleted:
+	// version N+1 'deleted' (same bytes and parts, old messages still draw it), so the catalogue's change
+	// cursor moves and a delta reports it, as DeleteCustom does. A rerun finds 'deleted' newest and adds nothing.
+	deleted := 0
+	for _, key := range retiredKeys(ordered) {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO reacts (react_id, react_key, asset_version, display_name, renderer, static_path, animation_path,
+			                    content_sha256, duration_ms, status, parts)
+			SELECT $2::uuid, n.react_key, n.asset_version + 1, n.display_name, n.renderer, n.static_path, n.animation_path,
+			       n.content_sha256, n.duration_ms, 'deleted', n.parts
+			  FROM (SELECT * FROM reacts WHERE react_key = $1 AND owner_id IS NULL ORDER BY asset_version DESC LIMIT 1) n
+			 WHERE n.status = 'retired'
+			   AND NOT EXISTS (SELECT 1 FROM reacts p WHERE p.react_key = $1 AND p.status = 'published')`,
+			key, uuid.Must(uuid.NewV7()).String())
+		if err != nil {
+			return err
+		}
+		deleted += int(tag.RowsAffected())
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	// One line per load, never one per part: the operator sees what changed (media_new 0 = a rerun).
 	slog.InfoContext(ctx, "react.parts_loaded", "reacts", len(as), "parts", nParts,
-		"media_new", mediaNew, "media_reused", mediaReused, "ms", time.Since(start).Milliseconds())
+		"media_new", mediaNew, "media_reused", mediaReused, "deleted", deleted, "ms", time.Since(start).Milliseconds())
 	return nil
 }
 
@@ -99,4 +119,17 @@ func (p *Pool) Reacts(ctx context.Context) ([]reaction.Asset, error) {
 			&a.AnimationPath, &a.SHA256, &a.DurationMs, &a.Retired)
 		return a, err
 	})
+}
+
+// retiredKeys lists, once each in manifest order, the keys of the assets the manifest retires.
+func retiredKeys(as []reaction.Asset) []string {
+	seen := map[string]bool{}
+	var keys []string
+	for _, a := range as {
+		if a.Retired && !seen[a.Key] {
+			seen[a.Key] = true
+			keys = append(keys, a.Key)
+		}
+	}
+	return keys
 }

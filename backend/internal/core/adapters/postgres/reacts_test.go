@@ -134,7 +134,8 @@ func TestRetiredStillReadable(t *testing.T) {
 }
 
 // TestUpsertReactsUpdates: a second load of the same (key, version) updates the display name,
-// paths, hash and status in place and creates no second row.
+// paths, hash and status in place (no second row of that version). The load retires the key's only
+// version, so it also adds version 2 'deleted' (TestLoaderRetireAddsDeletedVersion).
 func TestUpsertReactsUpdates(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
@@ -147,12 +148,12 @@ func TestUpsertReactsUpdates(t *testing.T) {
 	if err := st.UpsertReacts(ctx, []reaction.Asset{a}); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, st, `SELECT count(*) FROM reacts WHERE react_key = $1`, a.Key); n != 1 {
-		t.Fatalf("rows for %s = %d, want 1", a.Key, n)
+	if n := count(t, st, `SELECT count(*) FROM reacts WHERE react_key = $1 AND asset_version = 1`, a.Key); n != 1 {
+		t.Fatalf("rows of %s v1 = %d, want 1", a.Key, n)
 	}
 	got, _ := st.Reacts(ctx)
 	for _, g := range got {
-		if g.Key == a.Key {
+		if g.Key == a.Key && g.Version == 1 {
 			a.ID = g.ID                   // the id of the first insert is kept
 			if !reflect.DeepEqual(g, a) { // Asset holds a map now, so no ==
 				t.Fatalf("stored = %+v, want %+v", g, a)
@@ -161,6 +162,72 @@ func TestUpsertReactsUpdates(t *testing.T) {
 		}
 	}
 	t.Fatalf("%s not listed", a.Key)
+}
+
+// TestLoaderRetireAddsDeletedVersion: a manifest that retires a builtin's newest version (no
+// published version left) adds version N+1 'deleted' with the same bytes and parts, so the
+// catalogue's change cursor moves and a delta reports the retire to devices that already synced
+// (as DeleteCustom does). A rerun of the same manifest adds nothing; a manifest that retires v1
+// while v2 is published adds nothing either.
+func TestLoaderRetireAddsDeletedVersion(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	key := reactKey(t, st)
+	v1 := freshReact(key, 1, false)
+	if err := st.UpsertReacts(ctx, []reaction.Asset{v1}); err != nil {
+		t.Fatal(err)
+	}
+	_, rev, err := st.Catalogue(ctx, "alice", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1.Retired = true
+	for run := 0; run < 2; run++ { // the second run is a rerun: nothing more
+		if err := st.UpsertReacts(ctx, []reaction.Asset{v1}); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(t, st, `SELECT count(*) FROM reacts WHERE react_key = $1`, key); n != 2 {
+			t.Fatalf("run %d: rows of %s = %d, want v1 retired + v2 deleted", run, key, n)
+		}
+	}
+	var status, static string
+	if err := st.pgx.QueryRow(ctx, `SELECT status, static_path FROM reacts WHERE react_key = $1 AND asset_version = 2`, key).Scan(&status, &static); err != nil {
+		t.Fatal(err)
+	}
+	if status != "deleted" || static != v1.StaticPath {
+		t.Fatalf("v2 = %s %s, want deleted with v1's bytes (%s)", status, static, v1.StaticPath)
+	}
+	list, next, err := st.Catalogue(ctx, "alice", rev, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen bool
+	for _, r := range list {
+		if r.Key == key {
+			seen = r.Deleted
+		}
+	}
+	if !seen || next <= rev {
+		t.Fatalf("delta after the retire: %+v, rev %d; want %s deleted and rev > %d", list, next, key, rev)
+	}
+}
+
+// TestLoaderRetireWithPublishedAddsNothing: retiring v1 while v2 is published is a replace, not a delete.
+func TestLoaderRetireWithPublishedAddsNothing(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	key := reactKey(t, st)
+	v1, v2 := freshReact(key, 1, false), freshReact(key, 2, false)
+	if err := st.UpsertReacts(ctx, []reaction.Asset{v1}); err != nil {
+		t.Fatal(err)
+	}
+	v1.Retired = true
+	if err := st.UpsertReacts(ctx, []reaction.Asset{v1, v2}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, st, `SELECT count(*) FROM reacts WHERE react_key = $1 AND status = 'deleted'`, key); n != 0 {
+		t.Fatalf("deleted versions of %s = %d, want 0", key, n)
+	}
 }
 
 // TestUpsertReactsRollsBack: one bad asset in the batch undoes the whole load.
