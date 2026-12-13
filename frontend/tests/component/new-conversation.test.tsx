@@ -33,8 +33,8 @@ describe('conversation titles in the list', () => {
     signedIn([conv(1, { preview: 'hi' })]);
     api.chat.conversationTitles.mockResolvedValue(ok({
       items: [
-        { convId: 1, kind: 'direct', title: 'Bob Tran', peer: 'bob', memberCount: 2 },
-        { convId: 5, kind: 'group', title: 'Weekend hike', peer: null, memberCount: 4 },
+        { convId: 1, kind: 'direct', title: 'Bob Tran', peer: 'bob', memberCount: 2, members: [] },
+        { convId: 5, kind: 'group', title: 'Weekend hike', peer: null, memberCount: 4, members: [] },
       ],
     }));
     render(<ChatPanel access={desktopAccess()} />);
@@ -107,7 +107,7 @@ describe('New chat dialog: a direct chat', () => {
 
   it('marks a person already chatted with, and opens that chat', async () => {
     signedIn([conv(3)]);
-    api.chat.conversationTitles.mockResolvedValue(ok({ items: [{ convId: 3, kind: 'direct', title: 'Bob Tran', peer: 'bob', memberCount: 2 }] }));
+    api.chat.conversationTitles.mockResolvedValue(ok({ items: [{ convId: 3, kind: 'direct', title: 'Bob Tran', peer: 'bob', memberCount: 2, members: [] }] }));
     api.chat.searchUsers.mockResolvedValue(ok({ users: [bob, priya], total: 2 }));
     api.chat.createConversation.mockResolvedValue(ok({ convId: 3, kind: 'direct', title: null, created: false }));
     const dialog = await openDialog();

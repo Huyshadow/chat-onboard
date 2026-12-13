@@ -55,8 +55,8 @@ describe('the dot in the conversation list', () => {
 
 describe('desktop ChatBody', () => {
   const titles = [
-    { convId: 3, kind: 'direct' as const, title: 'Bob Tran', peer: 'bob', memberCount: 2 },
-    { convId: 5, kind: 'group' as const, title: 'Weekend hike', peer: null, memberCount: 4 },
+    { convId: 3, kind: 'direct' as const, title: 'Bob Tran', peer: 'bob', memberCount: 2, members: [] },
+    { convId: 5, kind: 'group' as const, title: 'Weekend hike', peer: null, memberCount: 4, members: [] },
   ];
   beforeEach(() => {
     fakeDesktop.reset();
@@ -110,8 +110,8 @@ describe('browser WebBody', () => {
   const auth: WebAuthApi = { session: async () => ({ user: ALICE, notice: null }), login: async () => ALICE, logout: async () => ({ notice: null }) };
   const snapshot: WebChatSnapshot = { state: 'online', user: 'alice', server: 'localhost:7001', node: 'cs-test', conversations: [1, 5], messages: [] };
   const titles = [
-    { convId: 1, kind: 'direct' as const, title: 'Bob Tran', peer: 'bob', memberCount: 2 },
-    { convId: 5, kind: 'group' as const, title: 'Weekend hike', peer: null, memberCount: 4 },
+    { convId: 1, kind: 'direct' as const, title: 'Bob Tran', peer: 'bob', memberCount: 2, members: [] },
+    { convId: 5, kind: 'group' as const, title: 'Weekend hike', peer: null, memberCount: 4, members: [] },
   ];
   const directory = (presence: DirectoryPort['presence']): DirectoryPort => ({
     conversations: async () => ({ ok: true, data: { items: titles } }),
