@@ -17,6 +17,7 @@ import { fromViewMessage, keepSame } from './messages/thread-message';
 import { chatBanner, connectionOf, toastFor } from './status/send-status';
 import { useConversationMessages } from './messages/useConversationMessages';
 import { useScrollAnchor } from './scroll/useScrollAnchor';
+import { rowKey } from '../shared/model';
 import { useReactEpoch } from './messages/useReactView';
 import { createReactMerge } from './messages/react-merge';
 import { useToasts } from './status/useToasts';
@@ -80,7 +81,10 @@ export function ConversationView({ access, identity, convId, visible, sendBlocke
   const banner = chatBanner(connectionOf(connection).phase);
 
   // Runs after React wrote the DOM but before the browser paints, so neither correction is visible.
-  useLayoutEffect(() => scroll.settle(), [messages, scroll]);
+  // My own send always shows: the newest row, when it is mine and not yet sent, brings a reader scrolled up down to it.
+  const newest = messages.at(-1);
+  const ownSend = newest?.mine && newest.state !== 'sent' ? rowKey(newest) : null;
+  useLayoutEffect(() => scroll.settle(ownSend), [messages, scroll, ownSend]);
 
   useEffect(
     () =>

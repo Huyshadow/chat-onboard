@@ -100,7 +100,10 @@ export function BrowserThread({ snapshot, selected, conversation, busy, progress
   const list = useRef<HTMLOListElement>(null);
   const scroll = useScrollAnchor(list);
   // The receipt line under my last message adds height too, without the messages changing.
-  useLayoutEffect(() => scroll.settle(), [messages, snapshot.receipts, scroll]);
+  // My own send always shows: the newest row, when it is mine and not yet sent, brings a reader scrolled up down to it.
+  const newest = messages.at(-1);
+  const ownSend = newest?.mine && newest.state !== 'sent' ? newest.key : null;
+  useLayoutEffect(() => scroll.settle(ownSend), [messages, snapshot.receipts, scroll, ownSend]);
   // The older rows are prepended with the reader's line kept in place, as on the desktop.
   const loadOlder = older?.load;
   const onLoadOlder = useCallback(() => loadOlder?.(() => scroll.captureAnchor()) ?? Promise.resolve(), [loadOlder, scroll]);
