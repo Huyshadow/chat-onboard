@@ -415,11 +415,13 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     expect(visible(host())).toBe(true);
     expect(host()!.parentElement).toBe(document.body); // a tap's host is on the page body, as for a clip
     expect(host()!.children.length).toBe(7); // the still's pop + 6 copies
+    expect(host()!.hasAttribute('data-fallback')).toBe(true); // the e2e counter tells it from the react's own clip
     expect(onDone).not.toHaveBeenCalled();
     await act(async () => { for (const f of finishers) f(); });
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(onDone).toHaveBeenCalledWith('ended');
     expect(visible(host())).toBe(false);
+    expect(host()!.hasAttribute('data-fallback')).toBe(false);
     expect(host()!.children).toHaveLength(0);
   });
 

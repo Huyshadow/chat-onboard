@@ -295,7 +295,7 @@ test.describe('live: react asset sync', () => {
     await dev.context.close().catch(() => undefined);
   });
 
-  test('2. server reachable: stills within 5 s, tap before its parts arrive shows the still, after settled a tap animates', async () => {
+  test('2. server reachable: stills within 5 s, tap before its parts arrive shows the still and the code-drawn burst, after settled a tap plays the clip', async () => {
     core.blocked = false;
     const cat = await coreCatalogue(me);
     const want = expectedDownloads(cat);
@@ -317,15 +317,18 @@ test.describe('live: react asset sync', () => {
     }, { message: 'every picker react has a still within 5 s', timeout: 5_000 }).toEqual({ n: cat.filter((r) => !r.deleted && r.react_key).length, missing: [] });
     const stillsAfter = Date.now() - online;
 
-    // A tap on fire before its activate arrives: the still, no wait, nothing plays.
-    const playsBefore = (await readPlays(dev.page)).tap;
+    // A tap on fire before its clip arrives: the still at once, no wait; the code-drawn burst plays, the clip does not.
+    const countsBefore = await readPlays(dev.page);
+    const playsBefore = countsBefore.tap;
     const tapAt = Date.now();
     await menu.getByRole('menuitem', { name: 'Fire', exact: true }).click();
     await expect.poll(() => chipStill(msg, 'fire'), { message: 'the pill shows fire\'s still at once', timeout: 1_500 }).toBe(true);
     const stillAt = Date.now() - tapAt;
     expect(held.map((id) => core.releasedAt(id)), 'the tap came before fire/center and fire/around were delivered').toEqual([undefined, undefined]);
     await pause(800);
-    expect((await readPlays(dev.page)).tap, 'no animation while the tap\'s parts are missing').toBe(playsBefore);
+    const countsAfter = await readPlays(dev.page);
+    expect(countsAfter.tap, 'the clip does not play while the tap\'s parts are missing').toBe(playsBefore);
+    expect(countsAfter.fallback, 'the code-drawn burst plays instead').toBeGreaterThan(countsBefore.fallback);
     for (const id of held) core.release(id);
 
     // Settled: every part is stored (downloaded or counted from the bundle).

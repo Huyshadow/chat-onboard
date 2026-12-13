@@ -612,7 +612,8 @@ export async function readReacts(page: Page, msg: Locator): Promise<{ counts: Re
 
 // ---- did the animation really run? ----
 
-interface PlayCounter { tap: number; big: number }
+/** `fallback`: the code-drawn burst a tap or long press plays while its clip is not on the device (not counted in tap / big). */
+interface PlayCounter { tap: number; big: number; fallback: number }
 declare global {
   interface Window { __okrPlays?: PlayCounter }
 }
@@ -621,10 +622,14 @@ declare global {
  * nothing animated says nothing, so the specs report this number next to it. Runs before the app's own scripts. */
 export async function installPlayCounter(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => {
-    const counter: PlayCounter = { tap: 0, big: 0 };
+    const counter: PlayCounter = { tap: 0, big: 0, fallback: 0 };
     window.__okrPlays = counter;
     const count = (el: Element) => {
       if (!el.matches('[data-testid=reaction-lottie-host]') || el.hasAttribute('hidden')) return;
+      if (el.hasAttribute('data-fallback')) {
+        counter.fallback += 1;
+        return;
+      }
       const clip = el.getAttribute('data-clip');
       if (clip === 'tap') counter.tap += 1;
       else if (clip === 'big') counter.big += 1;
@@ -638,7 +643,7 @@ export async function installPlayCounter(context: BrowserContext): Promise<void>
   });
 }
 
-export const readPlays = (page: Page): Promise<PlayCounter> => page.evaluate(() => ({ ...(window.__okrPlays ?? { tap: 0, big: 0 }) }));
+export const readPlays = (page: Page): Promise<PlayCounter> => page.evaluate(() => ({ ...(window.__okrPlays ?? { tap: 0, big: 0, fallback: 0 }) }));
 
 /** The built-in react icons on the page now: how many are an <img> of an .svg file, and which are anything else. The SVG run asserts this
  * where the Lottie run asserts plays. Open a message's bar first so all six keys are on the page. */

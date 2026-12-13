@@ -108,6 +108,8 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
   const host = useRef<HTMLSpanElement>(null);
   const wrap = useRef<HTMLSpanElement>(null);
   const [playing, setPlaying] = useState(false);
+  // The play on the host is the code-drawn burst (no clip on the device yet), not the react's own clip: marked for the e2e play counter.
+  const [fallback, setFallback] = useState(false);
   const done = useRef(onDone);
   done.current = onDone;
   const effect = useRef(onEffect);
@@ -137,6 +139,7 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
       live = false;
       stopAll();
       setPlaying(false);
+      setFallback(false);
     };
     const fail = (reason: string | null) => {
       if (reason) logOnce(reason);
@@ -164,10 +167,12 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
           onEnd: () => {
             if (!live) return;
             setPlaying(false);
+            setFallback(false);
             done.current?.('ended');
           },
         });
         if (burst) {
+          setFallback(true);
           setPlaying(true);
           return cleanup;
         }
@@ -259,7 +264,7 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
   const box = clip === 'big' ? BIG_PX : tap ? TAP_AROUND_PX : size;
   const surface = clip && (
     <span ref={host} className={tap ? 'chat-react-lottie-host chat-react-lottie-fixed' : 'chat-react-lottie-host'} data-testid="reaction-lottie-host"
-      aria-hidden="true" hidden={!playing} data-clip={clip} style={{ width: box, height: box }} />
+      aria-hidden="true" hidden={!playing} data-clip={clip} {...(fallback && { 'data-fallback': '' })} style={{ width: box, height: box }} />
   );
   // `center` draws the emoji at icon size in its middle, so a tap keeps the still icon under it: no blank frame before
   // the worker's first frame, nor between `center` ending and `around` ending.
