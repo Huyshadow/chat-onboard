@@ -711,7 +711,11 @@ test.describe('live: react asset sync', () => {
       const gets = core.mediaIds(since);
       expect(new Set(gets), 'exactly the parts the build does not hold').toEqual(want);
       expect(gets.length, 'each once').toBe(new Set(gets).size);
-      console.log(`[asset-sync ${okrClient()}] S10 ok: preload fetched ${gets.length} parts (every non-bundled part, long-press pairs included) before the picker opened`);
+      // How long until every part is on the device: from the first sync, the preload's start, and the last part saved.
+      const syncedAt = Math.min(...eventsOf(obs, ['react.catalog_synced'], since).map(wall));
+      const preloadAt = wall(eventsOf(obs, ['react.prefetch'], since).find((e) => e.reason === 'preload')!);
+      const lastSaved = Math.max(...eventsOf(obs, ['react.part_saved'], since).map(wall));
+      console.log(`[asset-sync ${okrClient()}] S10 ok: preload fetched ${gets.length} parts (every non-bundled part, long-press pairs included) before the picker opened; preload started ${preloadAt - syncedAt} ms after the first sync, every part saved ${lastSaved - syncedAt} ms after it (${lastSaved - preloadAt} ms of downloading)`);
     } finally {
       await dev.context.close().catch(() => undefined);
     }
