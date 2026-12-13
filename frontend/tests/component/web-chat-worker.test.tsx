@@ -21,6 +21,7 @@ function fakeApi() {
     loaded: () => [],
     wantReactPart: () => undefined,
     prefetchReactParts: () => undefined,
+    onReactsChanged: () => () => undefined,
     useHere,
     titleCache: () => ({ save: () => undefined, load: () => [] }),
     onStatus: (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },

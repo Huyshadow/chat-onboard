@@ -14,8 +14,12 @@ function deferred<T>() {
 
 function access(answer: (convId: number | undefined) => Promise<ChatViewSnapshot> = async () => snapshotOf('alice')) {
   const snapshot = vi.fn(answer);
-  const port: BrowserChatAccess = { kind: 'browser', snapshot, action: vi.fn(async () => snapshotOf('alice')), loaded: () => [] };
-  return { port, snapshot };
+  const catalogue = new Set<() => void>();
+  const port: BrowserChatAccess = {
+    kind: 'browser', snapshot, action: vi.fn(async () => snapshotOf('alice')), loaded: () => [],
+    onReactsChanged: (cb) => { catalogue.add(cb); return () => { catalogue.delete(cb); }; },
+  };
+  return { port, snapshot, reactsChanged: () => { for (const cb of [...catalogue]) cb(); } };
 }
 
 /** Lets pending promises settle without moving the clock. */
@@ -35,6 +39,39 @@ describe('useBrowserChat', () => {
     await settle();
     expect(snapshot).toHaveBeenCalledTimes(1);
     await advance(500);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    await advance(500);
+    expect(snapshot).toHaveBeenCalledTimes(3);
+  });
+
+  it('a catalogue update is read at once, not at the next poll; the loop then keeps its pace', async () => {
+    const { port, snapshot, reactsChanged } = access();
+    renderHook(() => useBrowserChat(port, 500));
+    await settle();
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    await advance(100);
+    reactsChanged();
+    await settle();
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    // The next timed poll is pollMs after this one (one loop, not two).
+    await advance(499);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(snapshot).toHaveBeenCalledTimes(3);
+  });
+
+  it('a catalogue update during a poll reads once more when it ends, never two polls at once', async () => {
+    const gate = deferred<ChatViewSnapshot>();
+    let calls = 0;
+    const { port, snapshot, reactsChanged } = access(() => { calls += 1; return calls === 1 ? gate.promise : Promise.resolve(snapshotOf('alice')); });
+    renderHook(() => useBrowserChat(port, 500));
+    await settle();
+    reactsChanged();
+    reactsChanged();
+    await settle();
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    await act(async () => { gate.resolve(snapshotOf('alice')); });
+    await settle();
     expect(snapshot).toHaveBeenCalledTimes(2);
     await advance(500);
     expect(snapshot).toHaveBeenCalledTimes(3);

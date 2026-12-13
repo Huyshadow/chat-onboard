@@ -21,6 +21,8 @@ export interface WebChatApi {
   onEngine?(cb: (e: ChatViewEngineEvent) => void): () => void;
   /** v1/4: what the Worker's engine tells the page's reaction lane (ACK, saved set, caught up, my message ACKed). */
   onReact?(cb: (e: ReactEvent) => void): () => void;
+  /** The stored react catalogue changed (a part saved, a sync): the page reads its view now, not at its next poll. */
+  onReactsChanged?(cb: () => void): () => void;
 }
 
 type StatusMessage = Extract<FromWorker, { type: 'status' }>;
@@ -35,6 +37,8 @@ export interface WorkerChatApi extends WebChatApi {
   onEngine(cb: (e: ChatViewEngineEvent) => void): () => void;
   /** v1/4: what the Worker's engine tells the page's reaction lane, as it comes. */
   onReact(cb: (e: ReactEvent) => void): () => void;
+  /** The Worker posted the stored react catalogue (a part saved, a sync). */
+  onReactsChanged(cb: () => void): () => void;
   /** The page wants one part of a react: the Worker's catalogue downloads it first in line (no reply). */
   wantReactPart(key: string, part: ReactPartName, missingFile?: boolean): void;
   /** The page opened the picker's full panel: the Worker's catalogue queues these reacts' parts at low priority (no reply). */

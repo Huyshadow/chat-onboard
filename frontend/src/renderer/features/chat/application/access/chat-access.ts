@@ -63,6 +63,8 @@ export interface BrowserChatAccess {
   onEngine?(cb: (e: ChatViewEngineEvent) => void): () => void;
   /** v1/4: what the Worker's engine tells the page's reaction lane. */
   onReact?(cb: (e: ReactEvent) => void): () => void;
+  /** The stored react catalogue changed: the page reads its view now instead of at its next poll (a saved part draws at once). */
+  onReactsChanged?(cb: () => void): () => void;
   /** v1/4: the page's reaction lane (R8: one per page); the coordinator tells it who is signed in and whether the chat is up. */
   reacts?: PageReacts;
   /** Test harness only: the Page's observer. The coordinator hands it to the sender (`ui.send`) and registers the send queue's depth. */

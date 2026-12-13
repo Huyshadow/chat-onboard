@@ -22,6 +22,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
   const progressListeners = new Set<(p: ProgressMessage) => void>();
   const engineListeners = new Set<(e: ChatViewEngineEvent) => void>();
   const reactListeners = new Set<(e: ReactEvent) => void>();
+  const catalogueListeners = new Set<() => void>();
   // The running engine's ENGINE_READY, replayed to a listener that comes later; null while none is ready.
   let ready: Extract<ChatViewEngineEvent, { type: 'ready' }> | null = null;
   const sendCounts = new Map<number, number>();
@@ -139,6 +140,8 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
         return;
       case 'reacts':
         head = { ...head, reacts: message.items };
+        // A saved part must draw now (a long press at 400 ms reads it), not at the page's next poll.
+        for (const cb of [...catalogueListeners]) cb();
         return;
       case 'reactUploads':
         head = { ...head, reactUploads: message.items };
@@ -239,6 +242,10 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     onProgress(cb) {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };
+    },
+    onReactsChanged(cb) {
+      catalogueListeners.add(cb);
+      return () => { catalogueListeners.delete(cb); };
     },
     onReact(cb) {
       reactListeners.add(cb);

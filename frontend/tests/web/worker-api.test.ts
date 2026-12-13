@@ -76,6 +76,19 @@ describe('worker chat api', () => {
     expect((await api.snapshot()).reacts).toBeUndefined();
   });
 
+  it('a catalogue update tells its listeners at once (the page reads its view now, not at its next poll)', () => {
+    const { worker, api } = setup();
+    let told = 0;
+    const off = api.onReactsChanged(() => { told += 1; });
+    worker.emit({ type: 'reacts', items: [] });
+    expect(told).toBe(1);
+    worker.emit(snapshotMessage([view(stored(1))]));
+    expect(told).toBe(1);
+    off();
+    worker.emit({ type: 'reacts', items: [] });
+    expect(told).toBe(1);
+  });
+
   it('loaded() returns messages of every conversation, unsliced, including pending', () => {
     const { worker, api } = setup();
     const many = Array.from({ length: 305 }, (_, i) => view(stored(i + 1)));
