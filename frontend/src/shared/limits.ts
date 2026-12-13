@@ -73,6 +73,8 @@ export const RECEIVE_PLAY_TTL_MS = 10_000;
 export const RECEIVE_PLAY_MAX_MS = 6_000;
 /** Minimum time between consecutive pull requests for one chat. */
 export const REACT_PULL_MIN_INTERVAL_MS = 100;
+/** Most reacts one prefetch of the picker's panel may name (the panel lists 26 builtins). */
+export const MAX_PREFETCH_REACTS = 100;
 /** A failed pull of a chat on screen is asked again after this long, then twice as long each time (up to REACT_BACKOFF_MAX_MS). */
 export const REACT_PULL_RETRY_MS = 1_000;
 /** The sender lane waits this long for the priority pull of a reconnect or app start; after it the resend goes out and the pull finishes on its own. */

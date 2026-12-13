@@ -4,6 +4,7 @@ import { REACT_LONG_PRESS_MS } from '@shared/limits';
 import { CustomReacts, FrameCatalogue, ReactIcon } from './ReactIcon';
 import { ReactionLottie } from './ReactionLottie';
 import { labelOf } from './react-totals';
+import { ReactPartSourceContext } from '../part-source';
 import { useReactionConfig, useReactionRenderer } from '../renderer-context';
 import type { ReactionRenderer } from '@renderer/lib/reaction-anim/core/renderer';
 
@@ -236,6 +237,13 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
       {wide && 'Remove my reactions'}
     </button>
   );
+  // The full panel shows every builtin: the chat side downloads their parts in the background (low priority, stills first), once per
+  // opening, so the tiles and their clips are on the device before the pointer reaches them.
+  const parts = useContext(ReactPartSourceContext);
+  const panelKeys = wide && tab === 'all' ? builtins.map((r) => r.key).join(',') : '';
+  useEffect(() => {
+    if (open && panelKeys) parts.prefetch?.(panelKeys.split(','));
+  }, [open, panelKeys, parts]);
   useEffect(() => {
     if (!open || !wide) return;
     widePanelOpen.current = true;

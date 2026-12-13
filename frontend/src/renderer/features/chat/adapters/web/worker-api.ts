@@ -223,6 +223,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     markRead: (convId) => post({ type: 'read', convId }),
     front: () => post({ type: 'front' }),
     wantReactPart: (key, part) => post({ type: 'wantReactPart', key, part }),
+    prefetchReactParts: (keys) => post({ type: 'prefetchReactParts', keys: [...keys] }),
     titleCache: () => ({
       save(items) {
         titles = items;

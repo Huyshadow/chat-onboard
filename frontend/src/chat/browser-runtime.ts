@@ -54,6 +54,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         case 'wantReactPart':
           state.holding?.resources?.reactCatalogue?.want(msg.key, msg.part);
           return;
+        case 'prefetchReactParts':
+          state.holding?.resources?.reactCatalogue?.prefetch(msg.keys);
+          return;
         case 'front':
           void state.holding?.application?.front();
           return;

@@ -19,4 +19,6 @@ export interface ReactPartSource {
   workerReads?: boolean;
   /** The page wanted `part` of `key` and the device has none: `react.part_missing`, at most once per key and part per session. */
   missing(key: string, part: ReactPartName): void;
+  /** The picker's full panel opened with these reacts: the chat side queues their parts at low priority. Absent: nothing is prefetched. */
+  prefetch?(keys: readonly string[]): void;
 }

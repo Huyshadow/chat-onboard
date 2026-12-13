@@ -13,6 +13,8 @@ export interface PartSourceDeps {
    * `missing`, not once: the download queue dedups, and a part that failed for good must be askable again.
    */
   want(key: string, part: ReactPartName): void;
+  /** The picker's full panel opened: asks the chat side to queue these reacts' parts at low priority. */
+  prefetch?(keys: readonly string[]): void;
   /** The page's observer (undefined while observing is off). */
   observer?(): ReactObserver | undefined;
   /** Where the debug line goes (default: `console.debug`, one JSON line like the page observer's). */
@@ -33,6 +35,7 @@ export function createPartSource(deps: PartSourceDeps): ReactPartSource {
     text: deps.text,
     ...(deps.whenUrlReady && { whenUrlReady: deps.whenUrlReady }),
     ...(deps.workerReads && { workerReads: true }),
+    ...(deps.prefetch && { prefetch: deps.prefetch }),
     missing(key: string, part: ReactPartName) {
       deps.want(key, part);
       const id = `${key}/${part}`;

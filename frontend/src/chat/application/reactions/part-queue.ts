@@ -6,7 +6,7 @@ import type { ReactPartFiles } from './react-part-files';
 import type { ReactionCache } from './reaction-cache';
 
 // The download queue of the react catalogue (react asset sync): a part the page wants (the catalogue's `want`) is fetched here,
-// a few at a time, wanted keys first, each one checked against the catalogue's sha256 / size before it is kept.
+// a few at a time, wanted keys first (low jobs, a prefetch, leave one slot free for them), each one checked against the catalogue's sha256 / size before it is kept.
 // A part already on disk under that sha256 is not fetched again. Failed jobs wait and retry (1 s, 2 s, ... up to 60 s);
 // offline, nothing starts until `onOnline` fires. Events are `react.*` log lines (docs/observability.md).
 
@@ -86,6 +86,8 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     observe.emit(event, fields);
   };
   const concurrency = Math.max(1, deps.concurrency ?? DEFAULT_PART_CONCURRENCY);
+  // Low jobs (a prefetch) fill all but one slot, so a part the page wants now never waits behind them.
+  const lowSlots = Math.max(1, concurrency - 1);
   const backoff = deps.backoffMs ?? defaultBackoffMs;
   const jobs = new Map<string, Job>();
   const fronted = new Map<string, number>();
@@ -98,6 +100,7 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
 
   const pending = (): number => jobs.size;
   const ready = (): Job[] => [...jobs.values()].filter((j) => j.state === 'ready');
+  const runningLow = (): number => [...jobs.values()].filter((j) => j.state === 'running' && j.priority === 'low').length;
   const settledNow = (): boolean => running === 0 && !pumpScheduled && (paused || ready().length === 0);
 
   function notify(): void {
@@ -141,7 +144,8 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
     }
     while (running < concurrency) {
       const next = ready().sort(before)[0];
-      if (!next) break;
+      // Sorted high first: a low job at the head means no high job is ready, and the free slot stays free.
+      if (!next || (next.priority === 'low' && runningLow() >= lowSlots)) break;
       next.state = 'running';
       running++;
       void run(next);

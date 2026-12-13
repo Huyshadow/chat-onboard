@@ -116,6 +116,34 @@ describe('part queue', () => {
     expect(t.started).toHaveLength(7);
   });
 
+  it('low jobs keep one slot free: with 3 slots and 5 low queued only 2 run, and a high job starts at once in the third', async () => {
+    const t = setup({ holdFetch: true });
+    for (let n = 1; n <= 6; n++) {
+      const p = part(n);
+      t.bodies.set(p.ref.mediaId, p.body);
+      if (n <= 5) t.queue.enqueue(`k${n}`, 1, 'idle', p.ref, 'low');
+      else t.queue.enqueue('hot', 1, 'idle', p.ref, 'high');
+      if (n === 5) await flush();
+    }
+    expect(t.started).toEqual(['m1', 'm2']);
+    await flush();
+    expect(t.started).toEqual(['m1', 'm2', 'm6']);
+    // A low job finishing lets the next low one in; the high one still holds its slot.
+    t.release.get('m1')!();
+    await flush();
+    expect(t.started).toEqual(['m1', 'm2', 'm6', 'm3']);
+    expect(t.peak()).toBe(3);
+  });
+
+  it('a queue of one slot still runs low jobs', async () => {
+    const t = setup({ concurrency: 1 });
+    const p = part(1);
+    t.bodies.set('m1', p.body);
+    t.queue.enqueue('a', 1, 'idle', p.ref, 'low');
+    await t.queue.settled();
+    expect(t.started).toEqual(['m1']);
+  });
+
   it('front() jumps the line', async () => {
     const t = setup({ concurrency: 1 });
     const ps = [1, 2, 3].map((n) => part(n));

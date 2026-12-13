@@ -56,6 +56,21 @@ describe('a miss asks the chat side for the part', () => {
     expect(wantReactPart).toHaveBeenCalledTimes(2);
   });
 
+  it('desktop: prefetch over the chat port, fire and forget (a rejection is swallowed)', async () => {
+    const prefetchReactParts = vi.fn().mockRejectedValueOnce(new Error('port closed'));
+    const source = createDesktopPartSource({ reactPartText: vi.fn(), wantReactPart: vi.fn(), prefetchReactParts });
+    expect(() => source.prefetch?.(['fire', 'whale'])).not.toThrow();
+    await Promise.resolve();
+    expect(prefetchReactParts).toHaveBeenCalledWith({ keys: ['fire', 'whale'] });
+  });
+
+  it('web: prefetch goes through the given hook; without one the source has none', () => {
+    const prefetch = vi.fn();
+    createWebPartSource({ caches: fakeCaches().caches, prefetch }).prefetch?.(['fire']);
+    expect(prefetch).toHaveBeenCalledWith(['fire']);
+    expect(createWebPartSource({}).prefetch).toBeUndefined();
+  });
+
   it('web: the page tells the worker through the given want; without one a miss is only reported', () => {
     const want = vi.fn();
     const source = createWebPartSource({ caches: fakeCaches().caches, want });
@@ -67,7 +82,7 @@ describe('a miss asks the chat side for the part', () => {
 
 describe('desktop part source', () => {
   it('names a part by the media://r/<sha256> protocol and rejects a path that is not one', () => {
-    const source = createDesktopPartSource({ reactPartText: vi.fn(), wantReactPart: vi.fn() });
+    const source = createDesktopPartSource({ reactPartText: vi.fn(), wantReactPart: vi.fn(), prefetchReactParts: vi.fn() });
     expect(source.url(`r/${SHA}`)).toBe(`media://r/${SHA}`);
     expect(source.url('r/../x')).toBeNull();
     expect(source.url('bundled:like/idle')).toBeNull();

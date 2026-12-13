@@ -195,6 +195,9 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         // Fire and forget: the download runs in the catalogue's queue; a session with no catalogue has nothing to fetch.
         s.reactCatalogue?.want(command.key, command.part);
         return { accepted: true };
+      case 'prefetchReactParts':
+        s.reactCatalogue?.prefetch(command.keys);
+        return { accepted: true };
       case 'retry': {
         const attachment = s.engine.outbox.get(command.clientMsgId)?.attachment;
         if (attachment && !attachment.mediaId && s.connected() && !s.mediaAvailable()) return { retried: false };

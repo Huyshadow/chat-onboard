@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CHANNELS } from '../channel-names';
 import { defineChannel } from '../contract';
-import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_LOG_ROWS, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from '@shared/limits';
+import { CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_LOG_ROWS, MAX_PREFETCH_REACTS, MAX_QUERY_CHARS, MAX_CHAT_SEARCH_HITS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_STILL_BYTES, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from '@shared/limits';
 import { MAX_REACT_BYTES, REACT_PART_NAMES, type ReactEvent } from '@shared/domain/chat-domain';
 import { REACT_PART_VIEW_PATH } from '@shared/react-part-path';
 import { ChatName, ClientMsgId, ConvId } from '../primitives';
@@ -526,6 +526,19 @@ export const chatReactDelete = defineChannel({
 export const chatWantReactPart = defineChannel({
   name: CHANNELS.chatWantReactPart,
   request: z.object({ key: ReactKey, part: z.enum(REACT_PART_NAMES) }).strict(),
+  response: z.object({ accepted: z.literal(true) }).strict(),
+  errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
+  timeoutMs: 3_000,
+  log: [],
+});
+
+/**
+ * The page opened the picker's full panel: the chat process queues these reacts' parts (stills, then hover clips, then each
+ * react's tap pair) at low priority, in this order, behind anything the page wants now. Fire and forget, like `chatWantReactPart`.
+ */
+export const chatPrefetchReactParts = defineChannel({
+  name: CHANNELS.chatPrefetchReactParts,
+  request: z.object({ keys: z.array(ReactKey).max(MAX_PREFETCH_REACTS) }).strict(),
   response: z.object({ accepted: z.literal(true) }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,

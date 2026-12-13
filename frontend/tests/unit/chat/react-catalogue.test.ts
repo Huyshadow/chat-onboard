@@ -433,4 +433,126 @@ describe('react catalogue', () => {
     expect(u.events('react.part_bundled')).toEqual([{ level: 'debug', event: 'react.part_bundled', key: 'like', part: 'idle' }]);
     expect(u.seen.filter((e) => e.event === 'react.part_bundled')).toEqual([{ event: 'react.part_bundled', key: 'like', part: 'idle' }]);
   });
+
+  describe('prefetch', () => {
+    // A react with every part a tap and a hover use; the key's own tag keeps each media id distinct.
+    const full = (key: string, n: number): CatalogueReact => ({ ...builtin(key, n), parts: partsOf(key, 1, ['idle', 'hover', 'center', 'around']) });
+    const mediaOf = (key: string, part: ReactPartName) => `media-${key}@1/${part}`;
+
+    it('queues low in wave order (stills, hovers, then center + around), each wave in the given key order', async () => {
+      const t = setup({ concurrency: 1 });
+      for (const [i, k] of ['a', 'b', 'c'].entries()) t.server.put(full(k, i + 1));
+      await t.catalogue.sync();
+      t.setOnline(false);
+      t.catalogue.prefetch(['b', 'a', 'c']);
+      await vi.waitFor(() => expect(t.events('react.queue_paused')).toHaveLength(1));
+      t.setOnline(true);
+      await t.catalogue.settled();
+      expect(t.gets).toEqual([
+        ...['b', 'a', 'c'].map((k) => mediaOf(k, 'idle')),
+        ...['b', 'a', 'c'].map((k) => mediaOf(k, 'hover')),
+        ...['b', 'a', 'c'].flatMap((k) => [mediaOf(k, 'center'), mediaOf(k, 'around')]),
+      ]);
+      for (const k of ['a', 'b', 'c']) expect(Object.values(localPaths(await t.stored(k))).every((p) => p !== null)).toBe(true);
+    });
+
+    it('skips a part that is on the device, a bundled part, an unknown key the server does not show, and a part the react lacks', async () => {
+      const t = setup({ concurrency: 1, bundled: { 'like/idle': full('like', 1).parts.idle!.sha256 } });
+      t.server.put(full('like', 1)); // after setup: it clears the fake media service
+      t.server.put(builtin('fire', 2)); // idle + hover only
+      await t.catalogue.sync();
+      t.catalogue.want('like', 'hover');
+      await t.catalogue.settled();
+      t.gets.length = 0;
+      t.catalogue.prefetch(['like', 'fire', 'ghost']);
+      await t.catalogue.settled();
+      // (like was wanted before, so it is fronted: the order is the wave test's business, not this one's)
+      expect([...t.gets].sort()).toEqual([mediaOf('fire', 'idle'), mediaOf('fire', 'hover'), mediaOf('like', 'center'), mediaOf('like', 'around')].sort());
+      expect((await t.stored('like'))!.parts.idle!.localPath).toBe('bundled:like/idle');
+      expect(t.server.api.byKey).toHaveBeenCalledTimes(1); // ghost: looked up once, 404, not asked again
+      t.catalogue.prefetch(['ghost']);
+      await t.catalogue.settled();
+      expect(t.server.api.byKey).toHaveBeenCalledTimes(1);
+    });
+
+    it('an unknown key is looked up, then its parts are queued low', async () => {
+      const t = setup({ concurrency: 1 });
+      t.server.put(builtin('theirs', 1));
+      await t.catalogue.sync();
+      t.server.put(custom('late', 'bob'));
+      t.catalogue.prefetch(['late']);
+      await t.catalogue.settled();
+      expect(t.gets).toEqual([mediaOf('late', 'idle'), mediaOf('late', 'hover')]);
+    });
+
+    it('logs one react.prefetch (debug, and to the observer) with the keys asked and the parts queued', async () => {
+      const t = setup();
+      t.server.put(full('a', 1));
+      t.server.put(builtin('b', 2));
+      await t.catalogue.sync();
+      t.catalogue.prefetch(['a', 'b']);
+      await t.catalogue.settled();
+      expect(t.events('react.prefetch')).toEqual([{ level: 'debug', event: 'react.prefetch', keys: 2, queued: 6 }]);
+      expect(t.seen.filter((e) => e.event === 'react.prefetch')).toEqual([{ event: 'react.prefetch', keys: 2, queued: 6 }]);
+    });
+
+    it('a want() after a prefetch raises the same job to high: it is fetched before the other low ones', async () => {
+      const t = setup({ concurrency: 1 });
+      for (const [i, k] of ['a', 'b'].entries()) t.server.put(full(k, i + 1));
+      await t.catalogue.sync();
+      t.setOnline(false);
+      t.catalogue.prefetch(['a', 'b']);
+      await vi.waitFor(() => expect(t.events('react.queue_paused')).toHaveLength(1));
+      t.catalogue.want('b', 'hover');
+      await t.catalogue.settled();
+      t.setOnline(true);
+      await t.catalogue.settled();
+      expect(t.gets[0]).toBe(mediaOf('b', 'hover'));
+      expect(t.gets).toHaveLength(8); // nothing fetched twice
+    });
+
+    it('does nothing after stop() and with no parts dependency', async () => {
+      const t = setup();
+      t.server.put(full('a', 1));
+      await t.catalogue.sync();
+      t.catalogue.stop();
+      t.catalogue.prefetch(['a']);
+      await t.catalogue.settled();
+      expect(t.gets).toEqual([]);
+      const bare = createReactCatalogue({ user: 'me', api: t.server.api, store: sqliteStore(), log: { debug: () => undefined, info: () => undefined, warn: () => undefined } });
+      await bare.sync();
+      expect(() => bare.prefetch(['a'])).not.toThrow();
+      await bare.settled();
+    });
+  });
+
+  describe('saved parts redraw in batches', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('onReady is heard at once for the first save, then at most once per 100 ms, with a trailing call so the last save is shown', async () => {
+      vi.useFakeTimers();
+      const t = setup();
+      for (const [i, k] of ['a', 'b', 'c', 'd'].entries()) t.server.put(builtin(k, i + 1));
+      await t.catalogue.sync();
+      await t.catalogue.settled();
+      const seen: (string | undefined)[][] = [];
+      t.catalogue.onReady((rows) => seen.push(rows.map((r) => r.parts.idle?.localPath)));
+      t.catalogue.want('a', 'idle');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(seen).toHaveLength(1);
+      t.catalogue.want('b', 'idle');
+      await vi.advanceTimersByTimeAsync(10);
+      t.catalogue.want('c', 'idle');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(seen).toHaveLength(1); // b and c are saved but not drawn yet
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toHaveLength(2);
+      expect(seen[1]!.filter((p) => p !== undefined)).toHaveLength(3);
+      // The trailing read opened a window of its own; once that one passes quiet, the next save is heard at once.
+      await vi.advanceTimersByTimeAsync(100);
+      t.catalogue.want('d', 'idle');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(seen).toHaveLength(3);
+    });
+  });
 });

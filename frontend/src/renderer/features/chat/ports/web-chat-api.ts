@@ -37,6 +37,8 @@ export interface WorkerChatApi extends WebChatApi {
   onReact(cb: (e: ReactEvent) => void): () => void;
   /** The page wants one part of a react: the Worker's catalogue downloads it first in line (no reply). */
   wantReactPart(key: string, part: ReactPartName): void;
+  /** The page opened the picker's full panel: the Worker's catalogue queues these reacts' parts at low priority (no reply). */
+  prefetchReactParts(keys: readonly string[]): void;
   /** A new Worker replaced a crashed one: attach the signed-in account to it again. */
   reattach(): void;
   /** The chat list kept in the Worker's store, for the offline chat list. */

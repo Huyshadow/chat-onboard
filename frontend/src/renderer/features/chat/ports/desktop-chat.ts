@@ -2,7 +2,7 @@
 // domain types it speaks; the desktop adapter implements this over the preload bridge, so presentation never names an IPC channel or schema.
 import type { AnyChannel, RequestIn, ResultOf } from '@shared/ipc/contract';
 import type { chatChanged, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from '@shared/ipc/events';
-import type { chatAttach, chatConversations, chatDiscard, chatLogin, chatLogout, chatReactDelete, chatReactDismiss, chatReactPartText, chatReactUpload, chatReactUploads, chatResetData, chatWantReactPart, chatRetry, chatSaveAttachment, chatSearch, chatSend, chatStatus, chatTryAgain } from '@shared/ipc/channels/chat';
+import type { chatAttach, chatConversations, chatDiscard, chatLogin, chatLogout, chatReactDelete, chatReactDismiss, chatReactPartText, chatReactUpload, chatReactUploads, chatResetData, chatWantReactPart, chatPrefetchReactParts, chatRetry, chatSaveAttachment, chatSearch, chatSend, chatStatus, chatTryAgain } from '@shared/ipc/channels/chat';
 import type { settingsGet, settingsUpdate } from '@shared/ipc/channels/settings';
 
 export type { ChatAttachment, ChatMessage, ChatSearchHit, ChatStatus, Conversation, ConversationTitle } from '@shared/ipc/channels/chat';
@@ -50,6 +50,8 @@ export interface DesktopChatPort {
   reactPartText(req: RequestIn<typeof chatReactPartText>): Reply<typeof chatReactPartText>;
   /** The page wants one part of a react (a pill's still, a clip): the chat process downloads it first in line. Fire and forget. */
   wantReactPart(req: RequestIn<typeof chatWantReactPart>): Reply<typeof chatWantReactPart>;
+  /** The page opened the picker's full panel: the chat process queues these reacts' parts at low priority. Fire and forget. */
+  prefetchReactParts(req: RequestIn<typeof chatPrefetchReactParts>): Reply<typeof chatPrefetchReactParts>;
   onReactLibraryChanged(listener: (event: PayloadOf<typeof chatReactLibraryChanged>) => void): Unsubscribe;
 }
 

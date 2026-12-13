@@ -6,6 +6,7 @@ import { ReactionRendererContext } from '../../src/renderer/features/chat/presen
 import { BrowserThread } from '../../src/renderer/web/thread/BrowserThread';
 import { BAR_REACTS, FRAME_REACTS } from '../../src/renderer/features/chat/presentation/reactions/components/FramePicker';
 import { createPageReacts } from '../../src/renderer/features/chat/application/reactions/page-reacts';
+import { ReactPartSourceContext, createIdlePartSource } from '../../src/renderer/features/chat/presentation/reactions/part-source';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
 const assets = vi.hoisted(() => ({ urls: new Map<string, string>() }));
@@ -56,7 +57,7 @@ const reacts = (rows: ChatViewReacts['rows'], over: Partial<ChatViewReacts> = {}
 const TARGET = { convId: 2, seq: 1, clientMsgId: null, mine: false };
 
 /** `live`: the lane's timers run (on the test's fake timers), so a tap is flushed into a batch in flight. */
-function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false, members?: { userId: string; name: string }[]) {
+function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot['reacts'], live = false, members?: { userId: string; name: string }[], parts = createIdlePartSource()) {
   const controlsAct = vi.fn(async () => true);
   const lane = createPageReacts({
     storage: null, transmit: () => undefined, now: () => 0, newId: () => 'r1',
@@ -68,11 +69,13 @@ function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot[
   const snapshot: ChatViewSnapshot = { state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages, ...(catalogue && { reacts: catalogue }) };
   renderer = new FakeRenderer();
   render(
+    <ReactPartSourceContext.Provider value={parts}>
     <ReactionRendererContext.Provider value={renderer}>
       <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, ...(members && { members }), presence: undefined }}
         busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act: controlsAct, send: async () => undefined, sendFile: async () => undefined }}
         onBack={() => undefined} reacts={lane} />
-    </ReactionRendererContext.Provider>,
+    </ReactionRendererContext.Provider>
+    </ReactPartSourceContext.Provider>,
   );
   // `act` counts the taps the thread hands to the lane.
   return { act: tap, tap, lane };
@@ -407,6 +410,15 @@ describe('sender plays: hover once, click small, long press big', () => {
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
     expect(renderer.plays.map((p) => p.req.loop)).toEqual([false, false]);
     expect(act).not.toHaveBeenCalled();
+  });
+
+  it('opening the panel prefetches every builtin\'s parts once; the bar alone prefetches nothing', () => {
+    const prefetch = vi.fn();
+    renderThread([message()], undefined, false, undefined, { ...createIdlePartSource(), prefetch });
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    expect(prefetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    expect(prefetch.mock.calls).toEqual([[FRAME_REACTS.map((r) => r.key)]]);
   });
 
   it('opening the panel plays every react\'s hover clip once, the panel-only ones too', async () => {

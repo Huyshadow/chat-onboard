@@ -7,7 +7,8 @@ import type { ReactionCache } from './reaction-cache';
 // react is looked up by key the first time a message uses it (§8.14). Nothing is downloaded up front: a sync or a lookup
 // only stores the rows (their parts with the server's hash, no file yet). A part (idle, hover, ...) is downloaded when the
 // page needs it (`want(key, part)`: a pill with no still, a clip that is not on the device), by the part queue, at the front,
-// once per rev, and recorded as `localPath` on the row; until then the page draws a placeholder (or a generic effect for a
+// once per rev, and recorded as `localPath` on the row (the picker's full panel also prefetches its reacts' parts, low priority,
+// stills first; a `want` raises a prefetched job to high); until then the page draws a placeholder (or a generic effect for a
 // tap). A part this build bundles with the server's hash counts as downloaded without a fetch. A replace (rev + 1, new bytes)
 // drops the old paths, so the page wants the new parts again; a delete keeps drawing the react on old messages and only
 // hides it in the picker.
@@ -73,6 +74,12 @@ export interface ReactCatalogueDeps {
   observe?: ReactObserver;
 }
 
+/** The parts a prefetch asks for, one wave after the other: every still, then every hover clip, then every tap's pair. */
+const PREFETCH_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover'], ['center', 'around']];
+
+/** Saved parts are drawn at most this often: a burst of saves is one re-read now and one trailing re-read after this window. */
+const REFRESH_WINDOW_MS = 100;
+
 export interface ReactCatalogue {
   /** Reads the stored catalogue (start of a session, before any connection); onReady hears it. */
   load(): Promise<void>;
@@ -87,6 +94,12 @@ export interface ReactCatalogue {
    * front) unless it is already on the device or bundled. Safe to call again and again: the queue holds one job per key, rev and part.
    */
   want(reactKey: string, part: ReactPartName): void;
+  /**
+   * The page opened the full picker panel: queues the parts of these reacts at low priority, in this order, stills first, then the
+   * hover clips, then each react's tap pair (`center`, `around`). Skips what is on the device or bundled and keys the server does not
+   * show; an unknown key is looked up first. Never at the front: a `want` still comes first.
+   */
+  prefetch(reactKeys: readonly string[]): void;
   /** Gets the whole stored catalogue (ordered by reactId) after each change; returns the unsubscribe. */
   onReady(cb: (rows: ReactRecord[]) => void): () => void;
   /** The stored catalogue as last read (empty until the first read). */
@@ -131,14 +144,39 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     throw err;
   }));
 
-  // A burst of saved parts is one re-read: every save of this tick marks the catalogue dirty, one microtask reads it.
+  // A burst of saved parts is one re-read: every save of this tick marks the catalogue dirty, one microtask reads it. Reads are
+  // at most one per REFRESH_WINDOW_MS (a prefetch saves dozens of parts): the first goes at once, the saves that follow inside the
+  // window wait for one trailing read at its end, so the last save is always shown. `settled()` waits for that trailing read.
   let refreshDue = false;
+  let windowTimer: ReturnType<typeof setTimeout> | null = null;
+  let trailing: { done: () => void } | null = null;
+  const readSaved = (): void => {
+    void track(refresh()).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { error: String(err) }));
+    windowTimer = setTimeout(endWindow, REFRESH_WINDOW_MS);
+  };
+  function endWindow(): void {
+    windowTimer = null;
+    const wait = trailing;
+    trailing = null;
+    if (!wait) return;
+    readSaved();
+    wait.done();
+  }
+  // Made in the same tick as the save (not in the microtask): `settled()` must see it before it can return.
+  const readLater = (): void => {
+    if (trailing) return;
+    let done!: () => void;
+    track(new Promise<void>((resolve) => { done = resolve; }));
+    trailing = { done };
+  };
   const partSaved = () => {
+    if (windowTimer !== null) readLater();
     if (refreshDue) return;
     refreshDue = true;
     queueMicrotask(() => {
       refreshDue = false;
-      void track(refresh()).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { error: String(err) }));
+      if (windowTimer === null) readSaved();
+      else readLater();
     });
   };
   const queue: PartQueue | null = deps.parts
@@ -251,6 +289,33 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       }).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { reactKey, error: String(err) })));
     },
 
+    prefetch(reactKeys) {
+      void track(load().then(async () => {
+        // A key the page shows and the device does not know: looked up like a `want` would, then its parts are queued.
+        const unknown = reactKeys.filter((k) => !known.has(k) && !notFound.has(k));
+        await Promise.all(unknown.map(lookup));
+        let queued = 0;
+        for (const wave of PREFETCH_WAVES) {
+          for (const key of reactKeys) {
+            const r = known.get(key);
+            if (!r) continue;
+            for (const name of wave) {
+              const p = r.parts[name];
+              if (!p || p.localPath !== undefined) continue;
+              if (deps.bundled?.(key, name) === p.sha256) {
+                markBundled(r, name);
+                continue;
+              }
+              if (!queue) continue;
+              queue.enqueue(key, r.rev, name, p, 'low');
+              queued++;
+            }
+          }
+        }
+        emit('debug', 'react.prefetch', { keys: reactKeys.length, queued });
+      }).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { error: String(err) })));
+    },
+
     onReady(cb) {
       listeners.add(cb);
       return () => listeners.delete(cb);
@@ -268,6 +333,10 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     },
 
     stop() {
+      if (windowTimer !== null) clearTimeout(windowTimer);
+      windowTimer = null;
+      trailing?.done();
+      trailing = null;
       queue?.stop();
     },
   };
