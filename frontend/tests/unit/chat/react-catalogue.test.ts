@@ -70,7 +70,7 @@ function fakeServer() {
 
 type Entry = { level: string; event: string; [k: string]: unknown };
 
-function setup(opts: { concurrency?: number; bundled?: Record<string, string> } = {}) {
+function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number } = {}) {
   media.clear();
   const server = fakeServer();
   const store = sqliteStore();
@@ -86,7 +86,7 @@ function setup(opts: { concurrency?: number; bundled?: Record<string, string> } 
   let online = true;
   const onlineCbs = new Set<() => void>();
   const catalogue = createReactCatalogue({
-    user: 'me', api: server.api, store, log: recorder, ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => seen.push({ event, ...fields }) },
+    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => seen.push({ event, ...fields }) },
     parts: {
       fetch: async (mediaId) => {
         gets.push(mediaId);
@@ -255,6 +255,52 @@ describe('react catalogue', () => {
     t.catalogue.need('theirs');
     await t.catalogue.settled();
     expect(t.store.db.reactions.myReacts('me').map((r) => r.reactKey).sort()).toEqual(['m1', 'm2']);
+  });
+
+  it('5 failed lookups of a key → 5 min cooldown: no request meanwhile (react.lookup_cooldown warn), then asked again', async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const t = setup({ random: () => 0.5 });
+      t.server.api.byKey.mockRejectedValue(Object.assign(new Error('down'), { status: 503, retryable: true }));
+      for (let i = 0; i < 5; i++) {
+        t.catalogue.want('flaky', 'idle');
+        await t.catalogue.settled();
+      }
+      expect(t.server.api.byKey).toHaveBeenCalledTimes(5);
+      expect(t.lines.filter((l) => l.event === 'react.lookup_cooldown')).toEqual([expect.objectContaining({ level: 'warn', key: 'flaky', tries: 5, cooldown_ms: 300_000 })]);
+      t.catalogue.want('flaky', 'idle');
+      t.catalogue.need('flaky');
+      t.catalogue.prefetch(['flaky']);
+      await t.catalogue.settled();
+      expect(t.server.api.byKey).toHaveBeenCalledTimes(5);
+      // Another key is not held back.
+      t.catalogue.need('other');
+      await t.catalogue.settled();
+      expect(t.server.api.byKey).toHaveBeenCalledTimes(6);
+      // 5 min later (random 0.5: exactly 5 min) the key is asked for again, with fresh tries.
+      now += 300_000;
+      t.server.api.byKey.mockImplementation(async () => custom('flaky', 'bob'));
+      t.catalogue.want('flaky', 'idle');
+      await t.catalogue.settled();
+      expect(t.server.api.byKey).toHaveBeenCalledTimes(7);
+      expect(await t.stored('flaky')).toBeDefined();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('a lookup that succeeds clears its failures: 4 fails, 1 success, then 4 more fails do not cool it down', async () => {
+    const t = setup();
+    const fail = () => t.server.api.byKey.mockRejectedValueOnce(Object.assign(new Error('down'), { status: 503, retryable: true }));
+    for (let i = 0; i < 4; i++) { fail(); t.catalogue.need('k'); await t.catalogue.settled(); }
+    t.server.api.byKey.mockResolvedValueOnce(null); // a 404 is an answer: the key is not on the server
+    t.catalogue.need('k');
+    await t.catalogue.settled();
+    await t.catalogue.sync(); // forgets the 404
+    for (let i = 0; i < 4; i++) { fail(); t.catalogue.need('k'); await t.catalogue.settled(); }
+    expect(t.lines.filter((l) => l.event === 'react.lookup_cooldown')).toEqual([]);
+    expect(t.server.api.byKey).toHaveBeenCalledTimes(9);
   });
 
   it('404 lookup → stays placeholder, asked again only after next sync', async () => {

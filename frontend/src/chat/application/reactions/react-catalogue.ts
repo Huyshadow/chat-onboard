@@ -72,7 +72,14 @@ export interface ReactCatalogueDeps {
   bundled?: (reactKey: string, part: ReactPartName) => string | null;
   /** `react.*` events for the collector (the log lines stay); default: `noopObserver`. */
   observe?: ReactObserver;
+  /** In [0, 1): the jitter of a key's lookup cooldown (default Math.random). */
+  random?: () => number;
 }
+
+/** Failed lookups of one key (network, 5xx, timeout; a 404 is an answer) before it cools down for LOOKUP_COOLDOWN_MS. */
+const MAX_LOOKUP_TRIES = 5;
+/** How long a key whose lookups keep failing is not asked for (x 0.8 to 1.2), so a pill re-rendering does not hammer the server. */
+const LOOKUP_COOLDOWN_MS = 300_000;
 
 /** The parts a prefetch asks for, one wave after the other: every still, then every hover clip, then every tap's pair. */
 const PREFETCH_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover'], ['center', 'around']];
@@ -123,6 +130,10 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
   let list: ReactRecord[] = [];
   // Keys the server answered 404 for: not asked again until the next sync (a later share of the chat may show them).
   const notFound = new Set<string>();
+  /** Failed lookups in a row, by key; a key that reached MAX_LOOKUP_TRIES is in `lookupCooldown` until then. */
+  const lookupTries = new Map<string, number>();
+  const lookupCooldown = new Map<string, number>();
+  const random = deps.random ?? Math.random;
   const inflight = new Map<string, Promise<void>>();
   // Every job started and not finished yet, lookups waiting for the first read included (settled()).
   const tasks = new Set<Promise<unknown>>();
@@ -187,7 +198,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
 
   // Bundled parts being recorded (key/rev/part): a second look at the same stored row must not record them twice.
   const bundling = new Set<string>();
-  const emit = (level: 'debug', event: string, fields: Record<string, unknown>): void => {
+  const emit = (level: 'debug' | 'warn', event: string, fields: Record<string, unknown>): void => {
     deps.log[level](event, fields);
     observe.emit(event, fields);
   };
@@ -239,8 +250,25 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
 
   /** Looks an unknown react up by key and stores it. */
   function lookup(reactKey: string): Promise<void> {
+    if ((lookupCooldown.get(reactKey) ?? 0) > Date.now()) return Promise.resolve();
+    lookupCooldown.delete(reactKey);
     return run(reactKey, async () => {
-      const r = await deps.api.byKey(reactKey);
+      let r: Awaited<ReturnType<typeof deps.api.byKey>>;
+      try {
+        r = await deps.api.byKey(reactKey);
+      } catch (err) {
+        const tries = (lookupTries.get(reactKey) ?? 0) + 1;
+        if (tries >= MAX_LOOKUP_TRIES) {
+          const cooldownMs = Math.round(LOOKUP_COOLDOWN_MS * (0.8 + 0.4 * random()));
+          lookupTries.delete(reactKey);
+          lookupCooldown.set(reactKey, Date.now() + cooldownMs);
+          emit('warn', 'react.lookup_cooldown', { key: reactKey, tries, cooldown_ms: cooldownMs });
+        } else {
+          lookupTries.set(reactKey, tries);
+        }
+        throw err;
+      }
+      lookupTries.delete(reactKey);
       if (!r) {
         notFound.add(reactKey);
         return;
