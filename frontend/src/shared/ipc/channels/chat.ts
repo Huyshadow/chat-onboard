@@ -521,11 +521,12 @@ export const chatReactDelete = defineChannel({
 /**
  * The page wants one part of a react (a pill with no still, a clip that is not on the device): the chat process downloads that
  * part and puts it first in line. Fire and forget: the reply only says the ask was taken; the saved part arrives as a catalogue
- * change (`chat:reactLibraryChanged` / the view's reacts), never in this reply.
+ * change (`chat:reactLibraryChanged` / the view's reacts), never in this reply. `missingFile`: the page could not read the part's
+ * saved file; the chat process checks it and, when it is gone, clears the path and downloads the part again.
  */
 export const chatWantReactPart = defineChannel({
   name: CHANNELS.chatWantReactPart,
-  request: z.object({ key: ReactKey, part: z.enum(REACT_PART_NAMES) }).strict(),
+  request: z.object({ key: ReactKey, part: z.enum(REACT_PART_NAMES), missingFile: z.boolean().optional() }).strict(),
   response: z.object({ accepted: z.literal(true) }).strict(),
   errors: ['E_CHAT_NOT_CONFIGURED', 'E_CHAT_UNAVAILABLE'],
   timeoutMs: 3_000,

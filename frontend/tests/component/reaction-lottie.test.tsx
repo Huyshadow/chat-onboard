@@ -258,9 +258,9 @@ describe('ReactionLottie', () => {
 describe('ReactionLottie, parts the device downloaded', () => {
   const SHA = 'cd'.repeat(32);
   const row = (parts: ChatViewReact['parts']): ChatViewReact => ({ id: 'h', key: 'heart', name: 'heart', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
-  const source = (over: Partial<ReactPartSource> = {}): ReactPartSource & { missingCalls: [string, string][] } => {
-    const missingCalls: [string, string][] = [];
-    return { url: (lp) => `media://${lp}`, text: async () => '{"v":"5"}', missing: (k, p) => { missingCalls.push([k, p]); }, ...over, missingCalls };
+  const source = (over: Partial<ReactPartSource> = {}): ReactPartSource & { missingCalls: unknown[][] } => {
+    const missingCalls: unknown[][] = [];
+    return { url: (lp) => `media://${lp}`, text: async () => '{"v":"5"}', missing: (k, p, o) => { missingCalls.push(o ? [k, p, o] : [k, p]); }, ...over, missingCalls };
   };
   const mountWith = (fake: ReactionRenderer, src: ReactPartSource, rows: ChatViewReact[], props: Partial<ReactionLottieProps> = {}) => {
     const onDone = vi.fn();
@@ -338,6 +338,23 @@ describe('ReactionLottie, parts the device downloaded', () => {
     await act(async () => undefined);
     expect(fake.plays).toHaveLength(0);
     expect(onDone).toHaveBeenCalledWith('failed');
+  });
+
+  it('a downloaded part whose text cannot be read is reported as a missing file', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const src = source({ text: () => Promise.reject(new Error('gone')) });
+    mountWith(new FakeRenderer(), src, [row({ center: `r/${SHA}` })], { clip: 'center' });
+    await act(async () => undefined);
+    expect(src.missingCalls.filter((c) => c.length === 3)).toEqual([['heart', 'center', { missingFile: true }]]);
+  });
+
+  it('web: a play the worker could not read fails, and its downloaded parts are reported as missing files', async () => {
+    const fake = Object.assign(new FakeRenderer(), { readsParts: true });
+    const src = source({ workerReads: true });
+    const { onDone } = mountWith(fake, src, [row({ center: `r/${SHA}` })], { clip: 'center' });
+    await act(async () => { fake.plays[0]!.finish('failed'); });
+    expect(onDone).toHaveBeenCalledWith('failed');
+    expect(src.missingCalls.filter((c) => c.length === 3)).toEqual([['heart', 'center', { missingFile: true }]]);
   });
 
   it('leaving before the text arrives starts nothing', async () => {

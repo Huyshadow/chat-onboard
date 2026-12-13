@@ -30,7 +30,8 @@ export function usePartUrl(key: string, row: ChatViewReact | undefined, part: Re
   const url = partUrl(key, row, part, source.url);
   const localPath = row?.parts?.[part];
   const waiting = url === null && localPath !== undefined && !localPath.startsWith('bundled:');
-  useEffect(() => (waiting ? source.whenUrlReady?.(localPath, ready) : undefined), [waiting, source, localPath]);
+  // A saved file the page cannot read (web: evicted from Cache Storage) is reported, and the chat side downloads it again.
+  useEffect(() => (waiting ? source.whenUrlReady?.(localPath, ready, () => source.missing(key, part, { missingFile: true })) : undefined), [waiting, source, localPath, key, part]);
   const none = url === null && !waiting;
   useEffect(() => { if (none) source.missing(key, part); }, [none, source, key, part]);
   return url;

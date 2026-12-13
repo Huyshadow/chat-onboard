@@ -61,7 +61,7 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('reactUploads') }).strict(),
   z.object({ op: z.literal('reactDismiss'), uploadId: z.uuid() }).strict(),
   z.object({ op: z.literal('reactDelete'), reactKey: z.string().min(1).max(64) }).strict(),
-  z.object({ op: z.literal('wantReactPart'), key: z.string().min(1).max(64), part: z.enum(REACT_PART_NAMES) }).strict(),
+  z.object({ op: z.literal('wantReactPart'), key: z.string().min(1).max(64), part: z.enum(REACT_PART_NAMES), missingFile: z.boolean().optional() }).strict(),
   z.object({ op: z.literal('prefetchReactParts'), keys: z.array(z.string().min(1).max(64)).max(MAX_PREFETCH_REACTS) }).strict(),
   z.object({ op: z.literal('discard'), clientMsgId: ClientMsgId }).strict(),
   z.object({ op: z.literal('retry'), clientMsgId: ClientMsgId }).strict(),

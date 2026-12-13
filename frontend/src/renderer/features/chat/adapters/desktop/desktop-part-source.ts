@@ -17,7 +17,7 @@ export function createDesktopPartSource(chat: Pick<DesktopChatPort, 'reactPartTe
       return result.data.text;
     },
     // Fire and forget: the part arrives as a catalogue change; a refused or failed ask is made again on the next miss.
-    want: (key, part) => { void Promise.resolve(chat.wantReactPart({ key, part })).catch(() => undefined); },
+    want: (key, part, missingFile) => { void Promise.resolve(chat.wantReactPart({ key, part, ...(missingFile && { missingFile }) })).catch(() => undefined); },
     prefetch: (keys) => { void Promise.resolve(chat.prefetchReactParts({ keys: [...keys] })).catch(() => undefined); },
     ...(probe && { observer: () => probe.observer() }),
   });

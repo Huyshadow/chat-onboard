@@ -106,7 +106,8 @@ export function catalogueMethods(ctx: StoreContext): Pick<IndexedDbStore, 'upser
           const row = get.result;
           const current = row?.parts?.[part];
           if (!row || row.rev !== rev || !current) return;
-          store.put({ ...row, parts: { ...row.parts, [part]: { ...current, localPath } } } satisfies ReactRow);
+          const { localPath: _old, ...ref } = current;
+          store.put({ ...row, parts: { ...row.parts, [part]: localPath === null ? ref : { ...ref, localPath } } } satisfies ReactRow);
           saved = true;
         };
         return () => saved;

@@ -71,6 +71,15 @@ describe('a miss asks the chat side for the part', () => {
     expect(createWebPartSource({}).prefetch).toBeUndefined();
   });
 
+  it('a missing file goes to want with missingFile', () => {
+    const want = vi.fn();
+    createWebPartSource({ caches: fakeCaches().caches, want }).missing('fire', 'idle', { missingFile: true });
+    expect(want).toHaveBeenCalledWith('fire', 'idle', true);
+    const wantReactPart = vi.fn().mockResolvedValue({ ok: true, data: { accepted: true } });
+    createDesktopPartSource({ reactPartText: vi.fn(), wantReactPart, prefetchReactParts: vi.fn() }).missing('fire', 'idle', { missingFile: true });
+    expect(wantReactPart).toHaveBeenCalledWith({ key: 'fire', part: 'idle', missingFile: true });
+  });
+
   it('web: the page tells the worker through the given want; without one a miss is only reported', () => {
     const want = vi.fn();
     const source = createWebPartSource({ caches: fakeCaches().caches, want });
@@ -119,10 +128,12 @@ describe('web part source', () => {
     await expect(page.text(localPath)).resolves.toBe(new TextDecoder().decode(bytes));
   });
 
-  it('a part that is not in the cache never becomes ready, and its text rejects', async () => {
+  it('a part that is not in the cache never becomes ready (it is reported gone), and its text rejects', async () => {
     const page = createWebPartSource({ caches: fakeCaches().caches, urls: { createObjectURL: () => 'blob:page' } });
     const ready = vi.fn();
-    page.whenUrlReady!(`r/${SHA}`, ready);
+    const gone = vi.fn();
+    page.whenUrlReady!(`r/${SHA}`, ready, gone);
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1));
     await expect(page.text(`r/${SHA}`)).rejects.toThrow();
     await new Promise((r) => setTimeout(r, 20));
     expect(ready).not.toHaveBeenCalled();

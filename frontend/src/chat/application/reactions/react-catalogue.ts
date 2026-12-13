@@ -99,8 +99,10 @@ export interface ReactCatalogue {
   /**
    * The page wants this one part of `reactKey` now: looks the react up when unknown, then queues the part (high priority, at the
    * front) unless it is already on the device or bundled. Safe to call again and again: the queue holds one job per key, rev and part.
+   * `missingFile`: the page failed to read the part's saved file. If the file is really gone (evicted, deleted), its path is cleared
+   * and the part is downloaded again; if it is there, nothing changes.
    */
-  want(reactKey: string, part: ReactPartName): void;
+  want(reactKey: string, part: ReactPartName, opts?: { missingFile?: boolean }): void;
   /**
    * The page opened the full picker panel: queues the parts of these reacts at low priority, in this order, stills first, then the
    * hover clips, then each react's tap pair (`center`, `around`). Skips what is on the device or bundled and keys the server does not
@@ -200,7 +202,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
 
   // Bundled parts being recorded (key/rev/part): a second look at the same stored row must not record them twice.
   const bundling = new Set<string>();
-  const emit = (level: 'debug' | 'warn', event: string, fields: Record<string, unknown>): void => {
+  const emit = (level: 'debug' | 'info' | 'warn', event: string, fields: Record<string, unknown>): void => {
     deps.log[level](event, fields);
     observe.emit(event, fields);
   };
@@ -318,13 +320,24 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       }).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { reactKey, error: String(err) })));
     },
 
-    want(reactKey, part) {
+    want(reactKey, part, opts) {
       void track(load().then(async () => {
         if (!known.has(reactKey)) {
           if (notFound.has(reactKey)) return;
           await lookup(reactKey);
         }
-        const stored = known.get(reactKey);
+        let stored = known.get(reactKey);
+        const saved = stored?.parts[part];
+        if (opts?.missingFile && stored && saved?.localPath !== undefined && !saved.localPath.startsWith('bundled:') && deps.parts) {
+          if (await deps.parts.files.has(saved.sha256)) return;
+          if (stopped) return;
+          // The row says downloaded and the file is gone: forget the path (only at this rev), then download it again.
+          if (await deps.store.setReactPart(reactKey, stored.rev, part, null)) {
+            emit('info', 'react.part_file_gone', { key: reactKey, rev: stored.rev, part, sha256: saved.sha256.slice(0, 12) });
+          }
+          await refresh();
+          stored = known.get(reactKey);
+        }
         if (stored) wantPart(stored, part);
       }).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { reactKey, error: String(err) })));
     },

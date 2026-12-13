@@ -207,6 +207,10 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
           // A play stopped by this component (clip change, unmount) is not reported: the caller asked for it.
           if (!live) return;
           setPlaying(false);
+          // Web: the animation worker read these parts itself (src r/<sha256>); a failed play may be an evicted file, which the chat side checks.
+          if (outcome === 'failed' && wants.current) {
+            for (const f of clipFiles) if (f.localPath === undefined && f.src.startsWith('r/')) source.current.missing(reactKey, partOf(f.file), { missingFile: true });
+          }
           done.current?.(outcome);
         });
     };
@@ -215,7 +219,12 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
     } else {
       // A downloaded part: the worker may not fetch `media:` / `blob:` (CSP), so the page reads the JSON and hands it over as data.
       Promise.all(clipFiles.map((f) => (f.localPath === undefined ? Promise.resolve(undefined) : source.current.text(f.localPath))))
-        .then(start, () => { if (live) fail('part text unreadable'); });
+        .then(start, () => {
+          if (!live) return;
+          // The saved file could not be read: the chat side checks it and downloads it again when it is gone.
+          if (wants.current) for (const f of clipFiles) if (f.localPath !== undefined) source.current.missing(reactKey, partOf(f.file), { missingFile: true });
+          fail('part text unreadable');
+        });
     }
     return cleanup;
   }, [renderer, reactKey, size, clip, loop, groupBase]);

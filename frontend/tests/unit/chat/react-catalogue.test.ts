@@ -329,6 +329,49 @@ describe('react catalogue', () => {
     expect(t.lines.filter((l) => l.event === 'chat.react_asset_failed')).toEqual([]);
   });
 
+  it('a part whose file is gone (missingFile): its path is cleared and it is downloaded again (react.part_file_gone)', async () => {
+    const t = setup();
+    t.server.put(custom('gone', 'bob'));
+    t.catalogue.want('gone', 'idle');
+    await t.catalogue.settled();
+    const row = await t.stored('gone');
+    expect(row!.parts.idle!.localPath).toBeDefined();
+    t.disk.delete(row!.parts.idle!.sha256); // the browser evicted it / someone deleted it
+    t.catalogue.want('gone', 'idle', { missingFile: true });
+    await t.catalogue.settled();
+    expect(t.gets.filter((id) => id.endsWith('/idle'))).toHaveLength(2);
+    expect(t.disk.has(row!.parts.idle!.sha256)).toBe(true);
+    expect((await t.stored('gone'))!.parts.idle!.localPath).toBeDefined();
+    expect(t.lines.filter((l) => l.event === 'react.part_file_gone')).toEqual([expect.objectContaining({ level: 'info', key: 'gone', rev: 1, part: 'idle' })]);
+  });
+
+  it('missingFile while the file is still there: nothing is cleared or fetched (the read failed for another reason)', async () => {
+    const t = setup();
+    t.server.put(custom('here', 'bob'));
+    t.catalogue.want('here', 'idle');
+    await t.catalogue.settled();
+    const before = await t.stored('here');
+    t.catalogue.want('here', 'idle', { missingFile: true });
+    await t.catalogue.settled();
+    expect(await t.stored('here')).toEqual(before);
+    expect(t.gets.filter((id) => id.endsWith('/idle'))).toHaveLength(1);
+    expect(t.lines.filter((l) => l.event === 'react.part_file_gone')).toEqual([]);
+  });
+
+  it('missingFile on a bundled part changes nothing (the build has it)', async () => {
+    const t = setup({ bundled: { 'like/idle': partsOf('like', 1).idle!.sha256 } });
+    t.server.put(builtin('like', 1));
+    await t.catalogue.sync();
+    t.catalogue.want('like', 'idle');
+    await t.catalogue.settled();
+    const before = await t.stored('like');
+    expect(before!.parts.idle!.localPath).toBe('bundled:like/idle');
+    t.catalogue.want('like', 'idle', { missingFile: true });
+    await t.catalogue.settled();
+    expect(await t.stored('like')).toEqual(before);
+    expect(t.gets).toEqual([]);
+  });
+
   it('404 lookup → stays placeholder, asked again only after next sync', async () => {
     const t = setup();
     t.catalogue.need('hidden');

@@ -36,7 +36,7 @@ export interface WorkerChatApi extends WebChatApi {
   /** v1/4: what the Worker's engine tells the page's reaction lane, as it comes. */
   onReact(cb: (e: ReactEvent) => void): () => void;
   /** The page wants one part of a react: the Worker's catalogue downloads it first in line (no reply). */
-  wantReactPart(key: string, part: ReactPartName): void;
+  wantReactPart(key: string, part: ReactPartName, missingFile?: boolean): void;
   /** The page opened the picker's full panel: the Worker's catalogue queues these reacts' parts at low priority (no reply). */
   prefetchReactParts(keys: readonly string[]): void;
   /** A new Worker replaced a crashed one: attach the signed-in account to it again. */

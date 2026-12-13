@@ -46,7 +46,7 @@ export type SessionCommand =
   | { op: 'reactDismiss'; uploadId: string }
   | { op: 'reactDelete'; reactKey: string }
   /** The page wants one part of a react (a pill's still, a clip): the catalogue downloads it first in line. */
-  | { op: 'wantReactPart'; key: string; part: ReactPartName }
+  | { op: 'wantReactPart'; key: string; part: ReactPartName; missingFile?: boolean }
   /** The page opened the picker's full panel: the catalogue queues these reacts' parts at low priority. */
   | { op: 'prefetchReactParts'; keys: string[] }
   | { op: 'markReactionPlayed'; convId: number; seq: number; rev: number };

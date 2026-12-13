@@ -222,7 +222,7 @@ export function createWorkerChatApi(worker: Pick<Worker, 'postMessage' | 'addEve
     reattach: () => { if (attached !== null) post(attachMessage(attached)); },
     markRead: (convId) => post({ type: 'read', convId }),
     front: () => post({ type: 'front' }),
-    wantReactPart: (key, part) => post({ type: 'wantReactPart', key, part }),
+    wantReactPart: (key, part, missingFile) => post({ type: 'wantReactPart', key, part, ...(missingFile && { missingFile }) }),
     prefetchReactParts: (keys) => post({ type: 'prefetchReactParts', keys: [...keys] }),
     titleCache: () => ({
       save(items) {

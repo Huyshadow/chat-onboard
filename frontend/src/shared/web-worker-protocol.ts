@@ -94,7 +94,7 @@ export type ToWorker =
   // The person sees this conversation (shown, tab visible): the Worker marks it read up to what it has.
   | { type: 'read'; convId: number }
   // The page wants one part of a react (a pill's still, a clip): the Worker's catalogue downloads it first in line. No reply.
-  | { type: 'wantReactPart'; key: string; part: ReactPartName }
+  | { type: 'wantReactPart'; key: string; part: ReactPartName; missingFile?: boolean }
   // The page opened the picker's full panel: the Worker's catalogue queues these reacts' parts at low priority. No reply.
   | { type: 'prefetchReactParts'; keys: string[] }
   // The tab became visible: the Worker's engine asks getDifference.
@@ -110,7 +110,7 @@ export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('receipts'), convId: Id }),
   z.object({ type: z.literal('read'), convId: Id }),
-  z.object({ type: z.literal('wantReactPart'), key: Text(64), part: z.enum(REACT_PART_NAMES) }),
+  z.object({ type: z.literal('wantReactPart'), key: Text(64), part: z.enum(REACT_PART_NAMES), missingFile: z.optional(z.boolean()) }),
   z.object({ type: z.literal('prefetchReactParts'), keys: z.array(Text(64)).check(z.maxLength(MAX_PREFETCH_REACTS)) }),
   // The tab became visible: getDifference (spec §6.3 "app back to front").
   z.object({ type: z.literal('front') }),

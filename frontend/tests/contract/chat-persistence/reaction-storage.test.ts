@@ -551,6 +551,19 @@ describe.each([
     expect(await h.store.setReactPart('key-r1', 2, 'idle', 'p/new.png')).toBe(true);
   });
 
+  it('setReactPart with null clears the path (the file is gone); only at that rev, and a same-rev upsert does not bring it back', async () => {
+    const h = await setup();
+    await h.store.upsertReacts([react('r1', { rev: 2, parts: { idle: part(1), hover: part(2) } })]);
+    await h.store.setReactPart('key-r1', 2, 'idle', 'p/idle.png');
+    await h.store.setReactPart('key-r1', 2, 'hover', 'p/hover.png');
+    expect(await h.store.setReactPart('key-r1', 1, 'idle', null)).toBe(false);
+    expect(await h.store.setReactPart('key-r1', 2, 'idle', null)).toBe(true);
+    expect((await h.store.reacts())[0]?.parts).toEqual({ idle: part(1), hover: { ...part(2), localPath: 'p/hover.png' } });
+    await h.store.upsertReacts([react('r1', { rev: 2, parts: { idle: part(1), hover: part(2) } })]);
+    await h.reopen();
+    expect((await h.store.reacts())[0]?.parts).toEqual({ idle: part(1), hover: { ...part(2), localPath: 'p/hover.png' } });
+  });
+
   it('same-rev upsert keeps local paths', async () => {
     const h = await setup();
     await h.store.upsertReacts([react('r1', { rev: 2, parts: { idle: part(1), hover: part(2) } })]);

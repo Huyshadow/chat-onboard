@@ -168,6 +168,9 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
   const setPart = db.prepare(
     "UPDATE reacts SET parts = json_set(parts, '$.' || ? || '.localPath', ?) WHERE react_key = ? AND rev = ? AND json_type(parts, '$.' || ?) IS NOT NULL",
   );
+  const clearPart = db.prepare(
+    "UPDATE reacts SET parts = json_remove(parts, '$.' || ? || '.localPath') WHERE react_key = ? AND rev = ? AND json_type(parts, '$.' || ?) IS NOT NULL",
+  );
   const selectUploads = db.prepare('SELECT upload_id, name, file_path, sha256, replaces_key, status, error, created_at FROM react_uploads ORDER BY created_at DESC, upload_id');
   const upsertUpload = db.prepare(
     `INSERT INTO react_uploads (upload_id, name, file_path, sha256, replaces_key, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -386,9 +389,10 @@ export function createReactionStore(db: DatabaseSync, key: Buffer, log: Logger, 
       });
     },
 
-    /** Records the saved file of one part at `rev`; false when the row moved on, is gone, or has no such part. */
-    setReactPart(reactKey: string, rev: number, part: ReactPartName, localPath: string): boolean {
-      return Number(setPart.run(part, localPath, reactKey, rev, part).changes) > 0;
+    /** Records the saved file of one part at `rev` (null clears it); false when the row moved on, is gone, or has no such part. */
+    setReactPart(reactKey: string, rev: number, part: ReactPartName, localPath: string | null): boolean {
+      const run = localPath === null ? clearPart.run(part, reactKey, rev, part) : setPart.run(part, localPath, reactKey, rev, part);
+      return Number(run.changes) > 0;
     },
   };
 }

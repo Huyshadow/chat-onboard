@@ -59,8 +59,11 @@ export interface ReactionCache {
   myReacts(ownerId: string): Promise<ReactRecord[]>;
   /** The catalogue cursor (GET /reacts?since_rev=); 0 before the first sync. */
   reactsRev(): Promise<number>;
-  /** Records the saved file of one `part` of `reactKey` at `rev`; false when the stored row moved on (rev) or has no such part. */
-  setReactPart(reactKey: string, rev: number, part: ReactPartName, localPath: string): Promise<boolean>;
+  /**
+   * Records the saved file of one `part` of `reactKey` at `rev` (null: clears it, the file is gone and the part is downloaded again);
+   * false when the stored row moved on (rev) or has no such part.
+   */
+  setReactPart(reactKey: string, rev: number, part: ReactPartName, localPath: string | null): Promise<boolean>;
   /** My custom react uploads (ERD `react_uploads`), newest first. */
   reactUploads(): Promise<ReactUploadRecord[]>;
   saveReactUpload(row: ReactUploadRecord): Promise<void>;

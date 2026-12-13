@@ -1,7 +1,7 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { SEEDED_REACTS } from '@shared/domain/chat-domain';
 import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
-import { usePartUrl } from '../part-source';
+import { ReactPartSourceContext, usePartUrl } from '../part-source';
 
 const glyphByKey = new Map<string, string>(SEEDED_REACTS.map((r) => [r.key, r.glyph]));
 /** A react's emoji glyph; a key without one is a neutral static frame. */
@@ -33,13 +33,22 @@ export const CustomReacts = createContext<{
  */
 export function ReactIcon({ reactKey, size, className }: { reactKey: string; size: number; className?: string }) {
   const catalogue = useContext(FrameCatalogue);
-  const src = usePartUrl(reactKey, catalogue?.find((r) => r.key === reactKey), 'idle');
+  const source = useContext(ReactPartSourceContext);
+  const row = catalogue?.find((r) => r.key === reactKey);
+  const src = usePartUrl(reactKey, row, 'idle');
   const [failed, setFailed] = useState<string | null>(null);
+  // The path was cleared (the file was gone): the same file saved again has the same URL, so the failure is forgotten.
+  useEffect(() => { if (src === null) setFailed(null); }, [src]);
+  const downloaded = row?.parts?.idle !== undefined && !row.parts.idle.startsWith('bundled:');
+  const onError = () => {
+    setFailed(src);
+    if (downloaded) source.missing(reactKey, 'idle', { missingFile: true });
+  };
   const placeholder = !glyphByKey.has(reactKey);
   return (
     <span aria-hidden="true" className={className} data-react-key={reactKey}>
       {src && failed !== src
-        ? <img src={src} alt="" width={size} height={size} draggable={false} decoding="async" style={{ display: 'block' }} onError={() => setFailed(src)} />
+        ? <img src={src} alt="" width={size} height={size} draggable={false} decoding="async" style={{ display: 'block' }} onError={onError} />
         : placeholder
           ? <span className="chat-react-placeholder" data-react-placeholder="" style={{ display: 'inline-block', width: size, height: size }}>{glyphOf(reactKey)}</span>
           : glyphOf(reactKey)}

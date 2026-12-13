@@ -216,7 +216,7 @@ export function createDbRuntime(deps: DbRuntimeDeps): DbRuntime {
         return { saved: true };
       }
       case 'dal:setReactPart': {
-        const { reactKey, rev, part, localPath } = req as { reactKey: string; rev: number; part: ReactPartName; localPath: string };
+        const { reactKey, rev, part, localPath } = req as { reactKey: string; rev: number; part: ReactPartName; localPath: string | null };
         return { saved: reactions.setReactPart(reactKey, rev, part, localPath) };
       }
       default: throw new Error('unhandled chat channel');

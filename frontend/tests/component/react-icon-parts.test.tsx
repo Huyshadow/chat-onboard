@@ -18,8 +18,8 @@ afterEach(() => {
 const SHA = 'ef'.repeat(32);
 const row = (key: string, parts: ChatViewReact['parts'], ownerId: string | null = 'bob'): ChatViewReact => ({ id: key, key, name: key, ownerId, rev: 1, deleted: false, stillMediaId: null, parts });
 function source(over: Partial<ReactPartSource> = {}) {
-  const missingCalls: [string, string][] = [];
-  const s: ReactPartSource = { url: (lp) => `blob:${lp}`, text: async () => '', missing: (k, p) => { missingCalls.push([k, p]); }, ...over };
+  const missingCalls: unknown[][] = [];
+  const s: ReactPartSource = { url: (lp) => `blob:${lp}`, text: async () => '', missing: (k, p, o) => { missingCalls.push(o ? [k, p, o] : [k, p]); }, ...over };
   return { s, missingCalls };
 }
 const mount = (key: string, rows: ChatViewReact[] | undefined, src: ReactPartSource) => render(
@@ -84,5 +84,39 @@ describe('ReactIcon draws parts', () => {
     fireEvent.error(container.querySelector('img')!);
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('[data-react-placeholder]')).not.toBeNull();
+  });
+
+  it('a downloaded still that fails to load is reported as a missing file; drawn again once it is downloaded again', () => {
+    const { s, missingCalls } = source();
+    const view = mount('mine-x', [row('mine-x', { idle: `r/${SHA}` })], s);
+    fireEvent.error(view.container.querySelector('img')!);
+    expect(missingCalls).toEqual([['mine-x', 'idle', { missingFile: true }]]);
+    // The chat side cleared the path (file gone), then saved the same bytes again: the same URL draws.
+    view.rerender(
+      <ReactPartSourceContext.Provider value={s}>
+        <FrameCatalogue.Provider value={[row('mine-x', {})]}><ReactIcon reactKey="mine-x" size={16} /></FrameCatalogue.Provider>
+      </ReactPartSourceContext.Provider>,
+    );
+    view.rerender(
+      <ReactPartSourceContext.Provider value={s}>
+        <FrameCatalogue.Provider value={[row('mine-x', { idle: `r/${SHA}` })]}><ReactIcon reactKey="mine-x" size={16} /></FrameCatalogue.Provider>
+      </ReactPartSourceContext.Provider>,
+    );
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe(`blob:r/${SHA}`);
+  });
+
+  it('a bundled still that fails to load is not a missing file (the build has it)', () => {
+    assets.urls.set('heart/idle.webp', '/assets/heart/idle.webp');
+    const { s, missingCalls } = source();
+    const { container } = mount('heart', [row('heart', { idle: 'bundled:heart/idle' }, null)], s);
+    fireEvent.error(container.querySelector('img')!);
+    expect(missingCalls).toEqual([]);
+  });
+
+  it('web: a saved part the cache no longer has (evicted) is reported as a missing file', async () => {
+    const { s, missingCalls } = source({ url: () => null, whenUrlReady: (_lp, _ready, gone) => { queueMicrotask(() => gone?.()); return () => undefined; } });
+    mount('mine-x', [row('mine-x', { idle: `r/${SHA}` })], s);
+    await act(async () => undefined);
+    expect(missingCalls).toEqual([['mine-x', 'idle', { missingFile: true }]]);
   });
 });

@@ -228,7 +228,7 @@ export const dalDeleteReactUpload = dalChannel('dal:deleteReactUpload', z.object
 export const dalFinishReactUpload = dalChannel('dal:finishReactUpload',
   z.object({ uploadId: z.string().min(1).max(64), react: ReactRecord }).strict(), z.object({ saved: z.literal(true) }).strict());
 export const dalSetReactPart = dalChannel('dal:setReactPart',
-  z.object({ reactKey: z.string().min(1).max(64), rev: Revision, part: ReactPartName, localPath: z.string().min(1).max(1024) }).strict(), z.object({ saved: z.boolean() }).strict());
+  z.object({ reactKey: z.string().min(1).max(64), rev: Revision, part: ReactPartName, localPath: z.string().min(1).max(1024).nullable() }).strict(), z.object({ saved: z.boolean() }).strict());
 
 // v1 ERD: account_store, conv_state.synced_id and conv_receipts. A getDifference page holds up to 1000 updates (spec F5).
 const MAX_SYNC_MESSAGES = 1000;

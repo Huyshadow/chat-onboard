@@ -6,13 +6,13 @@ export interface PartSourceDeps {
   /** The URL an image part is drawn from; null while the page cannot name it. */
   url(localPath: string): string | null;
   text(localPath: string): Promise<string>;
-  whenUrlReady?(localPath: string, cb: () => void): () => void;
+  whenUrlReady?(localPath: string, cb: () => void, gone?: () => void): () => void;
   workerReads?: boolean;
   /**
    * The page wants this part now: asks the chat side to download it (desktop: the chat process; web: the Worker). Called on every
    * `missing`, not once: the download queue dedups, and a part that failed for good must be askable again.
    */
-  want(key: string, part: ReactPartName): void;
+  want(key: string, part: ReactPartName, missingFile?: boolean): void;
   /** The picker's full panel opened: asks the chat side to queue these reacts' parts at low priority. */
   prefetch?(keys: readonly string[]): void;
   /** The page's observer (undefined while observing is off). */
@@ -36,12 +36,13 @@ export function createPartSource(deps: PartSourceDeps): ReactPartSource {
     ...(deps.whenUrlReady && { whenUrlReady: deps.whenUrlReady }),
     ...(deps.workerReads && { workerReads: true }),
     ...(deps.prefetch && { prefetch: deps.prefetch }),
-    missing(key: string, part: ReactPartName) {
-      deps.want(key, part);
-      const id = `${key}/${part}`;
+    missing(key: string, part: ReactPartName, opts?: { missingFile?: boolean }) {
+      if (opts?.missingFile) deps.want(key, part, true);
+      else deps.want(key, part);
+      const id = `${key}/${part}${opts?.missingFile ? '/file' : ''}`;
       if (reported.has(id)) return;
       reported.add(id);
-      const fields = { key, part };
+      const fields = { key, part, ...(opts?.missingFile && { missing_file: true }) };
       debug(JSON.stringify({ ts: new Date().toISOString(), level: 'debug', event: 'react.part_missing', proc: 'page', ...fields }));
       deps.observer?.()?.emit('react.part_missing', fields);
     },

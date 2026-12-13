@@ -193,7 +193,7 @@ export function createChatSession(deps: SessionDeps): ChatSession {
         return { accepted: true };
       case 'wantReactPart':
         // Fire and forget: the download runs in the catalogue's queue; a session with no catalogue has nothing to fetch.
-        s.reactCatalogue?.want(command.key, command.part);
+        s.reactCatalogue?.want(command.key, command.part, command.missingFile ? { missingFile: true } : undefined);
         return { accepted: true };
       case 'prefetchReactParts':
         s.reactCatalogue?.prefetch(command.keys);
