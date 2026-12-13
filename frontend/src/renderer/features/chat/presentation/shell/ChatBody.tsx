@@ -30,7 +30,9 @@ export const ChatBody = memo(function ChatBody({ access, identity, visible, send
   const [query, setQuery] = useState('');
   const hits = useMessageSearch(access, query);
   const online = useDesktopOnline(access);
-  const [titles, reloadTitles] = useConversationTitles(access.directory, identity, online);
+  // The conversations the chat process knows from their messages: one the titles lack (someone else started it) reloads them.
+  const seen = useMemo(() => conversations?.map((c) => c.convId) ?? [], [conversations]);
+  const [titles, reloadTitles] = useConversationTitles(access.directory, identity, online, seen);
   const [creating, setCreating] = useState(false);
 
   const titleOf = useMemo(() => new Map<number, ConversationTitle>(titles.map((t) => [t.convId, t])), [titles]);
