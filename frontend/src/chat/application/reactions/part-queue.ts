@@ -5,8 +5,8 @@ import { checkPart } from './part-check';
 import type { ReactPartFiles } from './react-part-files';
 import type { ReactionCache } from './reaction-cache';
 
-// The download queue of the react catalogue (react asset sync): every part a stored react lacks is fetched here, stills
-// (`idle`) before animations, a few at a time, each one checked against the catalogue's sha256 / size before it is kept.
+// The download queue of the react catalogue (react asset sync): a part the page wants (the catalogue's `want`) is fetched here,
+// a few at a time, wanted keys first, each one checked against the catalogue's sha256 / size before it is kept.
 // A part already on disk under that sha256 is not fetched again. Failed jobs wait and retry (1 s, 2 s, ... up to 60 s);
 // offline, nothing starts until `onOnline` fires. Events are `react.*` log lines (docs/observability.md).
 

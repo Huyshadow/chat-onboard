@@ -51,6 +51,9 @@ export function createBrowserRuntime(deps: BrowserRuntimeDeps): BrowserRuntime {
         case 'read':
           state.holding?.resources?.engine.markRead(msg.convId);
           return;
+        case 'wantReactPart':
+          state.holding?.resources?.reactCatalogue?.want(msg.key, msg.part);
+          return;
         case 'front':
           void state.holding?.application?.front();
           return;

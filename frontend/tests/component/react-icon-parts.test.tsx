@@ -36,7 +36,7 @@ describe('ReactIcon draws parts', () => {
     expect(missingCalls).toEqual([]);
   });
 
-  it('no idle localPath: the placeholder, no network wait, and one react.part_missing', () => {
+  it('no idle localPath: the placeholder, no network wait, and a miss reported (the page source then asks the device to download it)', () => {
     const { s, missingCalls } = source();
     const { container } = mount('mine-x', [row('mine-x', {})], s);
     expect(container.querySelector('img')).toBeNull();

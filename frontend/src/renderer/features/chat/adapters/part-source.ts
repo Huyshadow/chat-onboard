@@ -8,6 +8,11 @@ export interface PartSourceDeps {
   text(localPath: string): Promise<string>;
   whenUrlReady?(localPath: string, cb: () => void): () => void;
   workerReads?: boolean;
+  /**
+   * The page wants this part now: asks the chat side to download it (desktop: the chat process; web: the Worker). Called on every
+   * `missing`, not once: the download queue dedups, and a part that failed for good must be askable again.
+   */
+  want(key: string, part: ReactPartName): void;
   /** The page's observer (undefined while observing is off). */
   observer?(): ReactObserver | undefined;
   /** Where the debug line goes (default: `console.debug`, one JSON line like the page observer's). */
@@ -17,7 +22,8 @@ export interface PartSourceDeps {
 /**
  * The page's `ReactPartSource` (react asset sync). `missing` is the page's `react.part_missing` (debug): the pill or clip wanted a
  * part the device has not downloaded. One line and one observer event per key and part for the life of the page, so a list of
- * pills scrolled in and out of view does not repeat it.
+ * pills scrolled in and out of view does not repeat it. Nothing is downloaded until the page asks: every `missing` also calls
+ * `want` (no once-only: the chat side dedups, and a part that failed with a 4xx can be asked for again later).
  */
 export function createPartSource(deps: PartSourceDeps): ReactPartSource {
   const reported = new Set<string>();
@@ -28,6 +34,7 @@ export function createPartSource(deps: PartSourceDeps): ReactPartSource {
     ...(deps.whenUrlReady && { whenUrlReady: deps.whenUrlReady }),
     ...(deps.workerReads && { workerReads: true }),
     missing(key: string, part: ReactPartName) {
+      deps.want(key, part);
       const id = `${key}/${part}`;
       if (reported.has(id)) return;
       reported.add(id);

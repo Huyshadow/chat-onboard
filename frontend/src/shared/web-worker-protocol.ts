@@ -1,5 +1,5 @@
 import { z } from 'zod/mini';
-import type { ReactEvent, ReactOpWire } from './domain/chat-domain';
+import { REACT_PART_NAMES, type ReactEvent, type ReactOpWire, type ReactPartName } from './domain/chat-domain';
 import type { ChatViewAction, ChatViewMessage, ChatViewReact, ChatViewReactUpload, ChatViewReceipts, ChatViewSnapshot, ChatViewState, ReactLast } from './domain/chat-view';
 import { CHAT_NAME_PATTERN, CHAT_PAGE, MAX_CHAT_BODY, MAX_DAL_UNSENT, MAX_LOG_ROWS, MAX_REACT_APPLIED, MAX_REACT_ROWS, MAX_REACT_VIEW_CHATS, MAX_REACT_VIEW_MSGS, MAX_TITLE_MEMBERS } from './limits';
 import { WebChatSnapshot, WebMessage, WebReactLast, WebReacts, WebReceipts } from './web-chat';
@@ -93,6 +93,8 @@ export type ToWorker =
   | { type: 'receipts'; convId: number }
   // The person sees this conversation (shown, tab visible): the Worker marks it read up to what it has.
   | { type: 'read'; convId: number }
+  // The page wants one part of a react (a pill's still, a clip): the Worker's catalogue downloads it first in line. No reply.
+  | { type: 'wantReactPart'; key: string; part: ReactPartName }
   // The tab became visible: the Worker's engine asks getDifference.
   | { type: 'front' }
   // "Load older" (G7): the page before `beforeSeq` from the store, and from the server once the store runs out.
@@ -106,6 +108,7 @@ export const ToWorker = z.discriminatedUnion('type', [
   z.object({ type: z.literal('titles'), items: z.array(TitleRow).check(z.maxLength(500)) }),
   z.object({ type: z.literal('receipts'), convId: Id }),
   z.object({ type: z.literal('read'), convId: Id }),
+  z.object({ type: z.literal('wantReactPart'), key: Text(64), part: z.enum(REACT_PART_NAMES) }),
   // The tab became visible: getDifference (spec §6.3 "app back to front").
   z.object({ type: z.literal('front') }),
   z.object({ type: z.literal('older'), id: z.number().check(z.int(), z.minimum(0)), convId: Id, beforeSeq: Id }),

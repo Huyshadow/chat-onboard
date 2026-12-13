@@ -1,4 +1,4 @@
-import type { ReactEvent } from '@shared/domain/chat-domain';
+import type { ReactEvent, ReactPartName } from '@shared/domain/chat-domain';
 import type { ChatViewEngineEvent, ChatViewMessage } from '@shared/domain/chat-view';
 import type { WebChatSnapshot, WebAction } from '@shared/web-chat';
 import type { FromWorker } from '@shared/web-worker-protocol';
@@ -35,6 +35,8 @@ export interface WorkerChatApi extends WebChatApi {
   onEngine(cb: (e: ChatViewEngineEvent) => void): () => void;
   /** v1/4: what the Worker's engine tells the page's reaction lane, as it comes. */
   onReact(cb: (e: ReactEvent) => void): () => void;
+  /** The page wants one part of a react: the Worker's catalogue downloads it first in line (no reply). */
+  wantReactPart(key: string, part: ReactPartName): void;
   /** A new Worker replaced a crashed one: attach the signed-in account to it again. */
   reattach(): void;
   /** The chat list kept in the Worker's store, for the offline chat list. */

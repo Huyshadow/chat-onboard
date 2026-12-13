@@ -93,6 +93,7 @@ export function createDesktopChatAccess(api: DesktopApi, probe: PageProbe = crea
       reactDismiss: (req) => api.chat.reactDismiss(req),
       reactDelete: (req) => api.chat.reactDelete(req),
       reactPartText: (req) => api.chat.reactPartText(req),
+      wantReactPart: (req) => api.chat.wantReactPart(req),
       onReactLibraryChanged: (listener) => api.chat.onReactLibraryChanged(listener),
     },
     settings: {

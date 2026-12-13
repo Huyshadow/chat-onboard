@@ -2,7 +2,7 @@
 // domain types it speaks; the desktop adapter implements this over the preload bridge, so presentation never names an IPC channel or schema.
 import type { AnyChannel, RequestIn, ResultOf } from '@shared/ipc/contract';
 import type { chatChanged, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress, PayloadOf, settingsChanged } from '@shared/ipc/events';
-import type { chatAttach, chatConversations, chatDiscard, chatLogin, chatLogout, chatReactDelete, chatReactDismiss, chatReactPartText, chatReactUpload, chatReactUploads, chatResetData, chatRetry, chatSaveAttachment, chatSearch, chatSend, chatStatus, chatTryAgain } from '@shared/ipc/channels/chat';
+import type { chatAttach, chatConversations, chatDiscard, chatLogin, chatLogout, chatReactDelete, chatReactDismiss, chatReactPartText, chatReactUpload, chatReactUploads, chatResetData, chatWantReactPart, chatRetry, chatSaveAttachment, chatSearch, chatSend, chatStatus, chatTryAgain } from '@shared/ipc/channels/chat';
 import type { settingsGet, settingsUpdate } from '@shared/ipc/channels/settings';
 
 export type { ChatAttachment, ChatMessage, ChatSearchHit, ChatStatus, Conversation, ConversationTitle } from '@shared/ipc/channels/chat';
@@ -48,6 +48,8 @@ export interface DesktopChatPort {
   reactDelete(req: RequestIn<typeof chatReactDelete>): Reply<typeof chatReactDelete>;
   /** The Lottie JSON of a downloaded react part (its `r/<sha256>` path); the page hands it to the animation worker as data. */
   reactPartText(req: RequestIn<typeof chatReactPartText>): Reply<typeof chatReactPartText>;
+  /** The page wants one part of a react (a pill's still, a clip): the chat process downloads it first in line. Fire and forget. */
+  wantReactPart(req: RequestIn<typeof chatWantReactPart>): Reply<typeof chatWantReactPart>;
   onReactLibraryChanged(listener: (event: PayloadOf<typeof chatReactLibraryChanged>) => void): Unsubscribe;
 }
 

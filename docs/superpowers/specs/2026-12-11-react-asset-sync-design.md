@@ -1,7 +1,8 @@
 # React asset sync — design (11 Dec 2026)
 
 Status: approved 11 Dec. The database change in §5.1 is a **proposal**; nothing is applied to
-Postgres until the user approves it.
+Postgres until the user approves it. **Changed 12–13 Dec: §8 replaces approach C (§4), the sync
+and queue rules in §5.4 and the "enqueue at sync" steps in §5.5 A and C. Read §8 first.**
 
 ## 1. Intent
 
@@ -281,3 +282,165 @@ sequenceDiagram
 - Queue concurrency and backoff numbers (start at 3 parallel, tune with the bench).
 - Exact system-user id for builtin media.
 - Whether `static_path` / `animation_path` can be dropped in a later migration.
+
+## 8. Changes 12–13 Dec (CDN-shaped, local origin, on demand, retry rules, cleanup)
+
+Decided 12 Dec (report `reports/Reaction asset delivery at scale.md`), reworked 13 Dec for the
+1M-device case. Where this section and §4–§5 disagree, this section wins.
+
+### 8.1 Why it changed
+
+At 1M devices, §5 sends every builtin file, identical for everyone, through `GET /media/{id}`:
+Bearer auth + a `CanReadMedia` jsonpath query in Postgres + a blob read per request. That is
+~30M origin requests for 120 files that never change, and ~1–3M in minutes when a popular builtin
+is replaced. Retry rules and a server brake only slow that down. Builtin files must be **public,
+content-addressed and cacheable**, so a CDN can answer them. We build that shape now and serve it
+from our own core. The real CDN later changes one setting, not code.
+
+### 8.2 Where a part comes from
+
+| React | URL | Auth | Server work per request |
+|---|---|---|---|
+| Builtin (`owner_id IS NULL`) | `<assetRoot>/reacts/<sha256>` | none, no credentials | static file read |
+| Custom | `GET /media/{media_id}` (unchanged) | Bearer + `CanReadMedia` | DB check + blob read |
+
+- `assetRoot` is client config. Dev and now: the core's own origin + `/assets`. Later: the CDN
+  host. Nothing else changes.
+- The core gains `GET /assets/reacts/<sha256>`: unauthenticated, read-only, path must match
+  `^[0-9a-f]{64}$`, serves from `CHAT_ASSET_DIR`, headers `Cache-Control: public,
+  max-age=31536000, immutable`, `ETag: "<sha256>"`, `Access-Control-Allow-Origin: *`, the part's
+  Content-Type (`image/webp`, `image/png`, `application/json`). No DB.
+- The loader (`chat reacts load`) writes each builtin part to `CHAT_ASSET_DIR/reacts/<sha256>`
+  (temp + rename) and writes `parts` with `sha256` + `bytes`. A builtin part needs no `media_id`
+  and no media row. `parts` is JSON, so this needs **no new migration**.
+- The client fetch for `assetRoot` URLs is its own code path: no `Authorization`, no device
+  headers, no cookies. Desktop downloads in the chat process (no CORS, no CSP change). Web fetches
+  from the Worker with `credentials: 'omit'`.
+- `CanReadMedia`'s builtin-part branch (§5.2) is no longer used by clients and is removed. Custom
+  parts keep their branch.
+- Later, not now: the builtin list as one versioned file on the asset root, so a reconnect storm
+  does not call the per-user `GET /reacts` for builtins.
+
+### 8.3 Download on demand (replaces approach C)
+
+- `sync()` and the `byKey` lookup store rows only and download nothing. A bundled part whose
+  sha256 matches is still recorded as downloaded.
+- The page asks for one part when it needs it: `want(key, part)`. A pill or picker icon with no
+  still wants `idle`, picker hover wants `hover`, a tap wants `activate` + `effect`, a landing wants
+  `center` + `around`. `want` puts the job first in line.
+- `need(key)` only looks up an unknown key. It no longer queues parts.
+- Sign-in downloads 0 part bytes (was ~23.8 MB). A tap never waits on the network.
+
+### 8.4 Fallback when a clip is missing
+
+A tap or landing whose clip is not on the device plays a generic burst drawn in code from the
+still (`fallback-burst.ts`). With no still, the placeholder stays and nothing plays.
+
+### 8.5 Retry rules (option B + review 13 Dec)
+
+There is one queue lane per origin (asset root, `/media`). Each lane pauses on its own. Per job
+`(key, rev, part)`, in memory:
+
+| Failure | What the lane does | When the part can be asked for again |
+|---|---|---|
+| 429 or 503 with `Retry-After` | **Pause this lane** for `Retry-After` (+0–20 % jitter). No try used. | Automatically after the pause |
+| Network error, 5xx, 408 | Full-jitter backoff: `random(0, min(60 s, 1 s × 2^(n-1)))` | Next try, up to **5 tries** per episode |
+| 5 transient tries used up | Job stops. The part enters a **cooldown of 5 min ± 20 %**. | After the cooldown, on the next `want` |
+| Other 4xx, or `Rejected` (size, sha256, format) | Job stops. The part is **blocked for this rev**. | When the react's rev changes, or after a restart |
+| Offline | Pause, no try used (unchanged) | On `onOnline` |
+
+- **`want` during a cooldown or block does nothing** (no job, no request). The page calls `want`
+  on every `missing`, so without this rule every render starts a new 5-try episode.
+- **The try counter resets only on success, on a rev change, or when the cooldown ends.** A new
+  `want` never resets it.
+- Cooldowns and blocks reset on restart. Accepted: at most 5 more tries per part per device.
+- Pause per lane, not per part: one origin's 429 means that origin is busy for every part on it.
+  A single broken file is a 4xx / `Rejected` and only blocks that file.
+- **`Retry-After` (review 13 Dec):** parse both forms of RFC 9110, delay-seconds and HTTP-date
+  (a date in the past = 0). **Cap the pause at 10 min**, so one bad header cannot stop a lane for
+  an hour. 429 / 503 **without** a usable `Retry-After` counts as transient (backoff, try used).
+- **Lookups get the same rule (review 13 Dec, C8):** `byKey` is already single-flight per key.
+  A network error or 5xx on it now counts toward the same 5 tries → 5 min cooldown, per key. A
+  `want` / `need` for a key in a lookup cooldown makes no request. A 404 stays in `notFound`
+  until the next sync, as today.
+- **Request timeout (review 13 Dec):** every part / lookup request carries
+  `AbortSignal.timeout` (today 10 s for the whole request, body included). A timeout is a
+  transient failure. For big clips this becomes an **idle timeout** (no bytes for 10 s), not a
+  total one, so a slow link that keeps moving is not cut off.
+- **Session guard (review 13 Dec):** `stop()` (sign-out, Worker handing over the lock) aborts
+  every request in flight through one `AbortController` per session, and the catalogue gets its
+  own `stopped` flag. After `stop()` nothing is written: no `files.save`, no `setReactPart`, no
+  `upsertReacts`. Today `perform()` checks `stopped` only after `setReactPart`, and a lookup in
+  flight still upserts after stop. Both are fixed: check before every write.
+- **This replaces the code as built so far:** today a transient failure retries forever (60 s
+  cap, no limit) and a 4xx / `Rejected` drops the job, so the next `want` fetches again on every
+  render. §11 C12 ("1 request per device") and Q14 ("the request aborts") hold only once this
+  section is built.
+
+### 8.6 Server brake (custom parts on `/media` only)
+
+`GET /media/{id}` for a media that `IsReactPart` says is a custom react's part:
+- more than N in flight on this core → **503 + `Retry-After: 1–5 s`** (jittered), answered before
+  the blob read;
+- the caller's token bucket is empty → **429 + `Retry-After`** = time to the next token;
+- in memory per core, no Redis; N, bucket size and refill are config with code defaults.
+
+Attachments are never braked. The `/assets` route has no brake: it is a cheap static read, and in
+production the CDN sits in front of it.
+
+### 8.7 Cleanup of old part files (review 13 Dec: at startup)
+
+- Runs **once at startup, before the queue starts and before any part URL reaches the page**.
+  **Desktop only for the MVP** (review 13 Dec, F6): chat process, after `load()`. **Web runs no
+  cleanup for now**: the Worker restarts while the page lives (respawn, "use here"), so its start
+  is not a safe "startup". The cost is small, because the browser may evict Cache Storage anyway.
+  Later: run it only on the first Worker start after a page load.
+- **Skip cleanup when `load()` failed** (review 13 Dec, F5): with no rows read, every file would
+  look like an orphan. Rows that loaded but are truly empty (e.g. the SQLite rebuild wiped the
+  table) still clean everything; sync brings the rows back and parts download again on demand.
+- Deletes every saved part file whose sha256 no stored `reacts` row points to (old versions after
+  a replace, deleted custom reacts). Retired reacts keep their row, so their files stay. Bundled
+  files are never touched. `*.tmp` files are removed as today.
+- Why startup: after a sync, the page or the animation worker may still read an old file through a
+  `localPath` handed out just before. At startup nothing holds one, so there is no race and no
+  reference counting. An orphan waits until the next restart, which is a few MB at most.
+- Web: an open object URL is a copy of the blob, so deleting the Cache Storage entry does not break
+  a page that already drew it.
+- Later: a size cap for custom reacts, least recently played first.
+
+### 8.7a A file is missing but the row says downloaded (review 13 Dec, F2 / F3)
+
+The browser evicted Cache Storage (web), or someone deleted `userData/reacts` (desktop). The row
+still has `localPath`, so today `want` returns early and the pill stays on the still for good.
+
+- The page reports a failed read: web blob read empty, desktop `media://r/<sha>` img error or IPC
+  read error → `want(key, part, { missingFile: true })`.
+- The chat process / Worker checks `files.has(sha256)`. Only if it is really gone does it clear
+  that `localPath` (rev-guarded: `WHERE key AND rev`) and queue the part.
+- The re-download uses the **same try counter, cooldown and block** as §8.5, so a cache that keeps
+  evicting the file cannot cause a download loop.
+
+### 8.8 Testing additions
+
+- Backend: `/assets/reacts/<sha>` serves the loader's file with the immutable + CORS headers and no
+  auth; a bad name is 404 and `..` never escapes the dir. The loader writes builtin parts to the
+  asset dir with no media row. Brake: 503 over the cap, 429 on an empty bucket, both with
+  `Retry-After`; attachments never braked.
+- Client queue (fake timers): a builtin part is fetched from `assetRoot` with no auth header, a
+  custom one from `/media`; `Retry-After` pauses only its lane and uses no try; 5 transient
+  failures → cooldown, `want` inside it makes no request, after it makes one; 4xx / `Rejected`
+  block until a new rev; backoff stays inside the jitter range. `Retry-After` as seconds and as an
+  HTTP date both pause the lane, and 3600 is capped to 10 min. A request that never answers times
+  out and counts as transient. After `stop()`, a download that finishes late writes no file and
+  no row, and the fetch was aborted.
+- Catalogue lookups: a `byKey` that fails 5 times puts the key in cooldown; a `want` inside it
+  makes no request; a lookup that resolves after `stop()` upserts nothing.
+- Missing file: a `missingFile` want with the file gone clears the path and fetches once; with the
+  file present it fetches nothing; repeated evictions stop at the cooldown.
+- Catalogue: `sync()` makes no part request; `want` of a matching bundled part makes none.
+- Cleanup: an orphan is deleted, a retired react's file and a bundled file are kept, and cleanup
+  ends before the first part URL is returned. A failed `load()` deletes nothing. Web runs no
+  cleanup.
+- Live e2e: sign-in downloads 0 part bytes; the first pill on screen fetches its still from
+  `/assets`; a tap with no clip plays the burst; the proxy answering 429 on `/assets` pauses that
+  lane, and custom downloads on `/media` keep going.

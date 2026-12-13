@@ -4,10 +4,13 @@ import { createPartQueue, type PartQueue, type PartQueueDeps } from './part-queu
 import type { ReactionCache } from './reaction-cache';
 
 // The v1 react catalogue on the device (spec §6.5, ERD `reacts`). The server lists builtins + mine; someone else's custom
-// react is looked up by key the first time a message uses it (§8.14). Each version's parts (idle, hover, ...) are
-// downloaded once per rev by the part queue (stills first, animations after) and recorded as `localPath` on the row;
-// until then the pill draws a placeholder. A replace (rev + 1, new bytes) drops the old paths and downloads the new
-// parts; a delete keeps drawing the react on old messages and only hides it in the picker.
+// react is looked up by key the first time a message uses it (§8.14). Nothing is downloaded up front: a sync or a lookup
+// only stores the rows (their parts with the server's hash, no file yet). A part (idle, hover, ...) is downloaded when the
+// page needs it (`want(key, part)`: a pill with no still, a clip that is not on the device), by the part queue, at the front,
+// once per rev, and recorded as `localPath` on the row; until then the page draws a placeholder (or a generic effect for a
+// tap). A part this build bundles with the server's hash counts as downloaded without a fetch. A replace (rev + 1, new bytes)
+// drops the old paths, so the page wants the new parts again; a delete keeps drawing the react on old messages and only
+// hides it in the picker.
 
 // The catalogue port (the HTTP client in adapters/server/reacts-api.ts implements it).
 
@@ -75,10 +78,15 @@ export interface ReactCatalogue {
   load(): Promise<void>;
   /** Reads the stored catalogue again after someone else wrote it (an upload became ready); onReady hears it. */
   refresh(): Promise<void>;
-  /** Login / reconnect: the delta since the stored cursor (all of it while a stored row has no parts), then queues every part that is missing. */
+  /** Login / reconnect: the delta since the stored cursor (all of it while a stored row has no parts), stored; a bundled part is recorded, none is downloaded. */
   sync(): Promise<void>;
-  /** A message uses `reactKey`: look it up when unknown, and move its missing parts to the front of the download queue. */
+  /** A message uses `reactKey`: look it up when unknown and store it. Downloads nothing (the page asks for the parts it draws with `want`). */
   need(reactKey: string): void;
+  /**
+   * The page wants this one part of `reactKey` now: looks the react up when unknown, then queues the part (high priority, at the
+   * front) unless it is already on the device or bundled. Safe to call again and again: the queue holds one job per key, rev and part.
+   */
+  want(reactKey: string, part: ReactPartName): void;
   /** Gets the whole stored catalogue (ordered by reactId) after each change; returns the unsubscribe. */
   onReady(cb: (rows: ReactRecord[]) => void): () => void;
   /** The stored catalogue as last read (empty until the first read). */
@@ -163,18 +171,21 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     void track(job);
   }
 
-  /** Queues the parts of `r` that have no file: the still before everything else, the animations in the background. Returns how many it queued (a bundled part is recorded, not queued). */
-  function enqueueParts(r: ReactRecord): number {
-    let queued = 0;
-    for (const [name, p] of missing(r)) {
-      if (deps.bundled?.(r.reactKey, name) === p.sha256) {
-        markBundled(r, name);
-        continue;
-      }
-      queue?.enqueue(r.reactKey, r.rev, name, p, name === 'idle' ? 'high' : 'low');
-      queued++;
+  /** Records every part of `r` that the build bundles with the server's hash; the others wait until the page wants them. */
+  function recordBundled(r: ReactRecord): void {
+    for (const [name, p] of missing(r)) if (deps.bundled?.(r.reactKey, name) === p.sha256) markBundled(r, name);
+  }
+
+  /** The page wants `name` of `r`: a part with no file is recorded as bundled or queued first in line. */
+  function wantPart(r: ReactRecord, name: ReactPartName): void {
+    const p = r.parts[name];
+    if (!p || p.localPath !== undefined) return;
+    if (deps.bundled?.(r.reactKey, name) === p.sha256) {
+      markBundled(r, name);
+      return;
     }
-    return queued;
+    queue?.enqueue(r.reactKey, r.rev, name, p, 'high');
+    queue?.front(r.reactKey);
   }
 
   /** One job per key at a time; a failure is logged and leaves the placeholder. */
@@ -188,7 +199,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     return track(p);
   }
 
-  /** Looks an unknown react up by key, stores it and puts its parts first in the queue. */
+  /** Looks an unknown react up by key and stores it. */
   function lookup(reactKey: string): Promise<void> {
     return run(reactKey, async () => {
       const r = await deps.api.byKey(reactKey);
@@ -198,9 +209,6 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       }
       await deps.store.upsertReacts([recordOf(r)]);
       await refresh();
-      const stored = known.get(reactKey);
-      if (stored) enqueueParts(stored);
-      queue?.front(reactKey);
     });
   }
 
@@ -218,23 +226,28 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       await deps.store.upsertReacts(page.reacts.map(recordOf), page.rev);
       notFound.clear();
       await refresh();
-      let queued = 0;
-      for (const r of list) queued += enqueueParts(r);
-      const fields = { since_rev: since, rev: page.rev, reacts: page.reacts.length, queued, ms: Date.now() - started };
-      if (queued > 0) deps.log.info('react.catalog_synced', fields);
+      for (const r of list) recordBundled(r);
+      const fields = { since_rev: since, rev: page.rev, reacts: page.reacts.length, ms: Date.now() - started };
+      if (page.reacts.length > 0) deps.log.info('react.catalog_synced', fields);
       else deps.log.debug('react.catalog_synced', fields);
       observe.emit('react.catalog_synced', fields);
     },
 
     need(reactKey) {
       void track(load().then(() => {
-        const stored = known.get(reactKey);
-        if (stored) {
-          if (enqueueParts(stored) > 0) queue?.front(reactKey);
-          return;
-        }
-        if (notFound.has(reactKey)) return;
+        if (known.has(reactKey) || notFound.has(reactKey)) return;
         return lookup(reactKey);
+      }).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { reactKey, error: String(err) })));
+    },
+
+    want(reactKey, part) {
+      void track(load().then(async () => {
+        if (!known.has(reactKey)) {
+          if (notFound.has(reactKey)) return;
+          await lookup(reactKey);
+        }
+        const stored = known.get(reactKey);
+        if (stored) wantPart(stored, part);
       }).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { reactKey, error: String(err) })));
     },
 

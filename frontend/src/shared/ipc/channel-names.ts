@@ -30,6 +30,7 @@ export const CHANNELS = {
   chatReactUploads: 'chat:reactUploads',
   chatReactDismiss: 'chat:reactDismiss',
   chatReactDelete: 'chat:reactDelete',
+  chatWantReactPart: 'chat:wantReactPart',
   chatAttach: 'chat:attach',
   chatSaveAttachment: 'chat:saveAttachment',
   chatDiscard: 'chat:discard',

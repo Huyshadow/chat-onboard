@@ -1,4 +1,5 @@
 import { openReactPartCache, type ReactPartCache } from '@shared/react-part-cache';
+import type { ReactPartName } from '@shared/domain/chat-domain';
 import { reactPartSha } from '@shared/react-part-path';
 import type { PageProbe } from '../../ports/page-probe';
 import type { ReactPartSource } from '../../ports/react-part-source';
@@ -12,7 +13,7 @@ import { createPartSource } from '../part-source';
  */
 const MAX_TEXTS = 24;
 
-export function createWebPartSource(deps: { caches?: CacheStorage; urls?: Pick<typeof URL, 'createObjectURL'>; probe?: PageProbe }): ReactPartSource {
+export function createWebPartSource(deps: { caches?: CacheStorage; urls?: Pick<typeof URL, 'createObjectURL'>; probe?: PageProbe; want?: (key: string, part: ReactPartName) => void }): ReactPartSource {
   const urls = deps.urls ?? URL;
   // No Cache Storage (not a secure context): the Worker downloads nothing either, so every part stays missing.
   const cache: Pick<ReactPartCache, 'blob'> = deps.caches ? openReactPartCache(deps.caches) : { blob: async () => undefined };
@@ -67,6 +68,7 @@ export function createWebPartSource(deps: { caches?: CacheStorage; urls?: Pick<t
       if (sha !== null) void read(sha).then((ok) => { if (ok && live) cb(); });
       return () => { live = false; };
     },
+    want: (key, part) => deps.want?.(key, part),
     // The animation worker opens the same Cache Storage (same origin and secure context as this page).
     workerReads: deps.caches !== undefined,
     ...(deps.probe && { observer: () => deps.probe!.observer() }),

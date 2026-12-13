@@ -8,7 +8,7 @@ import type { ReactObserver } from '../../src/shared/observe/event';
 import { fakeCaches } from '../helpers/fake-caches';
 
 const SHA = '12'.repeat(32);
-const idle = { url: () => null, text: async () => '' };
+const idle = { url: () => null, text: async () => '', want: () => undefined };
 
 describe('react.part_missing', () => {
   it('is one debug line and one observer event per key and part, then silent', () => {
@@ -32,9 +32,42 @@ describe('react.part_missing', () => {
   });
 });
 
+describe('a miss asks the chat side for the part', () => {
+  it('calls want on every miss (the line and the event stay once per key and part), so a part that failed can be asked for again', () => {
+    const want = vi.fn();
+    const events: unknown[] = [];
+    const source = createPartSource({ ...idle, want, debug: () => undefined, observer: () => ({ emit: (e) => events.push(e) }) });
+    source.missing('fire', 'hover');
+    source.missing('fire', 'hover');
+    source.missing('fire', 'idle');
+    expect(want.mock.calls).toEqual([['fire', 'hover'], ['fire', 'hover'], ['fire', 'idle']]);
+    expect(events).toHaveLength(2);
+  });
+
+  it('desktop: wantReactPart over the chat port, fire and forget (a refusal or a rejection is swallowed)', async () => {
+    const wantReactPart = vi.fn()
+      .mockResolvedValueOnce({ ok: true, data: { accepted: true } })
+      .mockRejectedValueOnce(new Error('port closed'));
+    const source = createDesktopPartSource({ reactPartText: vi.fn(), wantReactPart } as never);
+    source.missing('fire', 'hover');
+    expect(wantReactPart).toHaveBeenCalledWith({ key: 'fire', part: 'hover' });
+    expect(() => source.missing('fire', 'hover')).not.toThrow();
+    await Promise.resolve();
+    expect(wantReactPart).toHaveBeenCalledTimes(2);
+  });
+
+  it('web: the page tells the worker through the given want; without one a miss is only reported', () => {
+    const want = vi.fn();
+    const source = createWebPartSource({ caches: fakeCaches().caches, want });
+    source.missing('fire', 'around');
+    expect(want).toHaveBeenCalledWith('fire', 'around');
+    expect(() => createWebPartSource({}).missing('fire', 'around')).not.toThrow();
+  });
+});
+
 describe('desktop part source', () => {
   it('names a part by the media://r/<sha256> protocol and rejects a path that is not one', () => {
-    const source = createDesktopPartSource({ reactPartText: vi.fn() });
+    const source = createDesktopPartSource({ reactPartText: vi.fn(), wantReactPart: vi.fn() });
     expect(source.url(`r/${SHA}`)).toBe(`media://r/${SHA}`);
     expect(source.url('r/../x')).toBeNull();
     expect(source.url('bundled:like/idle')).toBeNull();

@@ -88,6 +88,7 @@ function createFake() {
       reactUploads: unavailable,
       reactDismiss: unavailable,
       reactDelete: unavailable,
+      wantReactPart: unavailable,
       onReactLibraryChanged: subscribe('chatReactLibraryChanged'),
       attach: unavailable,
       saveAttachment: unavailable,

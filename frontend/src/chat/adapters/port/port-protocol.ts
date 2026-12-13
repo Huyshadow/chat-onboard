@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MAX_UPLOAD_BYTES } from '@shared/media';
 import { MAX_CHAT_BODY, MAX_DAL_UNSENT } from '@shared/limits';
+import { REACT_PART_NAMES } from '@shared/domain/chat-domain';
 import { ChatName, ClientMsgId, ConvId } from '@shared/ipc/primitives';
 import { ReactEventWire, ReactFilePick, ReactOpWire, ReactViewWire } from '@shared/ipc/channels/chat';
 
@@ -60,6 +61,7 @@ export const ChatOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('reactUploads') }).strict(),
   z.object({ op: z.literal('reactDismiss'), uploadId: z.uuid() }).strict(),
   z.object({ op: z.literal('reactDelete'), reactKey: z.string().min(1).max(64) }).strict(),
+  z.object({ op: z.literal('wantReactPart'), key: z.string().min(1).max(64), part: z.enum(REACT_PART_NAMES) }).strict(),
   z.object({ op: z.literal('discard'), clientMsgId: ClientMsgId }).strict(),
   z.object({ op: z.literal('retry'), clientMsgId: ClientMsgId }).strict(),
   AttachOp,

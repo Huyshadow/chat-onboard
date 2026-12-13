@@ -227,3 +227,71 @@ Frontend (`frontend/`)
 - [ ] **Step 2: Run** clean build first (`rm -rf .vite out .run`), then `set -o pipefail; bash scripts/test-live.sh ui tests/e2e/reaction/live-asset-sync.spec.ts | tail -40` → PASS on web and desktop.
 - [ ] **Step 3: Run** `pnpm test:live:clear` and `bench:storm` → unchanged vs main (report numbers).
 - [ ] **Step 4: Commit** `test(reacts): live asset sync e2e`.
+
+---
+
+## Part 2 (13 Dec): spec §8 — CDN-shaped local origin, on demand, retry rules, cleanup
+
+Read spec §8 first. Same Global Constraints. No new migration: builtin parts drop `media_id` inside the `parts` JSON.
+
+| Task | Status 13 Dec | Rough time |
+|---|---|---|
+| 11. On-demand `want` + fallback burst | Code done, uncommitted; 3 broken tests fixed; full unit suite 3290/3290 | commit only |
+| 12. `/assets/reacts/<sha>` route + loader writes the asset dir | Not started | 1 h |
+| 13. Client fetches builtins from `assetRoot`, one lane per origin | Not started | 1 h |
+| 14. Retry rules (§8.5) | Not started | 1 h |
+| 15. Brake on custom parts (§8.6) | `IsReactPart` + test written, uncommitted | 45 min |
+| 16. Startup cleanup (§8.7) | Not started | 45 min |
+| 17. Live e2e update | Not started | 1–2 h |
+
+### Task 11: Commit on-demand `want` + fallback burst
+
+- [ ] Review the uncommitted diff (catalogue `want`, `ToWorker.wantReactPart`, desktop IPC, `part-source.ts`, `fallback-burst.ts`); keep the 3 test fixes (`worker-gate`, `web-chat-worker` fakes, `browser-runtime` "page wants" test).
+- [ ] `pnpm test` → PASS; `pnpm typecheck` → only the known `members` errors from #309.
+- [ ] Commit `feat(reacts): download parts on demand; generic burst when a clip is missing` (frontend files only; leave the backend `IsReactPart` diff for Task 15).
+
+### Task 12: Static asset route + loader writes builtin parts to the asset dir
+
+**Files:** Create `backend/internal/core/adapters/http/assets/assets.go` (+test); modify the core router, `cmd/chat/reacts.go` (+test), `internal/core/adapters/postgres/react_parts.go`, `postgres/media.go` (drop the builtin branch of `CanReadMedia`).
+
+**Interfaces:** `GET /assets/reacts/{sha256}` per spec §8.2; env `CHAT_ASSET_DIR` (default `.run/assets`). Loader: builtin part → file `CHAT_ASSET_DIR/reacts/<sha256>` (tmp + rename), `parts.<p> = {sha256, bytes}` with no `media_id`, no media row; custom parts unchanged.
+
+- [ ] Failing tests: route serves bytes with `public, max-age=31536000, immutable`, `ETag`, `Access-Control-Allow-Origin: *`, right Content-Type, no auth; non-hex / `..` → 404; loader writes the file and no media row; `CanReadMedia` no longer allows a builtin part.
+- [ ] Implement → PASS; `go test ./...` → PASS.
+- [ ] Commit `feat(reacts): builtin parts are static files by sha256 under /assets`.
+
+### Task 13: Client fetches builtins from the asset root
+
+**Files:** `src/chat/adapters/server/reacts-api.ts` (+test), `part-queue.ts` (+test), `react-catalogue.ts`, session wiring (desktop + web), `src/shared/domain/chat-domain.ts` (`ReactPart.mediaId` optional).
+
+**Interfaces:** `assetRoot` config (default `<core origin>/assets`); `ReactsApi.asset(sha256, maxBytes)` with no auth/device headers and `credentials: 'omit'`; queue lane key = origin (`assets` | `media`).
+
+- [ ] Failing tests: builtin part (no `mediaId`) → `asset()` with no `Authorization`; custom → `part(mediaId)`; wire `parts` without `media_id` parses.
+- [ ] Implement → PASS. Commit `feat(reacts): builtin parts download from the asset root without auth`.
+
+### Task 14: Retry rules (spec §8.5)
+
+**Files:** `part-queue.ts` (+test), `reacts-api.ts` (`ReactsError.retryAfterMs` from the header).
+
+- [ ] Failing tests (fake timers, `Math.random` stubbed): 429/503 + `Retry-After` pauses only its lane, no try used; network/5xx backoff within `[0, min(60 s, 2^(n-1) s)]`; 5th transient failure → cooldown, `want` inside it → no fetch, after it → one fetch; 4xx and `Rejected` → blocked, a new rev of the same key is fetched; success resets the counter.
+- [ ] Implement → PASS. Commit `feat(reacts): retry rules — Retry-After per lane, 5 tries then cooldown, permanent errors stop`.
+
+### Task 15: Brake on custom react parts (spec §8.6)
+
+**Files:** existing `IsReactPart` diff; media HTTP handler (+test); config.
+
+- [ ] Failing tests: over the in-flight cap → 503 + `Retry-After` 1–5 s; empty bucket → 429 + `Retry-After`; an attachment is never braked.
+- [ ] Implement (in memory, no Redis) → PASS. Commit `feat(reacts): /media brakes custom react-part downloads with Retry-After`.
+
+### Task 16: Startup cleanup (spec §8.7)
+
+**Files:** `ReactPartFiles` (+`list()`, `remove(sha256)`) desktop + web (+tests), `react-catalogue.ts` (+test).
+
+- [ ] Failing tests: orphan deleted; retired react's file and bundled part kept; the first `url()` / `want` waits until cleanup is done.
+- [ ] Implement → PASS. Commit `feat(reacts): delete orphan part files at startup`.
+
+### Task 17: Live e2e update
+
+- [ ] Update `live-asset-sync.spec.ts` per spec §8.8 (0 bytes at sign-in, still from `/assets`, burst on a missing clip, 429 on `/assets` pauses that lane only).
+- [ ] Clean build (`rm -rf .vite out .run`), run with `set -o pipefail` on web and desktop → PASS; `pnpm test:live:clear` + `bench:storm` unchanged.
+- [ ] Commit `test(reacts): live asset sync e2e for the asset root and retry rules`.

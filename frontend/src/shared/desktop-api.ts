@@ -1,5 +1,5 @@
 import type { appGetInfo } from './ipc/channels/app';
-import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatReactPartText, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
+import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatReactPartText, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatWantReactPart, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
@@ -57,6 +57,8 @@ export interface DesktopApi {
     reactUploads(): Promise<ResultOf<typeof chatReactUploads>>;
     reactDismiss(req: RequestIn<typeof chatReactDismiss>): Promise<ResultOf<typeof chatReactDismiss>>;
     reactDelete(req: RequestIn<typeof chatReactDelete>): Promise<ResultOf<typeof chatReactDelete>>;
+    /** The page wants one part of a react: the chat process downloads it first in line (fire and forget). */
+    wantReactPart(req: RequestIn<typeof chatWantReactPart>): Promise<ResultOf<typeof chatWantReactPart>>;
     onReactLibraryChanged(listener: (event: PayloadOf<typeof chatReactLibraryChanged>) => void): Unsubscribe;
     attach(req: RequestIn<typeof chatAttach>): Promise<ResultOf<typeof chatAttach>>;
     saveAttachment(mediaId: string): Promise<ResultOf<typeof chatSaveAttachment>>;

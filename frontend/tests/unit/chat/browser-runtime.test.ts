@@ -234,27 +234,27 @@ async function setup(opts: { gateDeltas?: boolean; getToken?: () => Promise<stri
 }
 
 describe('browser runtime', () => {
-  it('downloads the parts of the catalogue into the sha256-keyed part store, fetching each once', async () => {
+  it('downloads a part the page wants into the sha256-keyed part store, fetching it once', async () => {
     const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3);
     const sha = bytesToHex(sha256(png));
     const gets: string[] = [];
+    const WAVE = { react_key: 'wave', react_id: 'r1', name: 'wave', owner_id: 'bob', rev: 1, deleted: false, renderer: 'gif', static_path: 'media/x', animation_path: null, sha256: 'a'.repeat(64), parts: { idle: { media_id: 'part-1', sha256: sha, bytes: png.byteLength } } };
     const reactsFetch: typeof fetch = async (input) => {
       const url = String(input);
       if (url.startsWith('/api/media/')) {
         gets.push(url);
         return new Response(png);
       }
-      if (url.startsWith('/api/reacts?')) {
-        return Response.json({
-          reacts: [{ react_key: 'wave', react_id: 'r1', name: 'wave', owner_id: 'bob', rev: 1, deleted: false, renderer: 'gif', static_path: 'media/x', animation_path: null, sha256: 'a'.repeat(64), parts: { idle: { media_id: 'part-1', sha256: sha, bytes: png.byteLength } } }],
-          rev: 1,
-        });
-      }
+      if (url === '/api/reacts/wave') return Response.json(WAVE);
+      if (url.startsWith('/api/reacts?')) return Response.json({ reacts: [WAVE], rev: 1 });
       return new Response(null, { status: 404 });
     };
     const t = await setup({ reactsFetch });
     const p = t.peer();
     t.attach(p);
+    await waitFor(() => p.statuses().includes('online'), 'chat online');
+    p.send({ type: 'wantReactPart', key: 'wave', part: 'idle' });
+    p.send({ type: 'wantReactPart', key: 'wave', part: 'idle' });
     const kept = async () => t.parts.keys('chat-react-parts').includes(`/react-parts/${sha}`);
     for (let n = 0; n < 800 && !(await kept()); n++) await sleep(5);
     expect(await kept()).toBe(true);

@@ -5,7 +5,7 @@ import type { ReactPartSource } from '../../ports/react-part-source';
 import { createPartSource } from '../part-source';
 
 /** Desktop: a downloaded part is `media://r/<sha256>` (the main process serves it); a clip's JSON is read through the chat IPC. */
-export function createDesktopPartSource(chat: Pick<DesktopChatPort, 'reactPartText'>, probe?: PageProbe): ReactPartSource {
+export function createDesktopPartSource(chat: Pick<DesktopChatPort, 'reactPartText' | 'wantReactPart'>, probe?: PageProbe): ReactPartSource {
   return createPartSource({
     url: (localPath) => {
       const sha = reactPartSha(localPath);
@@ -16,6 +16,8 @@ export function createDesktopPartSource(chat: Pick<DesktopChatPort, 'reactPartTe
       if (!result.ok) throw new Error(`react part text: ${result.error.code}`);
       return result.data.text;
     },
+    // Fire and forget: the part arrives as a catalogue change; a refused or failed ask is made again on the next miss.
+    want: (key, part) => { void Promise.resolve(chat.wantReactPart({ key, part })).catch(() => undefined); },
     ...(probe && { observer: () => probe.observer() }),
   });
 }

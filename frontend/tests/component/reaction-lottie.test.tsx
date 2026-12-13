@@ -350,3 +350,158 @@ describe('ReactionLottie, parts the device downloaded', () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 });
+
+describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () => {
+  const SHA = 'cd'.repeat(32);
+  const row = (parts: ChatViewReact['parts']): ChatViewReact => ({ id: 'h', key: 'heart', name: 'heart', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+  const source = (): ReactPartSource & { missingCalls: [string, string][] } => {
+    const missingCalls: [string, string][] = [];
+    return { url: (lp) => `media://${lp}`, text: async () => '{"v":"5"}', missing: (k, p) => { missingCalls.push([k, p]); }, missingCalls };
+  };
+  const mountWith = (fake: ReactionRenderer, src: ReactPartSource, rows: ChatViewReact[], props: Partial<ReactionLottieProps> = {}) => {
+    const onDone = vi.fn();
+    const all: ReactionLottieProps = { reactKey: 'heart', size: 20, clip: null, onDone, ...props };
+    const tree = (over: Partial<ReactionLottieProps> = {}) => (
+      <ReactionRendererContext.Provider value={fake}>
+        <ReactPartSourceContext.Provider value={src}>
+          <FrameCatalogue.Provider value={rows}><ReactionLottie {...all} {...over} /></FrameCatalogue.Provider>
+        </ReactPartSourceContext.Provider>
+      </ReactionRendererContext.Provider>
+    );
+    const view = render(tree());
+    return { ...view, onDone, rerender: (over: Partial<ReactionLottieProps>) => view.rerender(tree(over)) };
+  };
+
+  // Element.animate recorded: the burst's animations end when the test says.
+  const original = Element.prototype.animate;
+  const finishers: (() => void)[] = [];
+  const cancels = vi.fn();
+  const stubAnimate = () => {
+    Element.prototype.animate = function () {
+      let resolve!: () => void;
+      let reject!: (e: unknown) => void;
+      const finished = new Promise<Animation>((res, rej) => { resolve = () => res(undefined as never); reject = rej; });
+      finished.catch(() => undefined);
+      finishers.push(resolve);
+      return { finished, cancel: () => { cancels(); reject(new DOMException('cancelled', 'AbortError')); } } as unknown as Animation;
+    } as typeof original;
+  };
+  afterEach(() => { Element.prototype.animate = original; finishers.length = 0; cancels.mockClear(); vi.unstubAllGlobals(); });
+
+  it('a tap with nothing downloaded plays the code-drawn burst from the still, asks for the parts, and ends with ended (not failed)', async () => {
+    stubAnimate();
+    const fake = new FakeRenderer();
+    const src = source();
+    const { onDone } = mountWith(fake, src, [row({ idle: `r/${SHA}` })], { clip: 'tap', size: 14 });
+    expect(fake.plays).toHaveLength(0);
+    expect(src.missingCalls).toEqual([['heart', 'around'], ['heart', 'center']]);
+    expect(visible(host())).toBe(true);
+    expect(host()!.parentElement).toBe(document.body); // a tap's host is on the page body, as for a clip
+    expect(host()!.children.length).toBe(7); // the still's pop + 6 copies
+    expect(onDone).not.toHaveBeenCalled();
+    await act(async () => { for (const f of finishers) f(); });
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith('ended');
+    expect(visible(host())).toBe(false);
+    expect(host()!.children).toHaveLength(0);
+  });
+
+  it('a long press with nothing downloaded plays the burst too', async () => {
+    stubAnimate();
+    const fake = new FakeRenderer();
+    const src = source();
+    const { onDone } = mountWith(fake, src, [row({ idle: `r/${SHA}` })], { clip: 'big' });
+    expect(fake.plays).toHaveLength(0);
+    expect(src.missingCalls.map(([, p]) => p)).toEqual(['effect', 'center']);
+    expect(host()!.children.length).toBe(7);
+    await act(async () => { for (const f of finishers) f(); });
+    expect(onDone).toHaveBeenCalledWith('ended');
+  });
+
+  it('a tap that has center but lacks around plays center and still asks for around', () => {
+    stubAnimate();
+    const fake = new FakeRenderer();
+    const src = source();
+    mountWith(fake, src, [row({ idle: `r/${SHA}`, center: `r/${SHA}` })], { clip: 'tap', size: 14 });
+    expect(src.missingCalls).toEqual([['heart', 'around']]);
+    expect(finishers).toHaveLength(0); // no burst: there is a clip to play
+  });
+
+  it('a long press with effect but no activate plays effect and asks for activate', () => {
+    has('effect.json');
+    const fake = new FakeRenderer();
+    const src = source();
+    mountWith(fake, src, [row({ idle: `r/${SHA}`, effect: 'bundled:heart/effect' })], { clip: 'big' });
+    expect(fake.plays.map((p) => p.req.file)).toEqual(['effect.json']);
+    expect(src.missingCalls).toEqual([['heart', 'activate']]);
+  });
+
+  it('hover and center with nothing downloaded: no burst, the still stays, the part is asked for', () => {
+    stubAnimate();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (const clip of ['hover', 'center'] as const) {
+      const fake = new FakeRenderer();
+      const src = source();
+      const { onDone, unmount } = mountWith(fake, src, [row({ idle: `r/${SHA}` })], { clip });
+      expect(finishers).toHaveLength(0);
+      expect(src.missingCalls).toEqual([['heart', clip]]);
+      expect(onDone).toHaveBeenCalledWith('failed');
+      expect(visible(host())).toBe(false);
+      unmount();
+    }
+  });
+
+  it('under reduced motion a tap with nothing downloaded behaves as before: failed, still stays', () => {
+    stubAnimate();
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce') }));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fake = new FakeRenderer();
+    const { onDone } = mountWith(fake, source(), [row({ idle: `r/${SHA}` })], { clip: 'tap' });
+    expect(finishers).toHaveLength(0);
+    expect(onDone).toHaveBeenCalledWith('failed');
+    expect(visible(host())).toBe(false);
+  });
+
+  it('without Element.animate it behaves like reduced motion', () => {
+    Element.prototype.animate = undefined as never;
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fake = new FakeRenderer();
+    const { onDone } = mountWith(fake, source(), [row({ idle: `r/${SHA}` })], { clip: 'tap' });
+    expect(onDone).toHaveBeenCalledWith('failed');
+  });
+
+  it('leaving mid-burst cancels it and reports nothing', async () => {
+    stubAnimate();
+    const { unmount, onDone } = mountWith(new FakeRenderer(), source(), [row({ idle: `r/${SHA}` })], { clip: 'tap' });
+    expect(finishers.length).toBe(7);
+    unmount();
+    expect(cancels).toHaveBeenCalled();
+    await act(async () => { for (const f of finishers) f(); });
+    expect(onDone).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-testid="reaction-lottie-host"]')).toBeNull();
+  });
+
+  it('a clip change cancels the burst and starts the new play', () => {
+    stubAnimate();
+    const fake = new FakeRenderer();
+    const { rerender, onDone } = mountWith(fake, source(), [row({ idle: `r/${SHA}`, hover: 'bundled:heart/hover' })], { clip: 'tap' });
+    expect(finishers.length).toBe(7);
+    has('hover.json');
+    rerender({ clip: 'hover' });
+    expect(cancels).toHaveBeenCalled();
+    expect(fake.plays.map((p) => p.req.file)).toEqual(['hover.json']);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('every ask is passed on: a part reported missing is wanted again on the next play', () => {
+    stubAnimate();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fake = new FakeRenderer();
+    const src = source();
+    const { rerender } = mountWith(fake, src, [row({ idle: `r/${SHA}` })], { clip: 'hover' });
+    rerender({ clip: null });
+    rerender({ clip: 'hover' });
+    expect(src.missingCalls).toEqual([['heart', 'hover'], ['heart', 'hover']]);
+  });
+});
+

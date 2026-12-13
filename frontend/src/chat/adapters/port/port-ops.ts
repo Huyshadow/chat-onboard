@@ -18,6 +18,7 @@ export const PORT_OPS: OpTable = {
   'chat:reactUploads': () => ({ op: 'reactUploads' }),
   'chat:reactDismiss': ({ uploadId }) => ({ op: 'reactDismiss', uploadId }),
   'chat:reactDelete': ({ reactKey }) => ({ op: 'reactDelete', reactKey }),
+  'chat:wantReactPart': ({ key, part }) => ({ op: 'wantReactPart', key, part }),
   'chat:discard': (req) => ({ op: 'discard', clientMsgId: req.clientMsgId }),
   'chat:retry': (req) => ({ op: 'retry', clientMsgId: req.clientMsgId }),
 };

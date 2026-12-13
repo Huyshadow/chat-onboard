@@ -15,6 +15,7 @@ function fakeApi() {
     snapshot: async () => SIGNED_OUT,
     action: async () => SIGNED_OUT,
     loaded: () => [],
+    wantReactPart: () => undefined,
     useHere: () => undefined,
     titleCache: () => ({ save: () => undefined, load: () => [] }),
     onStatus: (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },

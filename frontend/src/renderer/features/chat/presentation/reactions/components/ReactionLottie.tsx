@@ -7,6 +7,7 @@ import { partUrl } from '@renderer/lib/reaction-anim/assets/part-url';
 import { useReactionRenderer } from '../renderer-context';
 import { ReactPartSourceContext, type ReactPartSource } from '../part-source';
 import { FrameCatalogue, ReactIcon } from './ReactIcon';
+import { playFallbackBurst, type Burst } from './fallback-burst';
 
 type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
 
@@ -51,10 +52,11 @@ const partOf = (file: ReactionClipFile): ReactPartName => file.slice(0, -'.json'
 
 /**
  * The files a clip plays, bottom first, and at which size; null when the device has none of what the clip needs (a part that is not
- * downloaded: no animation, the still stays). A long press stacks `effect` under `activate` in one group; without `effect` it plays
+ * downloaded: a tap or a long press then plays the code-drawn burst, any other clip nothing and the still stays). A long press stacks `effect` under `activate` in one group; without `effect` it plays
  * `center` big. A bundled part plays from the build's URL; a downloaded one carries its `localPath` (its JSON is read before the play),
  * or, when `workerReads` (web, a renderer that `readsParts`), plays as `src` = its `r/<sha256>` and the animation worker reads it.
- * `lacking` collects every part looked for and not there (`react.part_missing`).
+ * `lacking` collects every part looked for and not there (`react.part_missing`, and the page asks the device to download it), also when
+ * the clip plays without it (a tap with `center` but no `around`).
  */
 function filesOf(
   reactKey: string, clip: ReactionClip, row: ChatViewReact | undefined, source: ReactPartSource, lacking: ReactPartName[], workerReads: boolean,
@@ -75,8 +77,9 @@ function filesOf(
   };
   if (clip === 'tap') {
     // Without `around` the click still plays `center`, at the tap's size.
+    const around = file('around.json');
     const center = file('center.json');
-    return center && { size: 'small', files: [file('around.json'), center].filter((f) => f !== null) };
+    return center && { size: 'small', files: [around, center].filter((f) => f !== null) };
   }
   if (clip !== 'big') {
     const one = file(clip === 'hover' ? 'hover.json' : 'center.json');
@@ -95,7 +98,8 @@ const outcomeOf = (results: PlayResult[]): PlayResult['outcome'] =>
 /**
  * A react, drawn still (`ReactIcon`) and animated on top while `clip` plays. Works with any renderer: it only hands
  * the renderer a host `<span>`, and the renderer mounts its own surface there (ThorVG a canvas, CSS its elements).
- * Anything that stops a play (missing file, renderer refused, an exception) leaves the static icon; never throws.
+ * Anything that stops a play (missing file, renderer refused, an exception) leaves the static icon; never throws. A tap or a long press
+ * whose clip is not on the device yet plays a short code-drawn burst from the still instead (`fallback-burst.ts`; nothing under reduced motion).
  */
 export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onEffect }: ReactionLottieProps) {
   const renderer = useReactionRenderer();
@@ -118,10 +122,17 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
     if (!clip || !el) return;
     const handles: PlayHandle[] = [];
     let live = true;
+    let burst: Burst | null = null;
     const stopAll = () => {
       for (const h of handles) {
         try { h.stop(); } catch { logOnce('stop threw'); }
       }
+      burst?.cancel();
+    };
+    const cleanup = () => {
+      live = false;
+      stopAll();
+      setPlaying(false);
     };
     const fail = (reason: string | null) => {
       if (reason) logOnce(reason);
@@ -138,9 +149,25 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
       fail('play threw');
       return;
     }
+    // Every part looked for and not on the device is reported, and wanted: a clip that plays without one (a tap with no `around`) asks for it too.
+    for (const part of lacking) source.current.missing(reactKey, part);
     if (!plan) {
-      // Nothing downloaded to play: no wait, no network; the still stays.
-      for (const part of lacking) source.current.missing(reactKey, part);
+      // Nothing downloaded to play: no wait, no network. A tap or a long press draws a generic effect from the still meanwhile; else the still stays.
+      if (clip === 'tap' || clip === 'big') {
+        const box_ = clip === 'big' ? BIG_PX : TAP_AROUND_PX;
+        burst = playFallbackBurst({
+          host: el, still: wrap.current?.querySelector('[data-react-key]') ?? null, size, radius: Math.round(box_ * 0.4),
+          onEnd: () => {
+            if (!live) return;
+            setPlaying(false);
+            done.current?.('ended');
+          },
+        });
+        if (burst) {
+          setPlaying(true);
+          return cleanup;
+        }
+      }
       fail(`${reactKey}: no file for ${clip}`);
       return;
     }
@@ -186,11 +213,7 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
       Promise.all(clipFiles.map((f) => (f.localPath === undefined ? Promise.resolve(undefined) : source.current.text(f.localPath))))
         .then(start, () => { if (live) fail('part text unreadable'); });
     }
-    return () => {
-      live = false;
-      stopAll();
-      setPlaying(false);
-    };
+    return cleanup;
   }, [renderer, reactKey, size, clip, loop, groupBase]);
 
   // A tap's play hangs past the last row; in the thread it grew the scroll height, and the reader at the bottom was
