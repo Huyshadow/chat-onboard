@@ -38,8 +38,8 @@ export interface PartQueueDeps {
   backoffMs?: (attempt: number) => number;
   /** In [0, 1): the jitter of the retry waits, the cooldown and a Retry-After pause (default Math.random). */
   random?: () => number;
-  /** A part's file was saved and recorded on its row. */
-  onSaved(reactKey: string): void;
+  /** A part's file was saved and recorded on its row (`localPath` is what the row now holds). */
+  onSaved(reactKey: string, rev: number, part: ReactPartName, localPath: string): void;
 }
 
 export interface PartQueue {
@@ -209,7 +209,7 @@ export function createPartQueue(deps: PartQueueDeps): PartQueue {
       return;
     }
     emit('debug', 'react.part_saved', { ...ids(job), bytes, ms: Date.now() - started, skipped_get: skippedGet });
-    deps.onSaved(reactKey);
+    deps.onSaved(reactKey, rev, part, localPath);
   }
 
   async function run(job: Job): Promise<void> {

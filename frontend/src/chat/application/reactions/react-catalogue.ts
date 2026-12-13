@@ -213,7 +213,13 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     track(new Promise<void>((resolve) => { done = resolve; }));
     trailing = { done };
   };
-  const partSaved = () => {
+  const partSaved = (saved?: { reactKey: string; rev: number; part: ReactPartName; localPath: string }) => {
+    // The rows are re-read later (once per window): until then the part counts as saved, so a prefetch or the preload does not queue it again.
+    if (saved) {
+      const r = known.get(saved.reactKey);
+      const p = r?.rev === saved.rev ? r.parts[saved.part] : undefined;
+      if (r && p) known.set(r.reactKey, { ...r, parts: { ...r.parts, [saved.part]: { ...p, localPath: saved.localPath } } });
+    }
     if (windowTimer !== null) readLater();
     if (refreshDue) return;
     refreshDue = true;
@@ -224,7 +230,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     });
   };
   const queue: PartQueue | null = deps.parts
-    ? createPartQueue({ ...deps.parts, store: deps.store, log: deps.log, observe, onSaved: partSaved })
+    ? createPartQueue({ ...deps.parts, store: deps.store, log: deps.log, observe, onSaved: (reactKey, rev, part, localPath) => partSaved({ reactKey, rev, part, localPath }) })
     : null;
 
   const missing = (r: ReactRecord) => (Object.entries(r.parts) as [ReactPartName, ReactPart][]).filter(([, p]) => p.localPath === undefined);
@@ -241,11 +247,12 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     const id = `${r.reactKey}/${r.rev}/${name}`;
     if (bundling.has(id)) return;
     bundling.add(id);
-    const job = deps.store.setReactPart(r.reactKey, r.rev, name, `bundled:${r.reactKey}/${name}`)
+    const localPath = `bundled:${r.reactKey}/${name}`;
+    const job = deps.store.setReactPart(r.reactKey, r.rev, name, localPath)
       .then((saved) => {
         if (saved) {
           emit('debug', 'react.part_bundled', { key: r.reactKey, part: name });
-          partSaved();
+          partSaved({ reactKey: r.reactKey, rev: r.rev, part: name, localPath });
         }
       })
       .catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { reactKey: r.reactKey, error: String(err) }))

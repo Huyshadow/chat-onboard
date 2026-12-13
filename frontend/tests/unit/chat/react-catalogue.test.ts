@@ -70,7 +70,7 @@ function fakeServer() {
 
 type Entry = { level: string; event: string; [k: string]: unknown };
 
-function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number; preloadDelayMs?: number } = {}) {
+function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number; preloadDelayMs?: number; onEvent?: (event: string, fields: Record<string, unknown>) => void } = {}) {
   media.clear();
   const server = fakeServer();
   const store = sqliteStore();
@@ -86,7 +86,7 @@ function setup(opts: { concurrency?: number; bundled?: Record<string, string>; r
   let online = true;
   const onlineCbs = new Set<() => void>();
   const catalogue = createReactCatalogue({
-    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.preloadDelayMs !== undefined && { preloadDelayMs: opts.preloadDelayMs }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => seen.push({ event, ...fields }) },
+    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.preloadDelayMs !== undefined && { preloadDelayMs: opts.preloadDelayMs }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => { seen.push({ event, ...fields }); opts.onEvent?.(event, fields); } },
     parts: {
       fetch: async (mediaId) => {
         gets.push(mediaId);
@@ -710,6 +710,28 @@ describe('react catalogue', () => {
       await new Promise((r) => setTimeout(r, 80));
       expect(t.gets).toEqual([]);
       expect(t.events('react.prefetch')).toEqual([]);
+    });
+
+    it('a part saved while the saved rows are not re-read yet is not queued again (no second save)', async () => {
+      // The second save of a refresh window waits for the window's end to re-read the rows; a prefetch (or the preload) in that gap
+      // must still see the part as saved.
+      let t!: ReturnType<typeof setup>;
+      let asked = false;
+      t = setup({ concurrency: 1, onEvent: (event, f) => {
+        if (event !== 'react.part_saved' || f.key !== 'b' || asked) return;
+        asked = true;
+        setTimeout(() => t.catalogue.prefetch(['b']), 0);
+      } });
+      t.server.put(builtin('a', 1));
+      t.server.put(builtin('b', 2));
+      await t.catalogue.sync();
+      t.catalogue.want('a', 'idle');
+      await vi.waitFor(() => expect(t.events('react.part_saved')).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 20)); // a's re-read is done; its window is still open
+      t.catalogue.want('b', 'idle');
+      await vi.waitFor(() => expect(t.events('react.prefetch')).toHaveLength(1));
+      await t.catalogue.settled();
+      expect(t.seen.filter((e) => e.event === 'react.part_saved' && e.key === 'b').map((e) => e.part)).toEqual(['idle', 'hover']);
     });
 
     it('an unknown key is looked up, then its parts are queued low', async () => {
