@@ -1,6 +1,6 @@
 // react asset sync, Task 6: the desktop part files (userData/reacts/<sha256>).
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +20,23 @@ const setup = () => {
 afterEach(() => roots.splice(0).forEach((r) => rmSync(r, { recursive: true, force: true })));
 
 describe('desktop react part files', () => {
+  it('list names the saved parts and the leftover temp files, and nothing else; remove deletes only those', async () => {
+    const { dir, parts } = setup();
+    expect(await parts.list!()).toEqual({ parts: [], temps: [] }); // no folder yet
+    await parts.save(sha(bytes), bytes);
+    const temp = `${'a'.repeat(64)}.${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}.tmp`;
+    writeFileSync(path.join(dir, temp), 'half');
+    writeFileSync(path.join(dir, 'notes.txt'), 'x');
+    mkdirSync(path.join(dir, 'b'.repeat(64)));
+    expect(await parts.list!()).toEqual({ parts: [sha(bytes)], temps: [temp] });
+    for (const bad of ['notes.txt', '../x', 'b'.repeat(64)]) await parts.remove!(bad);
+    expect(readdirSync(dir).sort()).toEqual([sha(bytes), 'b'.repeat(64), 'notes.txt', temp].sort());
+    await parts.remove!(temp);
+    await parts.remove!(sha(bytes));
+    await parts.remove!(sha(bytes)); // already gone: no throw
+    expect(readdirSync(dir).sort()).toEqual(['b'.repeat(64), 'notes.txt']);
+  });
+
   it('keeps parts under userData/reacts', () => {
     expect(reactPartsDir('/data')).toBe('/data/reacts');
   });

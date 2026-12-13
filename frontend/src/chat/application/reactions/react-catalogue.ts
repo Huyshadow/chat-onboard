@@ -154,10 +154,30 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     for (const cb of [...listeners]) cb(list);
   }
 
-  const load = () => (loaded ??= refresh().catch((err: unknown) => {
+  const load = () => (loaded ??= refresh().then(cleanOnce, (err: unknown) => {
     loaded = null;
+    if (!cleaned && deps.parts?.files.list) emit('warn', 'react.cleanup_skipped', { error: String(err) });
     throw err;
   }));
+
+  // Desktop, once per session, inside the first load (every download waits for load, so nothing is saved meanwhile): deletes the
+  // files no stored row names (a retired react's parts are kept: old messages still draw it) and the temp files of interrupted saves.
+  // The folder is shared by every account on this machine; a file another account still uses is downloaded again when it is drawn.
+  let cleaned = false;
+  async function cleanOnce(): Promise<void> {
+    const files = deps.parts?.files;
+    if (cleaned || !files?.list || !files.remove) return;
+    cleaned = true;
+    try {
+      const keep = new Set(list.flatMap((r) => Object.values(r.parts).map((p) => p!.sha256)));
+      const { parts, temps } = await files.list();
+      const orphans = parts.filter((sha) => !keep.has(sha));
+      for (const name of [...temps, ...orphans]) await files.remove(name);
+      emit('info', 'react.parts_cleaned', { removed: orphans.length, temps: temps.length, kept: parts.length - orphans.length });
+    } catch (err) {
+      emit('warn', 'react.parts_clean_failed', { error: String(err) });
+    }
+  }
 
   // A burst of saved parts is one re-read: every save of this tick marks the catalogue dirty, one microtask reads it. Reads are
   // at most one per REFRESH_WINDOW_MS (a prefetch saves dozens of parts): the first goes at once, the saves that follow inside the

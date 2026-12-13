@@ -7,4 +7,8 @@ export interface ReactPartFiles {
   url(localPath: string): string;
   /** A Lottie part's JSON, to hand to a renderer. */
   text(localPath: string): Promise<string>;
+  /** Desktop: the saved parts (by sha256) and the temp files an interrupted save left. Absent (web): no cleanup. */
+  list?(): Promise<{ parts: string[]; temps: string[] }>;
+  /** Desktop: deletes one saved part or temp file by the name `list` gave; anything else, or a name already gone, is left alone. */
+  remove?(name: string): Promise<void>;
 }

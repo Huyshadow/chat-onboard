@@ -8,6 +8,8 @@ import { errorFields } from '@shared/observe/counts-hash';
 import { noopObserver, type ReactObserver } from '@shared/observe/event';
 
 const PART_WRITE_ERROR = { type: 'part_write_failed', component: 'react-parts', retryable: true };
+/** The temp file of one save: `<sha256>.<uuid>.tmp`. */
+const TEMP_NAME = /^[0-9a-f]{64}\.[0-9a-f-]{36}\.tmp$/;
 
 /** `userData/reacts`: shared by every identity on this machine, since a part is named by its content. */
 export const reactPartsDir = (userDataDir: string): string => path.join(userDataDir, 'reacts');
@@ -75,6 +77,25 @@ export function createDesktopReactParts({ dir, log, observe = noopObserver }: De
       const bytes = await readReactPart(dir, localPath);
       if (bytes === null) throw new Error('React part not found');
       return new TextDecoder().decode(bytes);
+    },
+
+    async list() {
+      const entries = await fs.readdir(dir, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return [];
+        throw err;
+      });
+      const files = entries.filter((e) => e.isFile()).map((e) => e.name);
+      return { parts: files.filter((n) => reactPartSha(n) === n), temps: files.filter((n) => TEMP_NAME.test(n)) };
+    },
+
+    async remove(name) {
+      if (reactPartSha(name) !== name && !TEMP_NAME.test(name)) return;
+      const file = path.join(dir, name);
+      const stat = await fs.lstat(file).catch(() => null);
+      if (!stat?.isFile()) return;
+      await fs.unlink(file).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== 'ENOENT') throw err;
+      });
     },
   };
 }

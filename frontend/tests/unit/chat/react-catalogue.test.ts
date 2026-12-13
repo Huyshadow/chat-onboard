@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogueReact, ReactsApi } from '../../../src/chat/adapters/server/reacts-api';
-import { createReactCatalogue, type ReactCatalogueDeps } from '../../../src/chat/application/reactions/react-catalogue';
+import { createReactCatalogue, recordOf, type ReactCatalogueDeps } from '../../../src/chat/application/reactions/react-catalogue';
 import { openChatDatabase, type ChatDatabase } from '../../../src/db/adapters/sqlite/database';
 import { createLogger } from '../../../src/platform/logger';
 import type { ReactPartName, ReactPartRef } from '../../../src/shared/domain/chat-domain';
@@ -370,6 +370,76 @@ describe('react catalogue', () => {
     await t.catalogue.settled();
     expect(await t.stored('like')).toEqual(before);
     expect(t.gets).toEqual([]);
+  });
+
+  describe('cleanup at startup (desktop: the files can be listed)', () => {
+    /** A catalogue over a store that already has rows, and a files folder with these names. */
+    async function boot(names: string[], opts: { failLoad?: boolean; failRemove?: boolean } = {}) {
+      const store = sqliteStore();
+      const kept = custom('kept', 'bob');
+      const retired = custom('retired', 'bob', { rev: 2, deleted: true });
+      await store.upsertReacts([recordOf(kept), recordOf(retired)], 2);
+      const folder = new Set(names);
+      const removed: string[] = [];
+      const lines: Entry[] = [];
+      const log = {
+        debug: (event: string, f?: Record<string, unknown>) => lines.push({ level: 'debug', event, ...f }),
+        info: (event: string, f?: Record<string, unknown>) => lines.push({ level: 'info', event, ...f }),
+        warn: (event: string, f?: Record<string, unknown>) => lines.push({ level: 'warn', event, ...f }),
+      };
+      const reads = vi.fn(() => (opts.failLoad ? Promise.reject(new Error('db busy')) : store.reacts()));
+      const catalogue = createReactCatalogue({
+        user: 'me', api: fakeServer().api, store: { ...store, reacts: reads }, log,
+        parts: {
+          fetch: async () => new Uint8Array(),
+          files: {
+            has: async (s) => folder.has(s), save: async (s) => `r/${s}`, url: (p) => p, text: async () => '',
+            list: async () => ({ parts: [...folder].filter((n) => !n.endsWith('.tmp')), temps: [...folder].filter((n) => n.endsWith('.tmp')) }),
+            remove: async (n) => { if (opts.failRemove) throw new Error('EBUSY'); removed.push(n); folder.delete(n); },
+          },
+          online: () => true, onOnline: () => () => undefined,
+        },
+      });
+      return { catalogue, folder, removed, lines, kept, retired, reads };
+    }
+
+    it('deletes the files no row points to and the temp files; keeps every part a row names (a retired react too)', async () => {
+      const keepShas = (r: CatalogueReact) => Object.values(r.parts).map((p) => p!.sha256);
+      const orphan = 'f'.repeat(64);
+      const t0 = custom('kept', 'bob');
+      const t1 = custom('retired', 'bob', { rev: 2, deleted: true });
+      const t = await boot([...keepShas(t0), ...keepShas(t1), orphan, `${orphan}.x.tmp`]);
+      await t.catalogue.load();
+      expect(t.removed.sort()).toEqual([orphan, `${orphan}.x.tmp`].sort());
+      expect([...t.folder].sort()).toEqual([...keepShas(t0), ...keepShas(t1)].sort());
+      expect(t.lines.filter((l) => l.event === 'react.parts_cleaned')).toEqual([expect.objectContaining({ level: 'info', removed: 1, temps: 1, kept: keepShas(t0).length + keepShas(t1).length })]);
+      // Once per session: a second load does not list again.
+      t.folder.add('e'.repeat(64));
+      await t.catalogue.load();
+      await t.catalogue.sync().catch(() => undefined);
+      expect(t.folder.has('e'.repeat(64))).toBe(true);
+    });
+
+    it('the rows could not be read: nothing is deleted (react.cleanup_skipped)', async () => {
+      const t = await boot(['f'.repeat(64)], { failLoad: true });
+      await expect(t.catalogue.load()).rejects.toThrow('db busy');
+      expect(t.removed).toEqual([]);
+      expect(t.lines.filter((l) => l.event === 'react.cleanup_skipped')).toEqual([expect.objectContaining({ level: 'warn' })]);
+    });
+
+    it('a file that cannot be removed is logged (react.parts_clean_failed); the load still succeeds', async () => {
+      const t = await boot(['f'.repeat(64)], { failRemove: true });
+      await expect(t.catalogue.load()).resolves.toBeUndefined();
+      expect(t.folder.has('f'.repeat(64))).toBe(true);
+      expect(t.lines.filter((l) => l.event === 'react.parts_clean_failed')).toEqual([expect.objectContaining({ level: 'warn' })]);
+    });
+
+    it('a part saved after the load is never swept: downloads wait for the cleanup', async () => {
+      const t = await boot([]);
+      t.catalogue.want('kept', 'idle');
+      await t.catalogue.settled();
+      expect(t.removed).toEqual([]);
+    });
   });
 
   it('404 lookup → stays placeholder, asked again only after next sync', async () => {
