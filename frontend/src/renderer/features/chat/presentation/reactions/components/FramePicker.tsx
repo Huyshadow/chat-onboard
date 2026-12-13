@@ -244,6 +244,22 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   useEffect(() => {
     if (open && panelKeys) parts.prefetch?.(panelKeys.split(','));
   }, [open, panelKeys, parts]);
+  // Panel tiles whose opening hover could not play (no clip on the device yet): each plays it once, when its clip is saved while the
+  // panel is still open (the preload after sign-in or the panel's prefetch), so a first opening animates every react it can.
+  const stored = useContext(FrameCatalogue);
+  const hasHover = (key: string) => stored?.find((r) => r.key === key)?.parts?.hover !== undefined;
+  const missedIntro = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open || !panelKeys) {
+      missedIntro.current.clear();
+      return;
+    }
+    const ready = builtins.filter((r) => missedIntro.current.has(r.id) && hasHover(r.key)).map((r) => r.id);
+    if (ready.length === 0) return;
+    for (const id of ready) missedIntro.current.delete(id);
+    setIntro((s) => new Set([...s, ...ready]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stored, open, panelKeys, builtins]);
   useEffect(() => {
     if (!open || !wide) return;
     widePanelOpen.current = true;
@@ -346,7 +362,10 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                 {r.custom
                   ? <ReactIcon reactKey={r.key} size={32} />
                   : <ReactionLottie reactKey={r.key} size={32} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
-                    onDone={playing === r.id ? undefined : () => endIntro(r.id)}
+                    onDone={playing === r.id ? undefined : (outcome) => {
+                      endIntro(r.id);
+                      if (outcome === 'failed' && panelKeys && !hasHover(r.key)) missedIntro.current.add(r.id);
+                    }}
                     wantParts={!(panelKeys && intro.has(r.id) && playing !== r.id)} />}
               </button>
               {tab === 'mine' && custom?.onDelete && (

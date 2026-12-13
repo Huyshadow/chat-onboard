@@ -66,19 +66,20 @@ function renderThread(messages: ChatViewMessage[], catalogue?: ChatViewSnapshot[
   lane.identity({ user: 'alice', device: 'd1' });
   lane.connection('online');
   const tap = vi.spyOn(lane, 'tap');
-  const snapshot: ChatViewSnapshot = { state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages, ...(catalogue && { reacts: catalogue }) };
+  const snapshotOf = (cat?: ChatViewSnapshot['reacts']): ChatViewSnapshot => ({ state: 'online', user: 'alice', server: 's', node: 'n', conversations: [2], messages, ...(cat && { reacts: cat }) });
   renderer = new FakeRenderer();
-  render(
+  const tree = (snapshot: ChatViewSnapshot) => (
     <ReactPartSourceContext.Provider value={parts}>
     <ReactionRendererContext.Provider value={renderer}>
       <BrowserThread snapshot={snapshot} selected={2} conversation={{ title: null, kind: 'group', memberCount: 3, ...(members && { members }), presence: undefined }}
         busy={false} progress={new Map()} controls={{ draft: '', setDraft: () => undefined, act: controlsAct, send: async () => undefined, sendFile: async () => undefined }}
         onBack={() => undefined} reacts={lane} />
     </ReactionRendererContext.Provider>
-    </ReactPartSourceContext.Provider>,
+    </ReactPartSourceContext.Provider>
   );
-  // `act` counts the taps the thread hands to the lane.
-  return { act: tap, tap, lane };
+  const view = render(tree(snapshotOf(catalogue)));
+  // `act` counts the taps the thread hands to the lane. `rerender`: the same thread with a newer stored catalogue.
+  return { act: tap, tap, lane, rerender: (cat: ChatViewSnapshot['reacts']) => view.rerender(tree(snapshotOf(cat))) };
 }
 
 describe('react picker on a message', () => {
@@ -431,6 +432,28 @@ describe('sender plays: hover once, click small, long press big', () => {
     expect(missing.mock.calls.filter(([, part]) => part === 'hover')).toEqual([]);
     fireEvent.pointerEnter(screen.getByRole('menuitem', { name: 'Whale' }));
     await vi.waitFor(() => expect(missing).toHaveBeenCalledWith('whale', 'hover'));
+  });
+
+  it('a panel tile whose hover clip was not on the device plays it once the clip is saved, while the panel is open', async () => {
+    const SHA = 'ab'.repeat(32);
+    const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, text: async () => '{"v":"5"}' };
+    const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source);
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    await actReact(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    const whaleHovers = () => renderer.plays.filter((p) => p.req.reactKey === 'whale' && p.req.file === 'hover.json');
+    expect(whaleHovers()).toHaveLength(0); // no clip on the device: the still stays
+    // The preload (or the panel's prefetch) saves the hover clip: the open panel plays it now.
+    view.rerender([row({ idle: `r/${SHA}`, hover: `r/${SHA}` })]);
+    await vi.waitFor(() => expect(whaleHovers()).toHaveLength(1));
+    expect(whaleHovers()[0]!.req.loop).toBe(false);
+    // Once: a later catalogue update plays nothing more.
+    await actReact(async () => { whaleHovers()[0]!.finish('ended'); });
+    view.rerender([row({ idle: `r/${SHA}`, hover: `r/${SHA}` })]);
+    await actReact(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(whaleHovers()).toHaveLength(1);
   });
 
   it('opening the panel plays every react\'s hover clip once, the panel-only ones too', async () => {

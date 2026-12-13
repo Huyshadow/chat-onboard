@@ -74,6 +74,8 @@ export interface ReactCatalogueDeps {
   observe?: ReactObserver;
   /** In [0, 1): the jitter of a key's lookup cooldown (default Math.random). */
   random?: () => number;
+  /** How long after the session's first sync the builtins' stills and hovers are preloaded (default PRELOAD_DELAY_MS). */
+  preloadDelayMs?: number;
 }
 
 /** Failed lookups of one key (network, 5xx, timeout; a 404 is an answer) before it cools down for LOOKUP_COOLDOWN_MS. */
@@ -83,6 +85,10 @@ const LOOKUP_COOLDOWN_MS = 300_000;
 
 /** The parts a prefetch asks for, one wave after the other: every still, then every hover clip, then every tap's pair. */
 const PREFETCH_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover'], ['center', 'around']];
+/** The preload after sign-in: what the picker draws and plays the moment it opens (each still, then each hover clip). */
+const PRELOAD_WAVES: readonly (readonly ReactPartName[])[] = [['idle'], ['hover']];
+/** The preload starts this long after the session's first sync, so it does not compete with the start (Telegram Web K waits 7.5 s). */
+export const PRELOAD_DELAY_MS = 5_000;
 
 /** Saved parts are drawn at most this often: a burst of saves is one re-read now and one trailing re-read after this window. */
 const REFRESH_WINDOW_MS = 100;
@@ -272,6 +278,45 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
     return track(p);
   }
 
+  /** Queues, low and wave after wave, the parts of `keys` not on the device (a bundled one is recorded instead); returns how many. */
+  function queueWaves(keys: readonly string[], waves: readonly (readonly ReactPartName[])[]): number {
+    let queued = 0;
+    for (const wave of waves) {
+      for (const key of keys) {
+        const r = known.get(key);
+        if (!r) continue;
+        for (const name of wave) {
+          const p = r.parts[name];
+          if (!p || p.localPath !== undefined) continue;
+          if (deps.bundled?.(key, name) === p.sha256) {
+            markBundled(r, name);
+            continue;
+          }
+          if (!queue) continue;
+          queue.enqueue(key, r.rev, name, p, 'low');
+          queued++;
+        }
+      }
+    }
+    return queued;
+  }
+
+  // Once per session, PRELOAD_DELAY_MS after the first sync: every builtin's still and hover clip, low, so the first opening of the
+  // picker draws every tile and plays every hover (the tap pair waits for the panel, a long press's parts for a long press).
+  let preloaded = false;
+  let preloadTimer: ReturnType<typeof setTimeout> | null = null;
+  function schedulePreload(): void {
+    if (preloaded || stopped) return;
+    preloaded = true;
+    preloadTimer = setTimeout(() => {
+      preloadTimer = null;
+      if (stopped) return;
+      const keys = list.filter((r) => r.ownerId === null && !r.deleted).map((r) => r.reactKey);
+      const queued = queueWaves(keys, PRELOAD_WAVES);
+      emit('debug', 'react.prefetch', { reason: 'preload', keys: keys.length, queued });
+    }, deps.preloadDelayMs ?? PRELOAD_DELAY_MS);
+  }
+
   /** Looks an unknown react up by key and stores it. */
   function lookup(reactKey: string): Promise<void> {
     if (stopped || (lookupCooldown.get(reactKey) ?? 0) > Date.now()) return Promise.resolve();
@@ -342,6 +387,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
       if (page.reacts.length > 0) deps.log.info('react.catalog_synced', fields);
       else deps.log.debug('react.catalog_synced', fields);
       observe.emit('react.catalog_synced', fields);
+      schedulePreload();
     },
 
     need(reactKey) {
@@ -378,24 +424,7 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
         // A key the page shows and the device does not know: looked up like a `want` would, then its parts are queued.
         const unknown = reactKeys.filter((k) => !known.has(k) && !notFound.has(k));
         await Promise.all(unknown.map(lookup));
-        let queued = 0;
-        for (const wave of PREFETCH_WAVES) {
-          for (const key of reactKeys) {
-            const r = known.get(key);
-            if (!r) continue;
-            for (const name of wave) {
-              const p = r.parts[name];
-              if (!p || p.localPath !== undefined) continue;
-              if (deps.bundled?.(key, name) === p.sha256) {
-                markBundled(r, name);
-                continue;
-              }
-              if (!queue) continue;
-              queue.enqueue(key, r.rev, name, p, 'low');
-              queued++;
-            }
-          }
-        }
+        const queued = queueWaves(reactKeys, PREFETCH_WAVES);
         emit('debug', 'react.prefetch', { keys: reactKeys.length, queued });
       }).catch((err: unknown) => deps.log.warn('chat.react_asset_failed', { error: String(err) })));
     },
@@ -418,6 +447,8 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
 
     stop() {
       stopped = true;
+      if (preloadTimer !== null) clearTimeout(preloadTimer);
+      preloadTimer = null;
       if (windowTimer !== null) clearTimeout(windowTimer);
       windowTimer = null;
       trailing?.done();

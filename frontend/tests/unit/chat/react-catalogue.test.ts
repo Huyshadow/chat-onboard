@@ -70,7 +70,7 @@ function fakeServer() {
 
 type Entry = { level: string; event: string; [k: string]: unknown };
 
-function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number } = {}) {
+function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number; preloadDelayMs?: number } = {}) {
   media.clear();
   const server = fakeServer();
   const store = sqliteStore();
@@ -86,7 +86,7 @@ function setup(opts: { concurrency?: number; bundled?: Record<string, string>; r
   let online = true;
   const onlineCbs = new Set<() => void>();
   const catalogue = createReactCatalogue({
-    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => seen.push({ event, ...fields }) },
+    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.preloadDelayMs !== undefined && { preloadDelayMs: opts.preloadDelayMs }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => seen.push({ event, ...fields }) },
     parts: {
       fetch: async (mediaId) => {
         gets.push(mediaId);
@@ -677,6 +677,35 @@ describe('react catalogue', () => {
       t.catalogue.prefetch(['ghost']);
       await t.catalogue.settled();
       expect(t.server.api.byKey).toHaveBeenCalledTimes(1);
+    });
+
+    it('after the first sync, every builtin\'s still and hover are preloaded (low, stills first); not custom or retired reacts, not tap parts', async () => {
+      const t = setup({ concurrency: 1, preloadDelayMs: 0 });
+      t.server.put(full('a', 1));
+      t.server.put(full('b', 2));
+      t.server.put({ ...full('gone', 3), deleted: true });
+      t.server.put(custom('mine', 'me'));
+      await t.catalogue.sync();
+      await vi.waitFor(() => expect(t.events('react.prefetch')).toHaveLength(1));
+      await t.catalogue.settled();
+      expect(t.gets).toEqual([mediaOf('a', 'idle'), mediaOf('b', 'idle'), mediaOf('a', 'hover'), mediaOf('b', 'hover')]);
+      expect(t.events('react.prefetch')).toEqual([{ level: 'debug', event: 'react.prefetch', reason: 'preload', keys: 2, queued: 4 }]);
+      // Once per session: a later sync preloads nothing more.
+      await t.catalogue.sync();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(t.events('react.prefetch')).toHaveLength(1);
+    });
+
+    it('the preload waits its delay after the first sync, and stop() before it queues nothing', async () => {
+      const t = setup({ concurrency: 1, preloadDelayMs: 60 });
+      t.server.put(full('a', 1));
+      await t.catalogue.sync();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(t.gets).toEqual([]);
+      t.catalogue.stop();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(t.gets).toEqual([]);
+      expect(t.events('react.prefetch')).toEqual([]);
     });
 
     it('an unknown key is looked up, then its parts are queued low', async () => {
