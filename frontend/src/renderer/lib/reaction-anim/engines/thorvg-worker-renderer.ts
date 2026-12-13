@@ -1,6 +1,7 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
 import type { WorkerClock } from '@shared/reaction-config';
 import { MAX_REACT_STILL_BYTES } from '@shared/limits';
+import { reactPartSha } from '@shared/react-part-path';
 import type { WorkerPort } from '../workers/in-page-port';
 import { WorkerReply, type WorkerRequest } from '../core/protocol';
 import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type ReactionRenderer, type RendererOptions, type RendererStats } from '../core/renderer';
@@ -155,8 +156,9 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
     r.host.append(canvas);
     const id = ++this.lastId;
     try {
-      // The worker resolves URLs against its own script URL (under /assets/), so it gets the page-resolved one.
-      const src = new URL(r.src, location.href).href;
+      // The worker resolves URLs against its own script URL (under /assets/), so it gets the page-resolved one. A downloaded part
+      // keeps its `r/<sha256>` name: the worker reads that from Cache Storage (`readPart`), and a page URL of it would be fetched (404).
+      const src = reactPartSha(r.src) !== null && r.src.startsWith('r/') ? r.src : new URL(r.src, location.href).href;
       // A *-main kind runs its player in the page (in-page-port.ts): the canvas is handed over as is, not transferred.
       if (this.kind.endsWith('-main')) {
         worker.postMessage({ type: 'play', id, canvas, src, width, height, dpr, loop: r.loop, clock: this.clock, ...(r.data !== undefined && { data: r.data }) } satisfies WorkerRequest);

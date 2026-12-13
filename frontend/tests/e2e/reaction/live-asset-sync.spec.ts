@@ -445,6 +445,9 @@ test.describe('live: react asset sync', () => {
     const menu2 = await openPanel(dev.page, msg);
     await menu2.getByRole('menuitem', { name: 'Fire', exact: true }).click();
     await expect.poll(async () => (await readPlays(dev.page)).tap, { message: 'a tap on fire animates once settled', timeout: 5_000 }).toBeGreaterThan(before);
+    // The host shows as the play starts, also for one that then fails (a part the worker cannot read): none may fail.
+    await pause(1_000);
+    expect(dev.errors.filter((e) => e.includes('reaction-anim-failed')), 'every downloaded clip plays (none fails to load)').toEqual([]);
     console.log(`[asset-sync ${okrClient()}] S2 ok: stills ${stillsAfter} ms after online (every one of ${cat.filter((r) => !r.deleted).length} reacts), still at ${stillAt} ms after the tap; GET /media ${gets.length} (expected ${want.fetch.size}), bundled parts ${want.bundledParts}, panel parts ${want.total}, long-press parts from the preload ${want.onDemand.size}; events ${JSON.stringify(Object.fromEntries(FLOW.map((n) => [n, count(events, n)])))}`);
     await dev.page.keyboard.press('Escape');
   });

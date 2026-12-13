@@ -60,6 +60,13 @@ describe('ThorvgWorkerRenderer', () => {
     expect(without).not.toHaveProperty('data');
   });
 
+  it('hands the worker a downloaded part as its r/<sha256> name, not a page URL (the worker reads it from Cache Storage)', () => {
+    const { renderer, workers } = setup();
+    const part = `r/${'a'.repeat(64)}`;
+    renderer.play(req({ src: part }));
+    expect(workers[0]!.plays()[0]).toMatchObject({ src: part });
+  });
+
   it('mounts a canvas in host, transfers it, css size × dpr', async () => {
     const { renderer, workers } = setup({ dpr: () => 2 });
     const r = req();
