@@ -346,7 +346,8 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                 {r.custom
                   ? <ReactIcon reactKey={r.key} size={32} />
                   : <ReactionLottie reactKey={r.key} size={32} clip={playing === r.id || intro.has(r.id) ? 'hover' : null}
-                    onDone={playing === r.id ? undefined : () => endIntro(r.id)} />}
+                    onDone={playing === r.id ? undefined : () => endIntro(r.id)}
+                    wantParts={!(panelKeys && intro.has(r.id) && playing !== r.id)} />}
               </button>
               {tab === 'mine' && custom?.onDelete && (
                 // Small round badges on the tile's top corners: Replace on the left, Delete on the right.

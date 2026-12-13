@@ -421,6 +421,18 @@ describe('sender plays: hover once, click small, long press big', () => {
     expect(prefetch.mock.calls).toEqual([[FRAME_REACTS.map((r) => r.key)]]);
   });
 
+  it('the panel\'s opening plays leave a missing hover to the prefetch; a hover by the pointer still wants it', async () => {
+    const missing = vi.fn();
+    renderThread([message()], undefined, false, undefined, { ...createIdlePartSource(), missing, prefetch: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More reacts' }));
+    missing.mockClear();
+    await actReact(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(missing.mock.calls.filter(([, part]) => part === 'hover')).toEqual([]);
+    fireEvent.pointerEnter(screen.getByRole('menuitem', { name: 'Whale' }));
+    await vi.waitFor(() => expect(missing).toHaveBeenCalledWith('whale', 'hover'));
+  });
+
   it('opening the panel plays every react\'s hover clip once, the panel-only ones too', async () => {
     openPicker();
     assets.urls.set('whale/hover.json', '/assets/whale/hover.json');

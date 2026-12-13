@@ -25,6 +25,8 @@ export interface ReactionLottieProps {
    * that layer (the SVG set has none; a missing file falls back to `center`) or one the renderer refused. The harness's `react.effect_play`.
    */
   onEffect?(): void;
+  /** false: a part this play lacks is not reported or wanted (the panel's opening plays: its prefetch already queued them, low). */
+  wantParts?: boolean;
 }
 
 /** CSS px of a long-press play: a square centred on the pill (spec §5.3 said ~240 px; 160, then 112 per review, 25 Nov). */
@@ -101,7 +103,7 @@ const outcomeOf = (results: PlayResult[]): PlayResult['outcome'] =>
  * Anything that stops a play (missing file, renderer refused, an exception) leaves the static icon; never throws. A tap or a long press
  * whose clip is not on the device yet plays a short code-drawn burst from the still instead (`fallback-burst.ts`; nothing under reduced motion).
  */
-export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onEffect }: ReactionLottieProps) {
+export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onEffect, wantParts = true }: ReactionLottieProps) {
   const renderer = useReactionRenderer();
   const host = useRef<HTMLSpanElement>(null);
   const wrap = useRef<HTMLSpanElement>(null);
@@ -116,6 +118,8 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
   catalogue.current = useContext(FrameCatalogue);
   const source = useRef(useContext(ReactPartSourceContext));
   source.current = useContext(ReactPartSourceContext);
+  const wants = useRef(wantParts);
+  wants.current = wantParts;
 
   useEffect(() => {
     const el = host.current;
@@ -150,7 +154,7 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
       return;
     }
     // Every part looked for and not on the device is reported, and wanted: a clip that plays without one (a tap with no `around`) asks for it too.
-    for (const part of lacking) source.current.missing(reactKey, part);
+    if (wants.current) for (const part of lacking) source.current.missing(reactKey, part);
     if (!plan) {
       // Nothing downloaded to play: no wait, no network. A tap or a long press draws a generic effect from the still meanwhile; else the still stays.
       if (clip === 'tap' || clip === 'big') {
