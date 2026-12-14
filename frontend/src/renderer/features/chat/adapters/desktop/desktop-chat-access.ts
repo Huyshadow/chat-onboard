@@ -23,7 +23,12 @@ function windowStorage(): Storage | null {
  * The window's Page sender and reaction lane. What arms them from each status (ENGINE_READY, signed in or out, the unsent counts) is
  * application/send/sender-arming.ts; this wires it to the preload bridge, feeding it every pushed and every read status.
  */
-function desktopSender(api: DesktopApi, probe: PageProbe): { sender: PageSubmission<DesktopSendResult>; reacts: PageReacts; feed(status: ChatStatus): void } {
+/** The latest draft save the window started; saves share one port to the DB process, so it settles after every earlier one. */
+interface DraftSaves {
+  last: Promise<unknown>;
+}
+
+function desktopSender(api: DesktopApi, probe: PageProbe, draftSaves: DraftSaves): { sender: PageSubmission<DesktopSendResult>; reacts: PageReacts; feed(status: ChatStatus): void } {
   const observer = createPageObserver(undefined, { probe });
   const reacts: PageReacts = withObserverIdentity(createPageReacts({
     storage: windowStorage(),
@@ -38,9 +43,16 @@ function desktopSender(api: DesktopApi, probe: PageProbe): { sender: PageSubmiss
     now: () => Date.now(),
   }), observer);
   api.chat.onReactEvent((event) => reacts.event(event));
+  let handOver: Promise<unknown> = Promise.resolve();
   const sender = createPageSubmission<DesktopSendResult>({
     ...(observer.observe && { observe: observer.observe, afterPaint: observer.afterPaint }),
-    dispatch: (m) => api.chat.send({ convId: m.convId, body: m.body, clientMsgId: m.clientMsgId, ts: m.ts, ...(m.held && { held: true }) }),
+    // Gate 4: a message goes to the chat process only after the draft saves started before it committed, so its row
+    // (which drops the draft) is never written before the draft. One chain keeps the hand-overs in id order.
+    dispatch: (m) => {
+      const ready = handOver.then(() => draftSaves.last);
+      handOver = ready;
+      return ready.then(() => api.chat.send({ convId: m.convId, body: m.body, clientMsgId: m.clientMsgId, ts: m.ts, ...(m.held && { held: true }) }));
+    },
   });
   observer.queues.react = () => reacts.queue();
   observer.queues.send = () => sender.counts();
@@ -65,7 +77,8 @@ function desktopTitleCache(chat: Pick<DesktopApi['chat'], 'keptTitles' | 'keepTi
 export function createDesktopChatAccess(api: DesktopApi, probe: PageProbe = createPageProbe()): DesktopRendererAccess {
   // Wired on first use: the status it needs is read then (every later read and push feeds it too).
   let sendPath: ReturnType<typeof desktopSender> | null = null;
-  const wired = () => (sendPath ??= desktopSender(api, probe));
+  const draftSaves: DraftSaves = { last: Promise.resolve() };
+  const wired = () => (sendPath ??= desktopSender(api, probe, draftSaves));
   return {
     kind: 'desktop',
     chat: {
@@ -115,7 +128,9 @@ export function createDesktopChatAccess(api: DesktopApi, probe: PageProbe = crea
         return res?.ok ? res.data.text : '';
       },
       save: async (convId, text) => {
-        await api.chat.saveDraft({ convId, text }).catch(() => undefined);
+        const saved = api.chat.saveDraft({ convId, text }).catch(() => undefined);
+        draftSaves.last = saved;
+        await saved;
       },
     },
     get sender() {

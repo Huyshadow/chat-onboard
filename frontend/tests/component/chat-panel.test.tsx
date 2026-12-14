@@ -301,6 +301,29 @@ describe('ChatPanel composer', () => {
     expect(bodies()).toEqual(['m1', 'hi']);
   });
 
+  // Gate 4: the text is saved as the draft before the hand-over, so it commits before the message row. The bubble and the
+  // empty box do not wait for it; only the hand-over to the chat process does.
+  it('draws at once, but hands the message over only after its draft save committed', async () => {
+    signedIn();
+    api.chat.messages.mockResolvedValue(page([msg(1)]));
+    const draftSaved = deferred<ReturnType<typeof ok<{ saved: true }>>>();
+    const saves: string[] = [];
+    api.chat.saveDraft.mockImplementation(({ text }) => { saves.push(text); return draftSaved.promise; });
+    api.chat.send.mockReturnValue(new Promise(() => {}));
+    render(<ChatPanel access={desktopAccess()} />);
+    await openConversation(1);
+    fireEvent.change(composer(), { target: { value: 'hi' } });
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    expect(bodies()).toEqual(['m1', 'hi']);
+    expect(composer().value).toBe('');
+    expect(saves).toEqual(['hi']);
+    await flush();
+    expect(api.chat.send).not.toHaveBeenCalled();
+    await act(async () => draftSaved.resolve(ok({ saved: true })));
+    expect(api.chat.send).toHaveBeenCalledOnce();
+    expect(saves).toEqual(['hi']);
+  });
+
   it('a refused send takes the bubble away and gives the text back', async () => {
     signedIn();
     api.chat.messages.mockResolvedValue(page([msg(1)]));
