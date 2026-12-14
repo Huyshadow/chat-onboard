@@ -6,6 +6,10 @@ global:
   scrape_interval: 5s
   evaluation_interval: 15s
 
+# Alert rules (no Alertmanager: see rules/reactions.rules.yml).
+rule_files:
+  - /etc/prometheus/rules/*.rules.yml
+
 scrape_configs:
   - job_name: core
     metrics_path: /metrics

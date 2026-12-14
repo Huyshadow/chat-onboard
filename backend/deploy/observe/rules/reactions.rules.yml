@@ -1,0 +1,25 @@
+# Alert rules of the local observe stack (Prometheus loads them, see prometheus.yml). There is no
+# Alertmanager: a firing alert shows on Prometheus /alerts and as ALERTS{alertname=...} in Grafana.
+groups:
+  - name: reactions
+    rules:
+      # A reaction log pull returns only rows below pg_snapshot_xmin, which is cluster-wide: one long or
+      # idle-in-transaction session holds back every chat's new reactions (react_log.go, OldestXactMs).
+      # A tap commits in milliseconds, so 5 s is far outside normal; "for: 1m" skips a single slow
+      # migration or batch and fires only when the horizon stays stuck.
+      - alert: PgOldestXactHigh
+        expr: max by (stack) (pg_oldest_xact_ms{job="core"}) > 5000
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A transaction has been open for {{ $value | humanize }} ms; reaction pulls are held back"
+          description: "Find it with: SELECT pid, state, xact_start, query FROM pg_stat_activity WHERE backend_xid IS NOT NULL ORDER BY xact_start;"
+      # The gauge reports -1 when its own pg_stat_activity read fails: then the alert above is blind.
+      - alert: PgOldestXactUnknown
+        expr: min by (stack) (pg_oldest_xact_ms{job="core"}) < 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "pg_oldest_xact_ms cannot be read (-1); PgOldestXactHigh cannot fire"
