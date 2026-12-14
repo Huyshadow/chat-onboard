@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"github.com/google/uuid"
 	"log/slog"
 	"sort"
@@ -26,6 +27,9 @@ import (
 // media, or none) and content_sha256 (PartsHash) are written from those rows. The bytes themselves
 // are the caller's job and go to disk first (see reactsLoad). Loading the same manifest again
 // writes the same values, so created_at, the catalogue cursor, never moves.
+//
+// The database owns a builtin's versions, not the manifest (each checkout builds its own), see
+// onNewest; the manifest's id is a seed, replaced by a new one when another version holds it.
 func (p *Pool) UpsertReacts(ctx context.Context, as []reaction.Asset) error {
 	ordered := append([]reaction.Asset(nil), as...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Retired && !ordered[j].Retired })
@@ -53,6 +57,19 @@ func (p *Pool) UpsertReacts(ctx context.Context, as []reaction.Asset) error {
 			nParts += len(a.Parts)
 			mediaNew += w.mediaNew
 			mediaReused += w.mediaReused
+		}
+		if !a.Retired {
+			if err := onNewest(ctx, tx, &a); err != nil {
+				return err
+			}
+		}
+		var taken bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM reacts WHERE react_id = $1
+			AND (react_key, asset_version) <> ($2, $3))`, a.ID, a.Key, a.Version).Scan(&taken); err != nil {
+			return err
+		}
+		if taken {
+			a.ID = uuid.Must(uuid.NewV7())
 		}
 		var anim *string
 		if a.AnimationPath != "" {
@@ -119,6 +136,36 @@ func (p *Pool) Reacts(ctx context.Context) ([]reaction.Asset, error) {
 			&a.AnimationPath, &a.SHA256, &a.DurationMs, &a.Retired)
 		return a, err
 	})
+}
+
+// onNewest moves a published builtin onto the key's newest version in the database. A manifest from
+// a checkout that missed a bump lists an older version: with the newest's bytes it loads as the
+// newest (a plain update). New bytes are a new version: the published one is retired and a goes in
+// at max(its version, newest+1). The newest's bytes under a higher version stay as they are, and
+// reacts_one_published refuses them (nothing changed, so it is no new version).
+func onNewest(ctx context.Context, tx pgx.Tx, a *reaction.Asset) error {
+	var version int
+	var sha, status string
+	err := tx.QueryRow(ctx, `
+		SELECT asset_version, content_sha256, status FROM reacts
+		 WHERE react_key = $1 AND owner_id IS NULL ORDER BY asset_version DESC LIMIT 1`, a.Key).Scan(&version, &sha, &status)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case a.Version == version:
+		return nil
+	case sha == a.SHA256 && status != "deleted":
+		a.Version = max(a.Version, version)
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE reacts SET status = 'retired'
+		WHERE react_key = $1 AND owner_id IS NULL AND status = 'published'`, a.Key); err != nil {
+		return err
+	}
+	a.Version = max(a.Version, version+1)
+	return nil
 }
 
 // retiredKeys lists, once each in manifest order, the keys of the assets the manifest retires.
