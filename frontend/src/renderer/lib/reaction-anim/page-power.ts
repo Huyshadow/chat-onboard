@@ -22,6 +22,8 @@ interface PressureObserverLike {
 }
 
 export interface PagePowerDeps {
+  /** Desktop: the main process's signals when the page started (`power.current`), so the first workers start at that level. */
+  initial?: PowerSignals | null;
   /** Desktop: the main process's signals (the preload's `power.onSignals`); none on the web. */
   onSignals?(listener: (signals: PowerSignals) => void): () => void;
   /** Web: navigator.getBattery, when the browser has it. */
@@ -29,6 +31,8 @@ export interface PagePowerDeps {
   /** The Compute Pressure API's PressureObserver, when the browser has it. */
   PressureObserver?: new (callback: (records: PressureRecordLike[]) => void) => PressureObserverLike;
   observer?(): ReactObserver | undefined;
+  /** Each level the page takes, and `full` at start: main.tsx shows it on <html data-reaction-power> (the live e2e waits on it). */
+  onLevel?(level: PowerLevel, signals: PowerSignals): void;
   now?(): number;
   setInterval?(fn: () => void, ms: number): unknown;
   clearInterval?(handle: unknown): void;
@@ -42,7 +46,7 @@ export function startPagePower(factory: ReactionRendererFactory, deps: PagePower
   const every = deps.setInterval ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
   const clear = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>));
   const ladder = createPowerLadder({ upMs: c.powerUpMs, now });
-  let machine: PowerSignals = {};
+  let machine: PowerSignals = deps.initial ?? {};
   let cpu: PressureState | undefined;
   let timer: unknown = null;
   let stopped = false;
@@ -56,6 +60,7 @@ export function startPagePower(factory: ReactionRendererFactory, deps: PagePower
     if (level !== from) {
       setPagePowerLimits(factory, powerLimits(level, c));
       deps.observer?.()?.emit('anim.power', { level, from, target, ...signals });
+      deps.onLevel?.(level, signals);
     }
     watch(level, target);
   };
@@ -68,6 +73,9 @@ export function startPagePower(factory: ReactionRendererFactory, deps: PagePower
     }
   };
 
+  deps.onLevel?.(ladder.level(), {});
+  // Before the page draws: the renderer and the received share are made on first use and take the limits set here.
+  if (deps.initial) check();
   const unsubscribe = deps.onSignals?.((signals) => {
     machine = signals;
     check();

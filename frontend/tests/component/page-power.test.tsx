@@ -49,6 +49,13 @@ describe('page power ladder', () => {
     expect(p.events).toEqual([['anim.power', { level: 'minimal', from: 'full', target: 'minimal', lowPowerMode: true }]]);
   });
 
+  it('the signals at start (two OOM reloads) set the level before anything is drawn: the first renderer is made at minimal', () => {
+    const p = setup({}, { initial: { recentOoms: 2 } });
+    pageRenderer(p.factory, undefined);
+    expect(p.limits).toEqual([{ smallCap: 8, maxLoaded: 6, addWorkers: false }]);
+    expect(p.events.map(([, f]) => f.level)).toEqual(['minimal']);
+  });
+
   it('climbs one step per REACTION_POWER_UP_MS, checked on a timer that stops at the target', () => {
     const p = setup({ powerUpMs: 60_000 });
     pageRenderer(p.factory, undefined);

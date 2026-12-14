@@ -1,6 +1,7 @@
 import { appGetInfo } from './app';
 import { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatReactPartText, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatWantReactPart, chatPrefetchReactParts, chatMessages, chatOpenPort, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './chat';
 import { perfRendererReady } from './perf';
+import { powerCurrent } from './power';
 import { settingsGet, settingsUpdate } from './settings';
 
 export const IPC_CHANNELS = [
@@ -21,6 +22,7 @@ export const IPC_CHANNELS = [
   chatOpenPort,
   chatResetData,
   perfRendererReady,
+  powerCurrent,
 ] as const;
 
 /** Served over the chat and DAL ports; a window never reaches them over IPC. */

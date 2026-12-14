@@ -7,7 +7,7 @@ const c = DEFAULT_REACTION_CONFIG;
 describe('targetLevel: the worst level any signal asks for', () => {
   it('no signal, or every signal calm = full', () => {
     expect(targetLevel({}, c)).toBe('full');
-    expect(targetLevel({ onBattery: false, lowPowerMode: false, thermal: 'nominal', speedLimit: 100, freeMemPct: 40, recentOom: false, cpu: 'fair' }, c)).toBe('full');
+    expect(targetLevel({ onBattery: false, lowPowerMode: false, thermal: 'nominal', speedLimit: 100, freeMemPct: 40, recentOoms: 0, cpu: 'fair' }, c)).toBe('full');
   });
 
   it.each([
@@ -20,7 +20,8 @@ describe('targetLevel: the worst level any signal asks for', () => {
     [{ speedLimit: 40 }, 'minimal'],
     [{ freeMemPct: 9 }, 'reduced'],
     [{ freeMemPct: 4 }, 'minimal'],
-    [{ recentOom: true }, 'reduced'],
+    [{ recentOoms: 1 }, 'reduced'],
+    [{ recentOoms: 2 }, 'minimal'],
     [{ cpu: 'serious' as const }, 'reduced'],
     [{ cpu: 'critical' as const }, 'minimal'],
   ])('%o → %s', (signals, level) => {

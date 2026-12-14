@@ -48,7 +48,13 @@ async function start(): Promise<void> {
   // One probe, one set of receive rules and one picker flag for this page, made here and passed down.
   const probe = createPageProbe();
   // REACTION_POWER_LADDER: the browser's battery and this page's CPU pressure (a browser shows no heat or memory signal).
-  startPagePower(reactions, { ...browserPower({ battery: true }), observer: () => probe.observer() });
+  startPagePower(reactions, {
+    ...browserPower({ battery: true }), observer: () => probe.observer(),
+    onLevel: (level, signals) => {
+      document.documentElement.dataset.reactionPower = level;
+      document.documentElement.dataset.reactionPowerWhy = JSON.stringify(signals);
+    },
+  });
   const services = createPageServices(probe, createWebPartSource({ ...(isSecureContext && { caches }), probe, want: (key, part, missingFile) => (missingFile ? api.wantReactPart(key, part, true) : api.wantReactPart(key, part)), prefetch: (keys) => api.prefetchReactParts(keys) }));
   root.render(<ReactionFactoryContext.Provider value={reactions}><PageServicesProvider services={services}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api, probe)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate></PageServicesProvider></ReactionFactoryContext.Provider>);
 }

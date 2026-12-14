@@ -36,7 +36,14 @@ async function start(root: HTMLElement): Promise<void> {
   const probe = createPageProbe();
   // REACTION_POWER_LADDER: the main process's battery, heat and memory signals plus this page's CPU pressure.
   const power = desktop.power;
-  startPagePower(reactions, { ...browserPower(), ...(power && { onSignals: power.onSignals }), observer: () => probe.observer() });
+  const initial = power ? await power.current().then((r) => (r.ok ? r.data : null), () => null) : null;
+  startPagePower(reactions, {
+    ...browserPower(), ...(power && { initial, onSignals: power.onSignals }), observer: () => probe.observer(),
+    onLevel: (level, signals) => {
+      document.documentElement.dataset.reactionPower = level;
+      document.documentElement.dataset.reactionPowerWhy = JSON.stringify(signals);
+    },
+  });
   const access = createDesktopChatAccess(desktop, probe);
   const services = createPageServices(probe, createDesktopPartSource(access.chat, probe));
   const readyReporter = createPageReadyReporter((marks) => desktop.perf.rendererReady(marks));

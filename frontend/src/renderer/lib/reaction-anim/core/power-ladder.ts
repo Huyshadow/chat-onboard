@@ -35,7 +35,9 @@ export function targetLevel(s: PowerSignals, t: Thresholds): PowerLevel {
   at(s.speedLimit !== undefined && s.speedLimit < 50, 'minimal');
   at(s.freeMemPct !== undefined && s.freeMemPct < t.powerMemReducedPct, 'reduced');
   at(s.freeMemPct !== undefined && s.freeMemPct < t.powerMemMinimalPct, 'minimal');
-  at(s.recentOom === true, 'reduced');
+  // One out-of-memory crash: start the reloaded page lighter; a second one while the first still counts: as light as it goes.
+  at((s.recentOoms ?? 0) >= 1, 'reduced');
+  at((s.recentOoms ?? 0) >= 2, 'minimal');
   at(s.cpu === 'serious', 'reduced');
   at(s.cpu === 'critical', 'minimal');
   return level;

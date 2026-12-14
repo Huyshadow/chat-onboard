@@ -1,6 +1,7 @@
 import type { appGetInfo } from './ipc/channels/app';
 import type { chatKeepTitles, chatKeptTitles, chatLoadDraft, chatSaveDraft, chatSearch, chatAttach, chatLogin, chatLogout, chatTryAgain, chatSearchUsers, chatCreateConversation, chatConversationTitles, chatPresence, chatReactPartText, chatDiscard, chatRetry, chatConversations, chatMarkRead, chatReceipts, chatHistory, chatReactBatch, chatReactView, chatReactPull, chatMarkReactionPlayed, chatReactUpload, chatReactUploads, chatReactDismiss, chatReactDelete, chatWantReactPart, chatPrefetchReactParts, chatMessages, chatResetData, chatSaveAttachment, chatSend, chatStatus } from './ipc/channels/chat';
 import type { perfRendererReady } from './ipc/channels/perf';
+import type { powerCurrent } from './ipc/channels/power';
 import type { settingsGet, settingsUpdate } from './ipc/channels/settings';
 import type { RequestIn, ResultOf } from './ipc/contract';
 import type { chatChanged, chatReactEvent, chatReactLibraryChanged, chatStatusChanged, chatUploadProgress, PayloadOf, powerSignals, settingsChanged } from './ipc/events';
@@ -14,6 +15,8 @@ export interface DesktopApi {
   readonly reactionConfig?: ReactionConfig;
   /** The reaction power ladder's machine signals (REACTION_POWER_LADDER=1); absent in fakes. */
   readonly power?: {
+    /** The signals now (null when the ladder is off): asked once before the page draws. */
+    current(): Promise<ResultOf<typeof powerCurrent>>;
     onSignals(listener: (signals: PayloadOf<typeof powerSignals>) => void): Unsubscribe;
   };
   readonly app: {

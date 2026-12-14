@@ -1,13 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createPowerSignals, freeMemPct, LOW_POWER_POLL_MS, MEMORY_POLL_MS, parseLowPowerMode, type PowerMonitorPort } from '../../src/main/adapters/power/power-signals';
+import { createPowerSignals, freeMemPct, LOW_POWER_POLL_MS, MEMORY_POLL_MS, parseLowPowerMode, parseMemoryLevel, type PowerMonitorPort } from '../../src/main/adapters/power/power-signals';
 import type { PowerSignals } from '../../src/shared/power-signals';
 
 describe('freeMemPct', () => {
-  it('Linux available, else free + file cache + purgeable (macOS keeps free near zero)', () => {
-    expect(freeMemPct({ total: 1000, free: 10, available: 250 })).toBe(25);
-    expect(freeMemPct({ total: 1000, free: 20, fileBacked: 200, purgeable: 30 })).toBe(25);
+  it('free over total (Windows: free is the available physical memory)', () => {
     expect(freeMemPct({ total: 1000, free: 80 })).toBe(8);
     expect(freeMemPct({ total: 0, free: 0 })).toBeUndefined();
+  });
+});
+
+describe('parseMemoryLevel', () => {
+  it('reads `sysctl -n kern.memorystatus_level`', () => {
+    expect(parseMemoryLevel('43\n')).toBe(43);
+    expect(parseMemoryLevel('101\n')).toBeUndefined();
+    expect(parseMemoryLevel('')).toBeUndefined();
   });
 });
 
@@ -19,7 +25,7 @@ describe('parseLowPowerMode', () => {
   });
 });
 
-function setup(over: { lowPowerMode?: () => Promise<boolean | undefined> } = {}) {
+function setup(over: { lowPowerMode?: () => Promise<boolean | undefined>; memoryLevel?: () => Promise<number | undefined> } = {}) {
   const sent: PowerSignals[] = [];
   let handlers!: Parameters<PowerMonitorPort['subscribe']>[0];
   let mem = { total: 1000, free: 500 };
@@ -59,6 +65,22 @@ describe('createPowerSignals', () => {
     expect(p.sent.at(-1)).toMatchObject({ freeMemPct: 4 });
   });
 
+  it('macOS: free memory from memoryLevel (sysctl), not from getSystemMemoryInfo; a failed read leaves the last one', async () => {
+    const levels: (number | undefined)[] = [43, undefined, 7];
+    const p = setup({ memoryLevel: async () => levels.shift() });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(p.source.current().freeMemPct).toBe(43);
+    p.intervals[0]![0]();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(p.source.current().freeMemPct).toBe(43);
+    p.intervals[0]![0]();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(p.source.current().freeMemPct).toBe(7);
+  });
+
   it('macOS Low Power Mode from pmset, every 30 s', async () => {
     const lowPowerMode = vi.fn(async () => true);
     const p = setup({ lowPowerMode });
@@ -68,15 +90,16 @@ describe('createPowerSignals', () => {
     expect(p.intervals.map(([, ms]) => ms)).toEqual([MEMORY_POLL_MS, LOW_POWER_POLL_MS]);
   });
 
-  it('an OOM crash sets recentOom for REACTION_POWER_OOM_MS; a second one restarts the wait', () => {
+  it('each OOM crash counts in recentOoms for REACTION_POWER_OOM_MS', () => {
     const p = setup();
     p.source.markOom();
-    expect(p.sent.at(-1)).toMatchObject({ recentOom: true });
+    expect(p.sent.at(-1)).toMatchObject({ recentOoms: 1 });
     p.source.markOom();
+    expect(p.sent.at(-1)).toMatchObject({ recentOoms: 2 });
     p.timeouts[0]![0]();
-    expect(p.source.current().recentOom).toBe(true);
+    expect(p.source.current().recentOoms).toBe(1);
     p.timeouts[1]![0]();
-    expect(p.source.current()).not.toHaveProperty('recentOom');
+    expect(p.source.current()).not.toHaveProperty('recentOoms');
     expect(p.timeouts[1]![1]).toBe(300_000);
   });
 });

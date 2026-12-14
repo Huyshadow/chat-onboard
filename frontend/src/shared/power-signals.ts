@@ -18,8 +18,8 @@ export const PowerSignalsWire = z.object({
   speedLimit: z.number().min(0).max(100).optional(),
   /** Memory the OS can hand out now, percent of the total. */
   freeMemPct: z.number().min(0).max(100).optional(),
-  /** The window's renderer died out of memory less than REACTION_POWER_OOM_MS ago. */
-  recentOom: z.boolean().optional(),
+  /** How many times the window's renderer died out of memory in the last REACTION_POWER_OOM_MS (1 = reduced, 2 or more = minimal). */
+  recentOoms: z.number().int().min(0).max(1_000).optional(),
   /** Compute Pressure ('cpu'), read in the page. */
   cpu: z.enum(PRESSURE_STATES).optional(),
 }).strict();

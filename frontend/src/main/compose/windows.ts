@@ -1,6 +1,7 @@
 import { app, BrowserWindow, nativeTheme, powerMonitor, webContents } from 'electron';
 import { execFile } from 'node:child_process';
 import { perfRendererReady } from '@shared/ipc/channels/perf';
+import { powerCurrent } from '@shared/ipc/channels/power';
 import type { Logger } from '@platform/logger';
 import { makePerfHandler } from '../adapters/ipc/handlers/perf';
 import { summarizeMemory } from '../adapters/perf/memory';
@@ -10,7 +11,7 @@ import { windowBackground } from '../adapters/shell/theme';
 import { existsSync } from 'node:fs';
 import { parseReactionConfig } from '@shared/reaction-config';
 import { createMainWindow } from '../adapters/windows/main-window';
-import { createPowerSignals, parseLowPowerMode, type PowerSignalsSource } from '../adapters/power/power-signals';
+import { createPowerSignals, parseLowPowerMode, parseMemoryLevel, type PowerSignalsSource } from '../adapters/power/power-signals';
 import { powerSignals } from '@shared/ipc/events';
 import type { Broadcast } from './ipc';
 import { createQuitPolicy } from '../adapters/lifecycle/quit-policy';
@@ -25,7 +26,7 @@ export interface WindowsDeps {
   /** When app.ready fired, on the performance.now() clock. */
   readyAt: number;
   windows: WindowTracker<BrowserWindow>;
-  dialogs: Pick<Dialogs<BrowserWindow>, 'confirmDiscard'>;
+  dialogs: Pick<Dialogs<BrowserWindow>, 'confirmDiscard' | 'message'>;
   preloadPath: string;
   startUrl: string;
   broadcast: Broadcast;
@@ -48,6 +49,9 @@ function startPowerSignals(oomMs: number, broadcast: Broadcast): PowerSignalsSou
     ...(process.platform === 'darwin' && {
       lowPowerMode: () => new Promise<boolean | undefined>((resolve) => {
         execFile('pmset', ['-g'], { timeout: 5_000 }, (err, stdout) => resolve(err ? undefined : parseLowPowerMode(stdout)));
+      }),
+      memoryLevel: () => new Promise<number | undefined>((resolve) => {
+        execFile('sysctl', ['-n', 'kern.memorystatus_level'], { timeout: 5_000 }, (err, stdout) => resolve(err ? undefined : parseMemoryLevel(stdout)));
       }),
     }),
     oomMs,
@@ -96,6 +100,20 @@ export function composeWindows({ log, readyAt, windows, dialogs, preloadPath, st
       packaged: app.isPackaged,
       log,
       reaction,
+      // The page is gone and did not come back on its own: the person picks, so a page that keeps dying does not reload in a loop.
+      onGaveUp: (dead, reason) => {
+        void dialogs.message({
+          type: 'error',
+          buttons: ['Reload', 'Quit'],
+          defaultId: 0,
+          cancelId: 0,
+          message: reason === 'oom' ? 'DeskFlow keeps running out of memory.' : 'DeskFlow stopped working.',
+          detail: reason === 'oom' ? 'Close other apps to free memory, then reload. Your chats and settings are kept.' : 'Reload to continue. Your chats and settings are kept.',
+        }).then(({ response }) => {
+          if (response === 1) app.quit();
+          else if (!dead.isDestroyed()) dead.webContents.reload();
+        });
+      },
       ...(power && {
         onOom: () => power.markOom(),
         onLoad: (contents) => contents.send(powerSignals.name, power.current()),
@@ -117,7 +135,7 @@ export function composeWindows({ log, readyAt, windows, dialogs, preloadPath, st
   // With no listener Electron quits on its own when the last window closes, macOS included.
   app.on('window-all-closed', () => undefined);
   return {
-    handlers: { [perfRendererReady.name]: makePerfHandler(startup) },
+    handlers: { [perfRendererReady.name]: makePerfHandler(startup), [powerCurrent.name]: async () => power?.current() ?? null },
     openFirst(): void {
       windows.openWith(open);
       open();

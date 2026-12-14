@@ -183,6 +183,15 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     const t = setTimeout(done, Math.max(0, offSince + offscreenStopMs - Date.now()));
     return () => clearTimeout(t);
   }, [scrollRules, running, offSince, offscreenStopMs, done]);
+  // The power ladder went to minimal (a share of 0 for this size): the play stops now and the pill shows the still with its count,
+  // so the worker drawing it goes idle and, past the first two, is stopped (only that gives its memory back).
+  const playSize = play?.size ?? null;
+  useEffect(() => {
+    if (playSize === null) return;
+    return budget.onLimits((limits) => {
+      if (limits[playSize] === 0) done();
+    });
+  }, [playSize, budget, done]);
   // A play whose done never resolves: stopped like 19, so its slot goes back and the pill plays its next tap.
   const nonce = play?.nonce ?? null;
   useEffect(() => {

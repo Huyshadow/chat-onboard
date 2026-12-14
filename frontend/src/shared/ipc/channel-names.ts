@@ -39,6 +39,7 @@ export const CHANNELS = {
   chatOpenPort: 'chat:openPort',
   chatResetData: 'chat:resetData',
   perfRendererReady: 'perf:rendererReady',
+  powerCurrent: 'power:current',
 } as const;
 
 export type ChannelName = (typeof CHANNELS)[keyof typeof CHANNELS];
