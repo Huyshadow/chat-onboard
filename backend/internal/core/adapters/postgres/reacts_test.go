@@ -69,10 +69,11 @@ func TestSeededReacts(t *testing.T) {
 	for _, a := range got {
 		seen[a.Key] = a
 	}
-	// 001 seeds the first six, 007 the other twenty.
+	// 001 seeds the first six, 007 the next twenty, 009 the last six.
 	for i, key := range []string{"like", "heart", "haha", "wow", "sad", "angry",
 		"dislike", "fire", "adore", "clap", "thinking", "mindblown", "scream", "party", "vomit", "poo",
-		"pray", "ok", "peace", "clown", "yawn", "woozy", "loveeyes", "whale", "heartfire", "moon"} {
+		"pray", "ok", "peace", "clown", "yawn", "woozy", "loveeyes", "whale", "heartfire", "moon",
+		"kiss", "pill", "seenoevil", "cool", "alien", "shrug"} {
 		a, ok := seen[key]
 		if !ok || a.Retired || a.Version != 1 {
 			t.Errorf("react %s = %+v (present=%v), want published version 1", key, a, ok)
