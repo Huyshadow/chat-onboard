@@ -171,19 +171,17 @@ export const ReactAckBatch = z.discriminatedUnion('status', [
 ]);
 export type ReactAckBatch = z.infer<typeof ReactAckBatch>;
 
-// REACT_SIGNAL (v11, S to C push, not stored): no counts, only "these messages changed, the chat's log is at `seq`": the receiver pulls
-// the log. `seq` is one per frame (the highest of its messages): the cursor is per chat. `effect` is `big` for a long press; anything
-// else a newer server sends reads as a click.
+// REACT_SIGNAL (v11, S to C push, not stored): no counts, no message ids, only "this chat's log is at `seq`": the receiver pulls
+// the log from its cursor when it is behind. `effects` names the long-pressed messages (the big effect is not in the log); a bad
+// list reads as none.
 export const ReactSignal = z.object({
   type: z.literal('REACT_SIGNAL'),
   conv: ConvId,
   seq: Seq.min(1),
-  msgs: z.array(z.object({
-    msg: Seq.min(1), by: z.string().max(128), effect: z.literal('big').optional().catch(undefined),
-    // Additive optional (observability): the core's clock, Unix ms, after that message's change committed.
-    commit_ms: z.number().int().nonnegative().optional().catch(undefined),
-  })).max(20_000),
-  // Additive optional (observability): the CS clock (Unix ms) when it queued this frame for the socket and when the writer wrote it.
+  effects: z.array(Seq.min(1)).max(20_000).optional().catch(undefined),
+  // Additive optional (observability): the core's clock, Unix ms, after the newest change committed; the CS clock (Unix ms) when it
+  // queued this frame for the socket and when the writer wrote it.
+  commit_ms: z.number().int().nonnegative().optional().catch(undefined),
   enqueued_ms: z.number().int().nonnegative().optional().catch(undefined),
   written_ms: z.number().int().nonnegative().optional().catch(undefined),
 });

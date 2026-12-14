@@ -20,12 +20,12 @@ export const REACT_DIVERGE_MS = 3_000;
  * the same thing whoever asked: a REACT_SIGNAL, my own ACK, opening the chat, a reconnect or the scheduled sync.
  * What differs is only what a caller wants to learn from it (which signals converged, which view messages verified).
  *
- * A REACT_SIGNAL carries no counts. For a chat that is open its message ids go into that chat's dirty set and ONE pull follows in the
- * next microtask, so the signals of one tick go together; an idle receiver never waits for more work. One pull in flight per chat: what
- * arrives during it is collected and flushes at the next eligible start, at least 100 ms apart. For a chat that is not open the messages
- * become `react_stale` and ONE catch-up of the chat goes on the background queue (deduped per chat, no animation), so the chat
- * list's reaction line ("X reacted to your message", made from the stored rows) shows without opening the chat; opening the chat pulls its log
- * from the cursor, which brings everything missed. A log page of 500 rows is the unit: pages follow while `more` is true. Each page is
+ * A REACT_SIGNAL is only {conv, seq} (plus the long-pressed messages): "this chat's log is at seq". For a chat that is open the chat
+ * owes a pull up to that seq and ONE pull follows in the next microtask, so the signals of one tick go together; an idle receiver never
+ * waits for more work. A cursor already at seq answers it without a request. One pull in flight per chat: what arrives during it is
+ * collected and flushes at the next eligible start, at least 100 ms apart. For a chat that is not open ONE catch-up of the chat goes on
+ * the background queue (deduped per chat, no animation), so the chat list's reaction line ("X reacted to your message", made from the
+ * stored rows) shows without opening the chat; opening the chat pulls its log from the cursor, which brings everything missed. A log page of 500 rows is the unit: pages follow while `more` is true. Each page is
  * folded once in memory and drawn at once (`early`), while the store writes it (one transaction: rows, rev, cursor); a failed write
  * leaves the cursor where it was, so the retry takes the same page again and `seq <= reaction_rev` keeps the counts from doubling.
  *
@@ -47,7 +47,7 @@ export interface CatchUpResult {
 }
 
 export interface ReactPuller {
-  /** A SIGNAL. A chat on screen collects the messages for one pull; any other chat marks them stale. */
+  /** A SIGNAL. A chat on screen owes a pull up to its seq; any other chat gets one background catch-up. */
   signal(s: ReactSignal, me: string): void;
   /** The ACK of my own REACT batch named `seq` (the highest of its ops): the chat is pulled until its cursor reaches it. */
   acked(conv: number, seq: number): void;
@@ -92,17 +92,27 @@ export interface ReactPullDeps {
   queueDepth?(): number;
 }
 
-interface Dirty {
-  seq: number; effect: 'big' | undefined; by: string;
+/** What the SIGNALs of a chat on screen owe, merged: the newest seq, and every long-pressed message. */
+interface Owed {
+  seq: number;
+  /** Messages whose change was a long press: the big effect plays on them once a pull applies them. */
+  effects: Set<number>;
   /** The core's clock when that seq committed (observability). */
   commit: number | undefined;
-  /** When the SIGNAL reached this process (`now()`), for `ms_since_signal` on the page's events (observability). */
+  /** When the first of these SIGNALs reached this process (`now()`), for `ms_since_signal` on the page's events (observability). */
   recv: number;
 }
 
+/** Folds a newer SIGNAL (or a failed pull's) into what a chat owes: the higher seq with its commit time, every long press, the first arrival. */
+function mergeOwed(a: Owed | null, b: Owed): Owed {
+  if (!a) return b;
+  const newer = b.seq >= a.seq ? b : a;
+  return { seq: newer.seq, commit: newer.commit, effects: new Set([...a.effects, ...b.effects]), recv: Math.min(a.recv, b.recv) };
+}
+
 interface Chat {
-  /** What SIGNALs named, newest seq (and the effect of that one) per message. */
-  dirty: Map<number, Dirty>;
+  /** What SIGNALs owe this chat; null when nothing is owed. */
+  owed: Owed | null;
   /** Messages in view, to verify against what the log says. */
   view: Set<number>;
   /** The highest seq of my own ACKed ops that the cursor has not reached yet. */
@@ -121,8 +131,6 @@ interface Chat {
   resume: (() => void) | null;
   queued: Promise<void> | null;
   flight: Promise<void> | null;
-  /** SIGNALs that came while this chat was not open and a pull was in flight: marked again after it ends. */
-  late: Map<number, { seq: number; by: string }>;
 }
 
 /** A pull whose own ACK seq is not in the log yet is asked again this often (a row can be held back a moment), at most this many times. */
@@ -141,32 +149,19 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   // Closed chats with a catch-up waiting on the background queue (queueClosed), and whether stop() ran.
   const closedQueued = new Set<number>();
   let halted = false;
-  // Observability: when the first SIGNAL of each message of a closed chat reached us, until its one background catch-up has applied.
-  const closedRecv = new Map<number, Map<number, number>>();
+  // Observability: when the first SIGNAL of a closed chat reached us, until its one background catch-up has applied.
+  const closedRecv = new Map<number, number>();
   const observe = deps.observe ?? noopObserver;
   const observing = observe !== noopObserver;
 
   const chatOf = (conv: number): Chat => {
     let c = chats.get(conv);
     if (!c) {
-      c = { dirty: new Map(), view: new Set(), needSeq: 0, needTries: 0, needTimer: null, kicked: false, due: false, retry: null, fails: 0, nextStart: -Infinity, throttle: null, resume: null, queued: null, flight: null, late: new Map() };
+      c = { owed: null, view: new Set(), needSeq: 0, needTries: 0, needTimer: null, kicked: false, due: false, retry: null, fails: 0, nextStart: -Infinity, throttle: null, resume: null, queued: null, flight: null };
       chats.set(conv, c);
     }
     return c;
   };
-
-  /** A chat that is not open: its messages become stale. The store skips what it does not hold. */
-  async function markStale(conv: number, items: { msg: number; seq: number; by: string }[]): Promise<void> {
-    if (items.length === 0) return;
-    try {
-      const known = new Map((await deps.store.knownRevs(conv, items.map((i) => i.msg))).map((k) => [k.msg, k.rev]));
-      const stale = items.filter((i) => known.has(i.msg) && known.get(i.msg)! < i.seq).map((i) => i.msg);
-      if (stale.length > 0) await deps.store.markReactStale(conv, stale);
-    } catch (err) {
-      deps.failed?.(conv, err);
-      observe.emit('error', { conv_id: conv, ...errorFields(err, { type: 'mark_stale_failed', component: 'react-pull', retryable: true }) });
-    }
-  }
 
   /** The pull got an answer (or had nothing to ask): the failures before it are over. */
   function answered(c: Chat): void {
@@ -301,26 +296,31 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   /** One chat's pull for the screen: the log from its cursor, with what the SIGNALs and the view want to learn from it. */
   async function pull(conv: number): Promise<void> {
     const c = chatOf(conv);
-    const dirty = new Map(c.dirty);
+    const owed = c.owed;
     const wantView = new Set(c.view);
     const need = c.needSeq;
-    c.dirty.clear();
+    c.owed = null;
     c.view.clear();
-    c.late.clear();
-    /** A SIGNAL's one outcome besides a paint: it leaves `dirty`, so no later path (close, retry, failure) names it again. */
-    const skip = (msg: number, reason: string): void => {
-      const d = dirty.get(msg);
-      if (!d) return;
-      dirty.delete(msg);
-      observe.emit('react.signal_skipped', { conv_id: conv, msg_id: msg, rev: d.seq, seq: d.seq, reason });
+    /** The SIGNALs' one outcome besides a paint: once named, no later path (close, retry, failure) names them again. */
+    let settled = owed === null;
+    const skip = (reason: string): void => {
+      if (settled || !owed) return;
+      settled = true;
+      observe.emit('react.signal_skipped', { conv_id: conv, rev: owed.seq, seq: owed.seq, reason });
     };
-    const reason = dirty.size > 0 ? 'signal' : need > 0 ? 'ack' : 'view';
     const effects = new Map<string, 'big'>();
     try {
+      // Only a SIGNAL owed, and the cursor is already there: nothing to ask.
+      if (owed && need === 0 && wantView.size === 0 && (await deps.store.reactLastSeq(conv)) >= owed.seq) {
+        skip('rev_held');
+        answered(c);
+        return;
+      }
+      const reason = owed ? 'signal' : need > 0 ? 'ack' : 'view';
       // The messages in view are verified against the log: what this device held, against what the rows say.
       const before = wantView.size > 0 ? new Map((await deps.store.knownRevs(conv, [...wantView])).map((k) => [k.msg, k.rev])) : new Map<number, number>();
       const result = await catchUp(conv, {
-        reason, stamp: false, msgsAsked: new Set([...dirty.keys(), ...wantView]).size,
+        reason, stamp: false, msgsAsked: wantView.size,
         gate: async () => {
           const wait = c.nextStart - now();
           if (wait > 0) await new Promise<void>((resolve) => {
@@ -334,23 +334,21 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
           return true;
         },
         onApplied: (applied) => {
-          for (const a of applied) if (dirty.get(a.serverId)?.effect === 'big') effects.set(`${a.conv}:${a.serverId}`, 'big');
+          if (owed) for (const a of applied) if (owed.effects.has(a.serverId)) effects.set(`${a.conv}:${a.serverId}`, 'big');
           if (applied.length === 0) return;
           // Only while observing, and only with something to say: the page's `ms_since_signal` starts from when the SIGNAL reached us.
-          const signalAt = observing ? new Map(applied.flatMap((a): [string, number][] => { const d = dirty.get(a.serverId); return d ? [[`${a.conv}:${a.serverId}`, d.recv]] : []; })) : null;
-          if (signalAt && signalAt.size > 0) deps.applied(applied, effects, signalAt);
+          if (observing && owed) deps.applied(applied, effects, new Map(applied.map((a): [string, number] => [`${a.conv}:${a.serverId}`, owed.recv])));
           else deps.applied(applied, effects);
         },
       });
       if (result.status === 'aborted') {
-        // The chat left the screen while this pull waited: what it still owed is stale now, and no paint follows.
-        const owed = [...dirty].map(([msg, d]) => ({ msg, seq: d.seq, by: d.by }));
-        for (const { msg } of owed) skip(msg, 'chat_closed');
-        await markStale(conv, owed);
+        // The chat left the screen while this pull waited: no paint follows; its log is caught up in the background.
+        skip('chat_closed');
+        if (owed) queueClosed(conv);
         return;
       }
       if (result.status === 'forbidden') {
-        for (const msg of [...dirty.keys()]) skip(msg, 'pull_forbidden');
+        skip('pull_forbidden');
         answered(c);
         return;
       }
@@ -361,17 +359,13 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
         observe.emit('react.verify', { conv_id: conv, msg_id: msg, local_rev: local, server_rev: server, match });
         if (!match && observing) watchDivergence(conv, msg, server);
       }
-      // Every SIGNAL this pull answers ends here in one event: converged, or signal_skipped with the reason there is no paint to time.
-      const painted = now();
-      const stored = dirty.size > 0 ? new Set((await deps.store.knownRevs(conv, [...dirty.keys()])).map((k) => k.msg)) : new Set<number>();
-      for (const [msg, d] of [...dirty]) {
-        if (!stored.has(msg)) skip(msg, 'not_held');
-        else if (result.cursor < d.seq) skip(msg, 'answer_older');
-        else if (!result.seen.has(msg)) skip(msg, 'rev_held');
-        else if (d.commit === undefined) skip(msg, 'no_commit_time'); // an older core or the test server names no commit time: painted, but it cannot be timed.
+      // The SIGNALs this pull answers end here in one event: converged, or signal_skipped with the reason there is no paint to time.
+      if (owed && !settled) {
+        if (result.cursor < owed.seq) skip('answer_older');
+        else if (owed.commit === undefined) skip('no_commit_time'); // an older core or the test server names no commit time: painted, but it cannot be timed.
         else {
-          dirty.delete(msg);
-          observe.emit('react.converged', { conv_id: conv, msg_id: msg, rev: d.seq, seq: d.seq, converge_ms: painted - d.commit, same_host: true });
+          settled = true;
+          observe.emit('react.converged', { conv_id: conv, rev: owed.seq, seq: owed.seq, converge_ms: now() - owed.commit, same_host: true });
         }
       }
       answered(c);
@@ -392,24 +386,16 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     } catch (err) {
       deps.failed?.(conv, err);
       observe.emit('error', { conv_id: conv, ...errorFields(err, { type: 'pull_failed', component: 'react-pull', retryable: true }) });
-      // What it still owed, named before the SIGNALs are skipped: a chat that is closed marks these stale below.
-      const marks = [...dirty].map(([msg, d]) => ({ msg, seq: d.seq, by: d.by }));
-      if (!open.has(conv)) for (const msg of [...dirty.keys()]) skip(msg, 'chat_closed');
       if (open.has(conv)) {
-        for (const [msg, d] of dirty) {
-          const pending = c.dirty.get(msg);
-          if (!pending || d.seq > pending.seq) c.dirty.set(msg, d);
-        }
+        if (owed && !settled) c.owed = mergeOwed(c.owed, owed);
         for (const msg of wantView) c.view.add(msg);
         c.needSeq = Math.max(c.needSeq, need);
         retryLater(conv, c);
+      } else if (owed) {
+        skip('chat_closed');
+        queueClosed(conv);
       }
-      await markStale(conv, marks);
     }
-    // Signals that came while this chat was closed and the pull was applying: the apply cleared their stale mark.
-    const late = [...c.late].map(([msg, v]) => ({ msg, ...v }));
-    c.late.clear();
-    await markStale(conv, late);
   }
 
   /** Starts the chat's pull when it is due and none is in flight; the next one starts when the flight ends. */
@@ -453,7 +439,7 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     });
   }
 
-  /** A chat that closed: what it collected is stale now, nothing is pulled for it. */
+  /** A chat that closed: what its SIGNALs owed is caught up in the background (no paint is owed any more). */
   function close(conv: number): void {
     const c = chats.get(conv);
     if (!c) return;
@@ -468,19 +454,20 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
     c.throttle = null;
     c.resume?.();
     c.fails = 0;
-    const items = [...c.dirty].map(([msg, d]) => ({ msg, seq: d.seq, by: d.by }));
-    for (const i of items) observe.emit('react.signal_skipped', { conv_id: conv, msg_id: i.msg, rev: i.seq, seq: i.seq, reason: 'chat_closed' });
-    c.dirty.clear();
     c.view.clear();
-    // A pull in flight applies on; its answer may clear what is marked here, so the marks are repeated when it ends.
-    if (c.flight) for (const i of items) c.late.set(i.msg, { seq: i.seq, by: i.by });
-    void markStale(conv, items);
+    const owed = c.owed;
+    c.owed = null;
+    if (!owed) return;
+    observe.emit('react.signal_skipped', { conv_id: conv, rev: owed.seq, seq: owed.seq, reason: 'chat_closed' });
+    queueClosed(conv);
   }
 
   function viewAll(v: ReactView): Promise<void> {
     const next = new Set([...v.open, ...(v.active === null ? [] : [v.active])]);
-    for (const conv of open) if (!next.has(conv)) close(conv);
+    const closing = [...open].filter((conv) => !next.has(conv));
+    // `open` first: a closing chat hands its SIGNALs to a background catch-up, which must already see it closed.
     open = next;
+    for (const conv of closing) close(conv);
     lastView = { active: v.active, open: [...v.open], visible: { ...v.visible } };
     // The active chat first.
     const order = [...next].sort((a, b) => Number(b === v.active) - Number(a === v.active));
@@ -512,9 +499,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
             const recv = closedRecv.get(conv);
             closedRecv.delete(conv);
             if (applied.length === 0) return;
-            const signalAt = observing && recv ? new Map(applied.flatMap((a): [string, number][] => (recv.has(a.serverId) ? [[`${a.conv}:${a.serverId}`, recv.get(a.serverId)!]] : []))) : null;
-            if (signalAt && signalAt.size > 0) deps.applied(applied.map((a) => ({ ...a, added: [] })), new Map(), signalAt);
-            else deps.applied(applied.map((a) => ({ ...a, added: [] })), new Map());
+            const quiet = applied.map((a) => ({ ...a, added: [] }));
+            if (observing && recv !== undefined) deps.applied(quiet, new Map(), new Map(applied.map((a): [string, number] => [`${a.conv}:${a.serverId}`, recv])));
+            else deps.applied(quiet, new Map());
           },
         });
       } catch (err) {
@@ -526,36 +513,21 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
 
   return {
     signal(s) {
-      // One seq per frame: every message of it is owed up to the chat's log at that seq.
-      const items = s.msgs.map((m) => ({ msg: m.msg, seq: s.seq, by: m.by, effect: m.effect, commit: m.commit_ms }));
-      for (const i of items) {
-        observe.emit('react.signal_recv', {
-          conv_id: s.conv, msg_id: i.msg, rev: i.seq, seq: i.seq, commit_ms: i.commit, by: i.by, effect: i.effect, enqueued_ms: s.enqueued_ms, written_ms: s.written_ms,
-        });
-      }
+      observe.emit('react.signal_recv', {
+        conv_id: s.conv, rev: s.seq, seq: s.seq, commit_ms: s.commit_ms, effects: s.effects?.length ?? 0, enqueued_ms: s.enqueued_ms, written_ms: s.written_ms,
+      });
       if (!open.has(s.conv)) {
-        // Not on screen: the SIGNAL only marks the message stale, so no paint of this seq is owed.
-        for (const i of items) observe.emit('react.signal_skipped', { conv_id: s.conv, msg_id: i.msg, rev: i.seq, seq: i.seq, reason: 'chat_closed' });
-        // If a pull of this chat is applying, its answer may clear the mark: it is repeated after.
-        const c = chats.get(s.conv);
-        if (c?.flight) for (const i of items) c.late.set(i.msg, { seq: i.seq, by: i.by });
-        if (observing) {
-          const recv = closedRecv.get(s.conv) ?? new Map<number, number>();
-          for (const i of items) if (!recv.has(i.msg)) recv.set(i.msg, now()); // the first SIGNAL waits longest: that is the one timed
-          closedRecv.set(s.conv, recv);
-        }
-        void markStale(s.conv, items);
+        // Not on screen: no paint is owed; one background catch-up brings the rows for the chat list.
+        observe.emit('react.signal_skipped', { conv_id: s.conv, rev: s.seq, seq: s.seq, reason: 'chat_closed' });
+        if (observing && !closedRecv.has(s.conv)) closedRecv.set(s.conv, now()); // the first SIGNAL waits longest: that is the one timed
         queueClosed(s.conv);
         return;
       }
       const c = chatOf(s.conv);
-      for (const i of items) {
-        const held = c.dirty.get(i.msg);
-        // A SIGNAL for a message that is already waiting for its pull is folded into it: the older seq is throttled (never pulled for itself).
-        if (held) observe.emit('react.signal_skipped', { conv_id: s.conv, msg_id: i.msg, rev: Math.min(i.seq, held.seq), seq: Math.min(i.seq, held.seq), reason: 'throttled' });
-        // The newest seq wins, with its own effect and commit time (a merged SIGNAL keeps the last effect per message).
-        if (!held || i.seq >= held.seq) c.dirty.set(i.msg, { seq: i.seq, effect: i.effect, by: i.by, commit: i.commit, recv: now() });
-      }
+      const next: Owed = { seq: s.seq, effects: new Set(s.effects ?? []), commit: s.commit_ms, recv: now() };
+      // A SIGNAL while another waits for its pull is folded into it: the older seq is throttled (never pulled for itself).
+      if (c.owed) observe.emit('react.signal_skipped', { conv_id: s.conv, rev: Math.min(s.seq, c.owed.seq), seq: Math.min(s.seq, c.owed.seq), reason: 'throttled' });
+      c.owed = mergeOwed(c.owed, next);
       kick(s.conv);
     },
     acked(conv, seq) {

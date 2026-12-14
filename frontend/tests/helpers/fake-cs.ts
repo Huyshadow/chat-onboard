@@ -36,7 +36,7 @@ import { sendItemsOf, type SendItem } from './send-batch';
  *
  * v11 (react log): REACT {conv, ops} writes one row per op to the fake's react log (an add is amount 1, a clear's amount is what the
  * user's adds of that emoji on the message come to, the server's own count) and is answered with REACT_ACK_BATCH {conv, ids, status,
- * seqs: [{client_react_id, seq}], rejected?}; with `fanout` the other sockets get a REACT_SIGNAL {conv, seq, msgs: [{msg, by, ...}]}.
+ * seqs: [{client_react_id, seq}], rejected?}; with `fanout` the other sockets get a REACT_SIGNAL {conv, seq, effects?, commit_ms}.
  * GET /reacts/log?conv=&since=&limit= answers the rows after `since` (`pruneReactLog` makes it answer RESYNC_REQUIRED). Messages carry
  * no reactions and REACT_READ is gone. The react catalogue answers over HTTP as the core
  * does (GET /reacts, GET /reacts/{key}, POST /reacts/custom with per-owner sha256 dedupe and `replaces_key`, DELETE /reacts/{key});
@@ -491,7 +491,8 @@ export function fakeServer(
             // commit_ms: this fake commits in memory, so "after the commit" is now (the core stamps it after COMMIT).
             const commitMs = Date.now();
             const seq = Math.max(...[...touched.values()].map((t) => t.seq));
-            const signal = { type: 'REACT_SIGNAL', conv, seq, msgs: [...touched].map(([msg, t]) => ({ msg, by: actor.user, ...(t.effect && { effect: t.effect }), commit_ms: commitMs })) };
+            const effects = [...touched].filter(([, t]) => t.effect).map(([msg]) => msg);
+            const signal = { type: 'REACT_SIGNAL', conv, seq, ...(effects.length > 0 && { effects }), commit_ms: commitMs };
             for (const peer of sockets) if (peer !== sock && who.has(peer)) pushTo(peer, encodeFrame(FrameType.ReactSignal, signal));
           }
           continue;

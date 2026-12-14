@@ -102,7 +102,7 @@ function setup(held?: Record<number, number[]>) {
     applied: (a, effects) => applied.push({ applied: a, effects }), failed: (_c, err) => failed.push(err),
     early: (conv, msgs) => drawn.push({ conv, msgs }),
   });
-  const signal = (conv: number, seq: number, msgs: ReactSignal['msgs']) => puller.signal({ type: 'REACT_SIGNAL', conv, seq, msgs }, 'bob');
+  const signal = (conv: number, seq: number, effects?: number[]) => puller.signal({ type: 'REACT_SIGNAL', conv, seq, ...(effects && { effects }) }, 'bob');
   const show = (open: number[], visible: Record<number, number[]> = {}, active: number | null = open[0] ?? null) => puller.view({ active, open, visible });
   /** Opens chat 1 and answers the pull that opening makes with an empty log. */
   const opened = async () => {
@@ -133,9 +133,9 @@ describe('a chat on screen', () => {
     const t = setup();
     await t.opened();
     t.store.cursor.set(1, 7);
-    t.signal(1, 8, [{ msg: 901, by: 'alice' }]);
-    t.signal(1, 9, [{ msg: 905, by: 'alice' }]);
-    t.signal(1, 10, [{ msg: 901, by: 'carol' }]);
+    t.signal(1, 8);
+    t.signal(1, 9);
+    t.signal(1, 10);
     await flush();
     expect(t.net.calls).toEqual([{ conv: 1, since: 7 }]);
     t.net.answer(page([row(8, 901), row(9, 905), row(10, 901, 'carol')]));
@@ -171,12 +171,12 @@ describe('a chat on screen', () => {
   it('one pull in flight per chat: the signals that come during it give exactly one more pull after it', async () => {
     const t = setup();
     await t.opened();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     await flush();
     expect(t.net.calls).toHaveLength(1);
-    t.signal(1, 4, [{ msg: 905, by: 'alice' }]);
-    t.signal(1, 5, [{ msg: 910, by: 'alice' }]);
-    t.signal(1, 5, [{ msg: 910, by: 'alice' }]); // the same SIGNAL twice is one id at one seq
+    t.signal(1, 4);
+    t.signal(1, 5);
+    t.signal(1, 5); // the same SIGNAL twice is one id at one seq
     await flush();
     expect(t.net.calls).toHaveLength(1); // still waiting for the first answer
     t.net.answer(page([row(3, 901)]));
@@ -198,7 +198,7 @@ describe('a chat on screen', () => {
   it('pages follow while `more` is true, each folded and written with its own last seq as the cursor', async () => {
     const t = setup();
     await t.opened();
-    t.signal(1, 6, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 6);
     await flush();
     t.net.answer(page([row(1, 901), row(2, 901), row(3, 905)], true, 6));
     await flush();
@@ -217,23 +217,23 @@ describe('a chat on screen', () => {
     expect(t.net.calls).toHaveLength(2);
   });
 
-  it('keeps the big effect with the dirty message and hands it to applied (D4)', async () => {
+  it('keeps every long-pressed message of the folded SIGNALs and hands the big effect to applied (D4)', async () => {
     const t = setup();
     await t.opened();
-    t.signal(1, 4, [{ msg: 901, by: 'alice', effect: 'big' }, { msg: 905, by: 'alice' }]);
-    t.signal(1, 5, [{ msg: 905, by: 'carol', effect: 'big' }]);
-    t.signal(1, 6, [{ msg: 905, by: 'carol' }]); // the last SIGNAL of a message decides its effect
+    t.signal(1, 4, [901]);
+    t.signal(1, 5, [905]);
+    t.signal(1, 6); // a later click does not erase a long press
     await flush();
     t.net.answer(page([row(3, 901), row(4, 905), row(5, 905), row(6, 905)]));
     await flush();
-    expect([...t.applied[0]!.effects]).toEqual([['1:901', 'big']]);
+    expect([...t.applied[0]!.effects]).toEqual([['1:901', 'big'], ['1:905', 'big']]);
   });
 
   it('a failed pull is not lost: the signals ask again at the next retry, from the same cursor', async () => {
     const t = setup();
     await t.opened();
     t.net.failNext();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     await flush();
     expect(t.failed).toHaveLength(1);
     t.clock.advance(999);
@@ -253,7 +253,7 @@ describe('a store write that fails', () => {
     const t = setup();
     await t.opened();
     t.store.knobs.failWrites = 1;
-    t.signal(1, 2, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 2);
     await flush();
     t.net.answer(page([row(1, 901), row(2, 901)]));
     await flush();
@@ -278,7 +278,7 @@ describe('a pull that failed on a chat that is on screen retries by itself', () 
     const t = setup();
     await t.opened();
     t.net.failNext();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     await flush();
     const waits: number[] = [];
     for (let i = 0; i < 6; i++) {
@@ -299,7 +299,7 @@ describe('a pull that failed on a chat that is on screen retries by itself', () 
     const t = setup();
     await t.opened();
     t.net.failNext();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     await flush();
     t.clock.advance(1_000);
     await flush();
@@ -307,7 +307,7 @@ describe('a pull that failed on a chat that is on screen retries by itself', () 
     await flush();
     t.clock.advance(100);
     t.net.failNext();
-    t.signal(1, 4, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 4);
     await flush();
     const calls = t.net.calls.length;
     t.clock.advance(999);
@@ -322,27 +322,31 @@ describe('a pull that failed on a chat that is on screen retries by itself', () 
     const t = setup();
     await t.opened();
     t.net.failNext();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     await flush();
     t.show([]);
     t.clock.advance(60_000);
     await flush();
-    expect(t.net.calls).toHaveLength(1);
+    // What the SIGNAL owed goes to ONE background catch-up of the closed chat; the failed pull itself is never retried.
+    expect(t.net.calls).toHaveLength(2);
+    t.net.failNext();
+    t.clock.advance(60_000);
+    await flush();
+    expect(t.net.calls).toHaveLength(2);
   });
 });
 
 describe('a chat that is not on screen', () => {
-  it('marks the messages this device holds stale and queues one background catch-up of the chat; what it applies does not play', async () => {
+  it('queues one background catch-up of the chat (no stale marks: the SIGNAL names no message); what it applies does not play', async () => {
     const t = setup();
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 5, msgs: [{ msg: 901, by: 'alice' }, { msg: 905, by: 'bob' }, { msg: 777, by: 'alice' }] }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 5, effects: [901] }, 'bob');
     await flush();
-    expect(t.store.marks).toEqual([{ conv: 1, ids: [901, 905] }]);
+    expect(t.store.marks).toEqual([]);
     expect(t.net.calls.map((c) => [c.conv, c.since])).toEqual([[1, 0]]);
     t.net.answer(page([row(3, 901)]));
     await flush();
-    // The rows are stored (the list's reaction line reads them), the stale mark goes, nothing animates.
+    // The rows are stored (the list's reaction line reads them), nothing animates, not even a long press.
     expect(t.store.rev(1, 901)).toBe(3);
-    expect(t.store.stale.get(1)?.has(901)).toBe(false);
     expect(t.applied).toHaveLength(1);
     expect(t.applied[0]!.applied.map((a) => a.added)).toEqual([[]]);
     expect(t.applied[0]!.effects.size).toBe(0);
@@ -350,8 +354,8 @@ describe('a chat that is not on screen', () => {
 
   it('SIGNALs that come while the catch-up waits its turn fold into it', async () => {
     const t = setup();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
-    t.signal(1, 4, [{ msg: 905, by: 'alice' }]);
+    t.signal(1, 3);
+    t.signal(1, 4);
     await flush();
     expect(t.net.calls).toHaveLength(1);
   });
@@ -359,7 +363,7 @@ describe('a chat that is not on screen', () => {
   it('a message whose rev this device already holds is not marked', async () => {
     const t = setup();
     t.store.msgs.get(1)!.get(901)!.rev = 5;
-    t.signal(1, 5, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 5);
     await flush();
     expect(t.store.marks).toEqual([]);
   });
@@ -367,10 +371,10 @@ describe('a chat that is not on screen', () => {
   it('closing a chat mid-pull: its answer still applies; a signal that comes after is stale and its catch-up follows from the new cursor', async () => {
     const t = setup();
     await t.opened();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     await flush();
     t.show([]);
-    t.signal(1, 4, [{ msg: 905, by: 'alice' }]);
+    t.signal(1, 4);
     await flush();
     expect(t.net.calls).toHaveLength(1);
     t.net.answer(page([row(3, 901), row(4, 905)]));
@@ -380,14 +384,14 @@ describe('a chat that is not on screen', () => {
     expect(t.net.calls.map((c) => c.since)).toEqual([0, 4]);
   });
 
-  it('closing a chat in the tick of a signal turns what it collected into stale marks and pulls nothing', async () => {
+  it('closing a chat in the tick of a signal hands what it owed to one background catch-up', async () => {
     const t = setup();
     await t.opened();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     t.show([]);
     await flush();
-    expect(t.net.calls).toHaveLength(0);
-    expect(t.store.marks).toEqual([{ conv: 1, ids: [901] }]);
+    expect(t.net.calls).toEqual([{ conv: 1, since: 0 }]);
+    expect(t.store.marks).toEqual([]);
   });
 });
 
@@ -571,7 +575,7 @@ describe('draw and save together', () => {
   it('hands the folded state of a page to early while the save is still open: rows as the chat view draws them, rev = the last seq folded', async () => {
     const t = setup();
     await t.opened();
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     await flush();
     t.net.answer(page([row(2, 901, 'alice'), { ...row(3, 901, 'bob'), clientReactId: 'r1' }]));
     await flush();
@@ -585,7 +589,7 @@ describe('draw and save together', () => {
     const t = setup();
     await t.opened();
     t.store.msgs.get(1)!.get(901)!.rev = 5;
-    t.signal(1, 4, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 4);
     await flush();
     t.net.answer(page([row(4, 901), row(6, 777)]));
     await flush();
@@ -595,7 +599,7 @@ describe('draw and save together', () => {
   it('identifies this device’s clear independently of a later add by the same account', async () => {
     const t = setup();
     await t.opened();
-    t.signal(1, 3, [{ msg: 901, by: 'bob' }]);
+    t.signal(1, 3);
     await flush();
     t.net.answer(page([{ ...row(2, 901, 'bob', '👍', 'clear', 0), clientReactId: 'clear-1' }, row(3, 901, 'bob')]));
     await flush();
@@ -608,7 +612,7 @@ describe('draw and save together', () => {
     const t = setup();
     await t.opened();
     t.store.knobs.failWrites = 1;
-    t.signal(1, 3, [{ msg: 901, by: 'alice' }]);
+    t.signal(1, 3);
     await flush();
     t.net.answer(page([row(3, 901)]));
     await flush();

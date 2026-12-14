@@ -103,7 +103,7 @@ describe('report', () => {
       expect(md).toContain('| applied | 11 |');
       expect(md).toContain('| lost | 1 (op-9) |');
       expect(md).toContain('| doubled | 0 |');
-      expect(md).toContain('| never converged | 2 (7@4, 8@2) |');
+      expect(md).toContain('| never converged | 2 (conv 7@4, conv 8@2) |');
       expect(md).toContain('| converge p50 / p95 / p99 | 120 / never / never ms |');
       expect(md.trimEnd().split('\n').at(-1)).toBe('lost 1 · doubled 0 · never converged 2');
     });

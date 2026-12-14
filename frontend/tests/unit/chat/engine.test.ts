@@ -928,7 +928,7 @@ describe('engine: REACT relay (v11)', () => {
 });
 
 describe('engine: REACT_SIGNAL (v11)', () => {
-  const signal = { type: 'REACT_SIGNAL' as const, conv: 1, seq: 98, msgs: [{ msg: 4, by: 'alice', effect: 'big' as const }] };
+  const signal = { type: 'REACT_SIGNAL' as const, conv: 1, seq: 98, effects: [4] };
 
   function rig() {
     const clock = createFakeScheduler();

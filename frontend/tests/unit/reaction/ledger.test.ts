@@ -9,8 +9,9 @@ const tap = (op: string, msg: number, device = 'A'): Ev => ({ ...dev(device), ev
 const acked = (ops: string[], revs: Array<[number, number]>, device = 'A', status = 'OK'): Ev => ({ ...dev(device), event: 'react.acked', op_ids: ops, status, revs });
 const batch = (trace: string, ops: string[]): Ev => ({ event: 'react.batch', trace_id: trace, ops: ops.join(','), status: 'OK' });
 const applied = (trace: string, msgs: string, replayed = ''): Ev => ({ event: 'react.applied', trace_id: trace, msgs, status: 'OK', replayed });
-const signal = (msg: number, rev: number, device: string): Ev => ({ ...dev(device), event: 'react.signal_recv', msg_id: msg, rev, commit_ms: 5_000 });
-const converged = (msg: number, rev: number, ms: number, device: string): Ev => ({ ...dev(device), event: 'react.converged', msg_id: msg, rev, converge_ms: ms });
+// A SIGNAL and its paint are per chat: {conv, seq}.
+const signal = (conv: number, rev: number, device: string): Ev => ({ ...dev(device), event: 'react.signal_recv', conv_id: conv, rev, commit_ms: 5_000 });
+const converged = (conv: number, rev: number, ms: number, device: string): Ev => ({ ...dev(device), event: 'react.converged', conv_id: conv, rev, converge_ms: ms });
 
 describe('reconcile', () => {
   it('lists a tap that never got an ACK as lost', () => {
@@ -122,7 +123,7 @@ describe('reconcile', () => {
   it('takes a newer rev painted by the device as converging an older signal, and a held rev as not owed', () => {
     const l = reconcile([
       signal(7, 4, 'B'), signal(7, 5, 'B'), converged(7, 5, 300, 'B'),
-      signal(8, 2, 'C'), { ...dev('C'), event: 'react.signal_skipped', msg_id: 8, rev: 2, reason: 'rev_held' },
+      signal(8, 2, 'C'), { ...dev('C'), event: 'react.signal_skipped', conv_id: 8, rev: 2, reason: 'rev_held' },
     ]);
     expect(l.neverConverged).toEqual([]);
     expect(l.convergeP.p95).toBe(300);

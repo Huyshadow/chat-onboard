@@ -160,14 +160,14 @@ test.describe('live OKR 3: reactions across devices', () => {
         const slot = Number(slotName?.replace('msg', '')) - 1;
         if (!d || !(slot >= 0)) continue;
         const m = shared[slot]!;
-        // One timeline of this device and message, ms against the end of the taps: SIG<seq> = told, ACK<seq> = its own write answered
+        // One timeline of this device and message, ms against the end of the taps: SIG<seq> = told the chat's log seq, ACK<seq> = its own write answered
         // (its seq), PULL<seq> = a log pull whose rows named it (the newest seq it carried for it).
         const events: { at: number; text: string }[] = [
-          ...proxy.signals.filter((g) => g.user === d.user).flatMap((g) => g.msgs.filter((x) => x.msg === m).map((x) => ({ at: g.at, text: `SIG${x.rev}` }))),
+          ...proxy.signals.filter((g) => g.user === d.user && g.conv === conv).map((g) => ({ at: g.at, text: `SIG${g.rev}` })),
           ...proxy.answers.filter((a) => a.user === d.user).flatMap((a) => (a.msgs ?? []).filter((x) => x.msg === m).map((x) => ({ at: a.at, text: `ACK${x.rev}` }))),
           ...d.pulls.filter((p) => p.answered.some((x) => x.msg === m) || p.status !== 200).map((p) => ({ at: p.at, text: p.status !== 200 ? `PULL-${p.status}` : `PULL${p.answered.find((x) => x.msg === m)?.rev ?? 'none'}` })),
         ].sort((a, b) => a.at - b.at);
-        const newestAnyone = Math.max(0, ...proxy.signals.flatMap((g) => g.msgs.filter((x) => x.msg === m).map((x) => x.rev)), ...proxy.answers.flatMap((a) => (a.msgs ?? []).filter((x) => x.msg === m).map((x) => x.rev)));
+        const newestAnyone = Math.max(0, ...proxy.answers.flatMap((a) => (a.msgs ?? []).filter((x) => x.msg === m).map((x) => x.rev)));
         const stored = await readStoredReacts(d.page, m, d.user);
         console.log(`[okr 3 trace] ${s.slice(0, 48)} | newest rev anywhere ${newestAnyone}; STORE rev ${stored?.rev ?? '?'} counts ${JSON.stringify(stored ? nonZero(stored.counts) : null)} mine ${JSON.stringify(stored?.mine)} vs SERVER counts ${JSON.stringify(nonZero(truth.get(m)!.counts))} mine ${JSON.stringify(mineOf.get(d.user)!.get(m))}; ${events.length} events, last 12: ${events.slice(-12).map((e) => `${e.at - simEnd >= 0 ? '+' : ''}${e.at - simEnd} ${e.text}`).join(' | ')}`);
       }
@@ -231,7 +231,7 @@ test.describe('live OKR 3: reactions across devices', () => {
       const legs: Record<'send' | 'server' | 'pull' | 'draw', number[]> = { send: [], server: [], pull: [], draw: [] };
       for (const x of samples) {
         const sent = proxy.reacts(x.from).find((f) => f.at >= x.clickedAt - 20 && (f.ops ?? []).some((o) => o.msg === targetId));
-        const sig = proxy.signals.find((g) => g.user === x.to.user && g.at >= x.clickedAt && g.msgs.some((o) => o.msg === targetId));
+        const sig = proxy.signals.find((g) => g.user === x.to.user && g.at >= x.clickedAt && g.conv === conv);
         const pulled = sig && x.to.pulls.find((p) => p.at >= sig.at && p.answered.some((o) => o.msg === targetId));
         if (!sent || !sig || !pulled) continue;
         legs.send.push(sent.at - x.clickedAt); legs.server.push(sig.at - sent.at); legs.pull.push(pulled.at - sig.at); legs.draw.push(x.seenAt - pulled.at);
