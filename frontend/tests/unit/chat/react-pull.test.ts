@@ -474,11 +474,31 @@ describe('my own taps', () => {
     expect(t.net.calls).toHaveLength(2);
   });
 
-  it('an ACK for a chat that is not on screen pulls nothing', async () => {
-    const t = setup();
+  it('an ACK for a chat that is not on screen queues one background catch-up from the cursor; a SIGNAL while it waits folds into it', async () => {
+    // The server sends the tapping device no SIGNAL: this ACK is its only pull trigger for a closed chat.
+    const t = setup({ 1: [901], 2: [51] });
+    t.store.cursor.set(1, 4);
     t.puller.acked(1, 9);
     await flush();
-    expect(t.net.calls).toEqual([]);
+    expect(t.net.calls).toEqual([{ conv: 1, since: 4 }]);
+    t.net.answer(page([row(9, 901, 'bob')]));
+    await flush();
+    expect(t.store.cursor.get(1)).toBe(9);
+    expect(t.applied).toHaveLength(1);
+    expect(t.applied[0]!.applied.map((a) => a.added)).toEqual([[]]);
+    t.clock.advance(60_000);
+    await flush();
+    expect(t.net.calls).toHaveLength(1);
+    // A priority pull of chat 2 holds the background queue: the next ACK's catch-up waits, and the SIGNAL that comes meanwhile folds into it.
+    t.show([2]);
+    await flush();
+    t.puller.acked(1, 12);
+    t.signal(1, 12);
+    await flush();
+    expect(t.net.calls.slice(1)).toEqual([{ conv: 2, since: 0 }]);
+    t.net.answer(page([]));
+    await flush();
+    expect(t.net.calls.slice(1)).toEqual([{ conv: 2, since: 0 }, { conv: 1, since: 9 }]);
   });
 });
 
