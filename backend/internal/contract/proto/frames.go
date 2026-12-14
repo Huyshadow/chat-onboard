@@ -94,20 +94,21 @@ type ReactAckBatchMsg struct {
 	Rejected      []ReactRejected `json:"rejected,omitempty"`
 }
 
-// ReactSignalItem is one message of a REACT_SIGNAL: the highest seq that changed its reactions,
-// who changed it and, for a long press, the effect the receiver plays once its log read applies
-// that seq. CommitMs (optional) is the core's clock in Unix ms after that seq committed.
+// ReactSignalItem is one message of a REACT_SIGNAL: who changed its reactions last and, for a long
+// press, the effect the receiver plays once its log read reaches the frame's seq. CommitMs (optional)
+// is the core's clock in Unix ms after that change committed.
 type ReactSignalItem struct {
 	Msg      int64  `json:"msg"`
-	Seq      int64  `json:"seq"`
 	By       string `json:"by"`
 	Effect   string `json:"effect,omitempty"`
 	CommitMs int64  `json:"commit_ms,omitempty"`
 }
 
-// ReactSignalMsg (REACT_SIGNAL, S to C push, v11) says "these messages' reactions changed": no
-// counts, the receiver reads the reaction log over HTTP. It is not in the pts log and not stored: a
-// device that misses it learns the change from the next pull.
+// ReactSignalMsg (REACT_SIGNAL, S to C push, v11) says "these messages' reactions changed, the chat's
+// log is at seq": no counts, the receiver reads the reaction log over HTTP from its cursor, and skips
+// the pull when its cursor is already at seq. Seq is the highest seq of every message in Msgs: the
+// cursor is per chat, so a seq per message would tell the receiver nothing more. It is not in the pts
+// log and not stored: a device that misses it learns the change from the next pull.
 //
 // EnqueuedMs and WrittenMs (optional, additive: a client may ignore them) are the CS's
 // clock in Unix ms: when it queued this frame for the socket, and immediately before the writer wrote it. Their
@@ -116,6 +117,7 @@ type ReactSignalItem struct {
 type ReactSignalMsg struct {
 	Type       string            `json:"type"`
 	Conv       int64             `json:"conv"`
+	Seq        int64             `json:"seq"`
 	Msgs       []ReactSignalItem `json:"msgs"`
 	EnqueuedMs int64             `json:"enqueued_ms,omitempty"`
 	WrittenMs  int64             `json:"written_ms,omitempty"`

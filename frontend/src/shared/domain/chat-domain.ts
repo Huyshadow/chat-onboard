@@ -219,8 +219,10 @@ export interface ReactView {
 export interface ReactSignal {
   type: 'REACT_SIGNAL';
   conv: number;
-  /** `commit_ms`: the core's clock, Unix ms, after that seq committed (observability only). */
-  msgs: { msg: number; seq: number; by: string; effect?: 'big'; commit_ms?: number }[];
+  /** The chat's log seq after these changes: one per frame, the highest of its messages. */
+  seq: number;
+  /** `commit_ms`: the core's clock, Unix ms, after that message's change committed (observability only). */
+  msgs: { msg: number; by: string; effect?: 'big'; commit_ms?: number }[];
   /** The CS clock, Unix ms, when it queued the frame and when the writer wrote it to the socket (observability only; either may be absent). */
   enqueued_ms?: number;
   written_ms?: number;

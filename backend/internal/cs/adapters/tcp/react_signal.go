@@ -19,9 +19,16 @@ const (
 // has come in since, merged.
 type signalState struct {
 	lastSent time.Time
-	pending  []proto.ReactSignalItem // first-appearance order, one per message
-	queued   int                     // number of incoming signals folded into pending
+	pending  []pendingSignal // first-appearance order, one per message
+	queued   int             // number of incoming signals folded into pending
 	timer    *time.Timer
+}
+
+// pendingSignal is one message waiting in a throttled chat, with the seq of the frame it came in. The
+// wire frame has one seq for all its messages, so that is the newest this CS knows for the message.
+type pendingSignal struct {
+	item proto.ReactSignalItem
+	seq  int64
 }
 
 // signalThrottle decides when a REACT_SIGNAL reaches a socket. It lives on the connection server,
@@ -29,7 +36,8 @@ type signalState struct {
 //
 //   - A chat of at most bigGroup members: every signal goes out at once.
 //   - A bigger one: the first goes at once, then at most one frame per window covering everything
-//     since the last. A merged frame keeps the highest seq per message and the last effect per message.
+//     since the last. A merged frame keeps, per message, the item of the frame with the highest seq
+//     and the last effect; its seq is the highest of them.
 //
 // A signal is best-effort: if the socket's outbox is full the frame is dropped, never cutting the
 // client for it (the next pull catches the change up).
@@ -65,7 +73,7 @@ func (t *signalThrottle) offer(sess *session, sig proto.ReactSignalMsg, members 
 		sendSignal(sess, sig)
 		return
 	}
-	st.pending = mergeSignals(st.pending, sig.Msgs)
+	st.pending = mergeSignals(st.pending, sig)
 	st.queued++
 	if st.timer != nil {
 		return
@@ -88,12 +96,16 @@ func (t *signalThrottle) flush(sess *session, conv int64) {
 	if len(st.pending) == 0 {
 		return
 	}
-	msgs := st.pending
+	out := proto.ReactSignalMsg{Type: proto.ReactSignalType, Conv: conv, Msgs: make([]proto.ReactSignalItem, len(st.pending))}
+	for i, p := range st.pending {
+		out.Seq = max(out.Seq, p.seq)
+		out.Msgs[i] = p.item
+	}
 	if queued > 1 {
-		slog.Debug("react.signal_coalesced", "conv", conv, "signals", queued, "msgs", len(msgs))
+		slog.Debug("react.signal_coalesced", "conv", conv, "signals", queued, "msgs", len(out.Msgs))
 	}
 	st.pending, st.lastSent = nil, t.now()
-	sendSignal(sess, proto.ReactSignalMsg{Type: proto.ReactSignalType, Conv: conv, Msgs: msgs})
+	sendSignal(sess, out)
 }
 
 // sendSignal queues one REACT_SIGNAL best-effort and counts it: sent when queued, dropped when the
@@ -120,22 +132,22 @@ func (s *session) stopSignals() {
 	s.sigs = nil
 }
 
-// mergeSignals folds incoming items into pending: one item per message, the highest seq wins (with that seq's
-// commit_ms: the item is replaced whole, so the commit time is never an older seq's), and a long press
-// (effect) is kept when a later click on the same message carries none. Every item folded into an
-// existing one counts in react_signals_merged.
-func mergeSignals(pending, in []proto.ReactSignalItem) []proto.ReactSignalItem {
-	for _, it := range in {
+// mergeSignals folds an incoming frame's items into pending: one item per message, the frame with the highest
+// seq wins (with that frame's commit_ms: the item is replaced whole, so the commit time is never an older
+// frame's), and a long press (effect) is kept when a later click on the same message carries none. Every
+// item folded into an existing one counts in react_signals_merged.
+func mergeSignals(pending []pendingSignal, in proto.ReactSignalMsg) []pendingSignal {
+	for _, it := range in.Msgs {
 		i := indexOfMsg(pending, it.Msg)
 		switch {
 		case i < 0:
-			pending = append(pending, it)
-		case it.Seq >= pending[i].Seq:
+			pending = append(pending, pendingSignal{it, in.Seq})
+		case in.Seq >= pending[i].seq:
 			metrics.ReactSignalsMerged.Add(1)
 			if it.Effect == "" {
-				it.Effect = pending[i].Effect
+				it.Effect = pending[i].item.Effect
 			}
-			pending[i] = it
+			pending[i] = pendingSignal{it, in.Seq}
 		default:
 			metrics.ReactSignalsMerged.Add(1) // a stale seq folded away
 		}
@@ -143,9 +155,9 @@ func mergeSignals(pending, in []proto.ReactSignalItem) []proto.ReactSignalItem {
 	return pending
 }
 
-func indexOfMsg(items []proto.ReactSignalItem, msg int64) int {
+func indexOfMsg(items []pendingSignal, msg int64) int {
 	for i := range items {
-		if items[i].Msg == msg {
+		if items[i].item.Msg == msg {
 			return i
 		}
 	}

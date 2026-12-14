@@ -165,29 +165,31 @@ describe('v11 REACT frames', () => {
   });
 
   it('REACT_SIGNAL becomes a reactSignal; an unknown effect reads as a click', () => {
-    const wire = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 98, by: 'alice', effect: 'big' }, { msg: 6, seq: 99, by: 'bob', effect: 'weird' }] };
+    const wire = { type: 'REACT_SIGNAL', conv: 2, seq: 99, msgs: [{ msg: 5, by: 'alice', effect: 'big' }, { msg: 6, by: 'bob', effect: 'weird' }] };
     expect(eventFromFrame(...frame(FrameType.ReactSignal, wire))).toEqual({
-      type: 'reactSignal', signal: { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 98, by: 'alice', effect: 'big' }, { msg: 6, seq: 99, by: 'bob' }] },
+      type: 'reactSignal', signal: { type: 'REACT_SIGNAL', conv: 2, seq: 99, msgs: [{ msg: 5, by: 'alice', effect: 'big' }, { msg: 6, by: 'bob' }] },
     });
-    expect(parseInbound(FrameType.ReactSignal, { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 0, by: 'alice' }] })).toBe('invalid');
+    expect(parseInbound(FrameType.ReactSignal, { type: 'REACT_SIGNAL', conv: 2, seq: 0, msgs: [{ msg: 5, by: 'alice' }] })).toBe('invalid');
+    // The frame's seq is required: the receiver compares it with its per-chat cursor.
+    expect(parseInbound(FrameType.ReactSignal, { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, by: 'alice' }] })).toBe('invalid');
   });
 
   it('REACT_SIGNAL items parse with and without the optional commit_ms, and with a field it does not know', () => {
-    const withMs = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 98, by: 'alice', commit_ms: 1764633600000 }] };
+    const withMs = { type: 'REACT_SIGNAL', conv: 2, seq: 98, msgs: [{ msg: 5, by: 'alice', commit_ms: 1764633600000 }] };
     expect(eventFromFrame(...frame(FrameType.ReactSignal, withMs))).toEqual({ type: 'reactSignal', signal: withMs });
-    const without = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 98, by: 'alice' }] };
+    const without = { type: 'REACT_SIGNAL', conv: 2, seq: 98, msgs: [{ msg: 5, by: 'alice' }] };
     expect(eventFromFrame(...frame(FrameType.ReactSignal, without))).toEqual({ type: 'reactSignal', signal: without });
-    expect(parseInbound(FrameType.ReactSignal, { ...without, msgs: [{ msg: 5, seq: 98, by: 'alice', from_the_future: 1 }] })).not.toBe('invalid');
+    expect(parseInbound(FrameType.ReactSignal, { ...without, msgs: [{ msg: 5, by: 'alice', from_the_future: 1 }] })).not.toBe('invalid');
   });
 
   it('REACT_SIGNAL keeps the frame\'s optional enqueued_ms and written_ms (the CS adds them; either may be absent)', () => {
-    const both = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 3, by: 'alice', commit_ms: 10 }], enqueued_ms: 11, written_ms: 12 };
+    const both = { type: 'REACT_SIGNAL', conv: 2, seq: 3, msgs: [{ msg: 5, by: 'alice', commit_ms: 10 }], enqueued_ms: 11, written_ms: 12 };
     expect(eventFromFrame(...frame(FrameType.ReactSignal, both))).toEqual({ type: 'reactSignal', signal: both });
-    const one = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 3, by: 'alice' }], enqueued_ms: 11 };
+    const one = { type: 'REACT_SIGNAL', conv: 2, seq: 3, msgs: [{ msg: 5, by: 'alice' }], enqueued_ms: 11 };
     expect(eventFromFrame(...frame(FrameType.ReactSignal, one))).toEqual({ type: 'reactSignal', signal: one });
     // a bad value is dropped, never fatal
-    const bad = { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 3, by: 'alice' }], written_ms: 'soon' };
-    expect(eventFromFrame(...frame(FrameType.ReactSignal, bad))).toEqual({ type: 'reactSignal', signal: { type: 'REACT_SIGNAL', conv: 2, msgs: [{ msg: 5, seq: 3, by: 'alice' }] } });
+    const bad = { type: 'REACT_SIGNAL', conv: 2, seq: 3, msgs: [{ msg: 5, by: 'alice' }], written_ms: 'soon' };
+    expect(eventFromFrame(...frame(FrameType.ReactSignal, bad))).toEqual({ type: 'reactSignal', signal: { type: 'REACT_SIGNAL', conv: 2, seq: 3, msgs: [{ msg: 5, by: 'alice' }] } });
   });
 
   it('REACT_ACK_BATCH keeps the optional ack_enqueued_ms, and parses without it', () => {

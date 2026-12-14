@@ -69,7 +69,7 @@ deploy/, scripts/, migrations/ local infrastructure and operations
   ACK, REACT_ADD, REACT_CLEAR, REACT_ACK, REACT_REJECT, EVENT, EVENT_SYNC, EVENT_SYNC_RESULT, REACTS,
   REACTS_RESULT, REACT_READ) keep their numbers, answered with bad_request. Ops go in REACT, answered by
   REACT_ACK_BATCH with one log seq per applied op and a code per rejected op. REACT_SIGNAL carries the
-  highest changed seq per message. Clients compute counts from `GET /reacts/log`.
+  changed messages and one seq for the frame (the highest). Clients compute counts from `GET /reacts/log`.
   `Frames.ApplyMessage` via `reaction.Service.ApplyBatch` decides one transaction per message and
   writes to neither `user_updates` nor the outbox. The CS
   react limits are the device bucket and Redis `rl:react:acct:{user}`; a batch over either is forwarded

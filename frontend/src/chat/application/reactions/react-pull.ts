@@ -526,7 +526,8 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
 
   return {
     signal(s) {
-      const items = s.msgs.map((m) => ({ msg: m.msg, seq: m.seq, by: m.by, effect: m.effect, commit: m.commit_ms }));
+      // One seq per frame: every message of it is owed up to the chat's log at that seq.
+      const items = s.msgs.map((m) => ({ msg: m.msg, seq: s.seq, by: m.by, effect: m.effect, commit: m.commit_ms }));
       for (const i of items) {
         observe.emit('react.signal_recv', {
           conv_id: s.conv, msg_id: i.msg, rev: i.seq, seq: i.seq, commit_ms: i.commit, by: i.by, effect: i.effect, enqueued_ms: s.enqueued_ms, written_ms: s.written_ms,

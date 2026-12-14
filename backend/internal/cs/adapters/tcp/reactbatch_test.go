@@ -284,7 +284,7 @@ func TestReactAckCarriesSeqAndSignalsOthers(t *testing.T) {
 		a.Seqs[0].Seq <= 0 || len(a.Rejected) != 0 {
 		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with a sequence for t-1, nothing rejected", a)
 	}
-	want := proto.ReactSignalItem{Msg: msg.ServerID, Seq: a.Seqs[0].Seq, By: "alice", Effect: "big"}
+	want := proto.ReactSignalItem{Msg: msg.ServerID, By: "alice", Effect: "big"}
 	for who, c := range map[string]*client{"bob": bob, "laptop": laptop} {
 		var got proto.ReactSignalMsg
 		c.expect(proto.ReactSignal, &got)
@@ -299,7 +299,7 @@ func TestReactAckCarriesSeqAndSignalsOthers(t *testing.T) {
 		if len(got.Msgs) == 1 {
 			got.Msgs[0].CommitMs = 0
 		}
-		if got.Type != proto.ReactSignalType || got.Conv != 1 || len(got.Msgs) != 1 || got.Msgs[0] != want {
+		if got.Type != proto.ReactSignalType || got.Conv != 1 || got.Seq != a.Seqs[0].Seq || len(got.Msgs) != 1 || got.Msgs[0] != want {
 			t.Fatalf("%s signal = %+v, want %+v", who, got, want)
 		}
 	}
