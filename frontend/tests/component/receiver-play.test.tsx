@@ -11,7 +11,7 @@ import { createReceiveBudget } from '../../src/renderer/lib/reaction-anim/core/r
 import { ScrollGateContext, StartPacerContext, createScrollGate, createStartPacer, type ScrollGate, type StartPacer } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
-import { RECEIVE_PLAY_MAX_MS, RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
+import { RECEIVE_BIG_WAIT_MS, RECEIVE_PLAY_MAX_MS, RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
@@ -267,6 +267,33 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     await act(async () => renderer.plays[1]!.finish('ended'));
     expect(renderer.plays).toHaveLength(3);
     expect(seen.mock.calls.map((c) => c[0])).toEqual([11, 12, 15]);
+  });
+
+  it('a burst of long presses: one big play, the ones waiting past RECEIVE_BIG_WAIT_MS play as taps instead of queueing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const renderer = new FakeRenderer();
+      const budget = createReceiveBudget({ small: 4, big: 1 });
+      const seen = vi.fn();
+      const taps = [21, 22, 23].map((rev) => reacts({ reactKey: 'heart', rev, effect: 'big', at: Date.now() }));
+      renderWithReactions(
+        <ReceiveBudgetContext.Provider value={budget}>
+          <ReactionRendererContext.Provider value={renderer}>
+            {taps.map((r, i) => <ReactChip key={i} reacts={r} viewer="bob" onUnplayedSeen={seen} />)}
+          </ReactionRendererContext.Provider>
+        </ReceiveBudgetContext.Provider>,
+      );
+      showPill(1);
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big']);
+      act(() => { vi.advanceTimersByTime(RECEIVE_BIG_WAIT_MS - 1); });
+      expect(renderer.plays).toHaveLength(1);
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'small', 'small']);
+      expect(seen.mock.calls.map((c) => c[0])).toEqual([21, 22, 23]);
+      expect(budget.stats().active).toEqual({ small: 2, big: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a latest tap that went stale in line is marked played without a play, and the slot goes back', async () => {

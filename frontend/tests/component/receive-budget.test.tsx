@@ -44,6 +44,23 @@ describe('receive budget: the page plays at most a few received reacts at once',
     expect(b.stats()).toMatchObject({ late: 2, active: { small: 1 } });
   });
 
+  it('the line is newest tap first: after a burst the most recent tap plays next; a newer tap moves its pill up', () => {
+    const b = createReceiveBudget({ small: 1, big: 1 });
+    const free = b.take('big')!;
+    const [early, middle, late] = [{ play: vi.fn() }, { play: vi.fn() }, { play: vi.fn() }];
+    b.take('big', early, 100);
+    b.take('big', middle, 200);
+    b.take('big', late, 300);
+    // The early pill gets a newer tap: it moves to the front.
+    b.take('big', early, 400);
+    free();
+    expect(early.play).toHaveBeenCalledTimes(1);
+    early.play.mock.calls[0]![0]();
+    expect(late.play).toHaveBeenCalledTimes(1);
+    late.play.mock.calls[0]![0]();
+    expect(middle.play).toHaveBeenCalledTimes(1);
+  });
+
   it('a pill that left the line gets nothing; the slot goes back to the share', () => {
     const b = createReceiveBudget({ small: 1, big: 1 });
     const free = b.take('small')!;

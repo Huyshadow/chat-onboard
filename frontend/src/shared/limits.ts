@@ -67,6 +67,11 @@ export const RECEIVE_PLAYS_BIG = 1;
 /** A received tap not played within this long of arriving never plays: scrolling back to it later shows only its count. */
 export const RECEIVE_PLAY_TTL_MS = 10_000;
 /**
+ * A received long press waits this long for the one big slot, then plays as a tap (the small share): a burst of long presses never
+ * turns into a queue of big plays running one after another long after the taps.
+ */
+export const RECEIVE_BIG_WAIT_MS = 2_000;
+/**
  * A received play still running this long is stopped and its slot freed: its renderer never answered (a worker that hangs without an
  * error). Twice the longest clip (effect.json / activate.json, 3 s); clip time follows the clock, so a slow machine drops frames, not time.
  */
