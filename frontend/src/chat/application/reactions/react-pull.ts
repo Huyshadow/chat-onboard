@@ -35,7 +35,9 @@ export const REACT_DIVERGE_MS = 3_000;
  *
  * Two queues (react-queues): everything above for a chat that is open is priority work and runs at once; `pullPriority()` is the one a
  * reconnect or app start waits for before it resends. The chats that are not open are the scheduled sync's (react-sync-schedule): its
- * pulls run on the background queue, which does not start while priority has work; so does the catch-up a SIGNAL queues for a closed chat.
+ * pulls run on the background queue, which does not start while priority has work; so does the catch-up a SIGNAL or my own ACK queues for
+ * a closed chat. The server sends the tapping device no SIGNAL for its own taps, so for a closed chat the ACK is the one trigger: it
+ * queues the same deduped catch-up a SIGNAL does, and a SIGNAL that comes while it waits folds into it.
  */
 
 /** What a log catch-up gives back: how it ended, where the cursor is, and which messages the rows named (newest seq each). */
@@ -49,7 +51,10 @@ export interface CatchUpResult {
 export interface ReactPuller {
   /** A SIGNAL. A chat on screen owes a pull up to its seq; any other chat gets one background catch-up. */
   signal(s: ReactSignal, me: string): void;
-  /** The ACK of my own REACT batch named `seq` (the highest of its ops): the chat is pulled until its cursor reaches it. */
+  /**
+   * The ACK of my own REACT batch named `seq` (the highest of its ops). A chat on screen is pulled until its cursor reaches it; any other
+   * chat gets one background catch-up, like a SIGNAL (the server sends the tapping device none, so this ACK is its only trigger).
+   */
   acked(conv: number, seq: number): void;
   /** Open chat / scroll: pulls the chats that are open, the active chat first. */
   view(v: ReactView): void;
@@ -531,7 +536,11 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
       kick(s.conv);
     },
     acked(conv, seq) {
-      if (!open.has(conv)) return;
+      if (!open.has(conv)) {
+        // Not on screen: the server sends the tapping device no SIGNAL, so this ACK is its one pull trigger; the same catch-up as signal().
+        queueClosed(conv);
+        return;
+      }
       const c = chatOf(conv);
       c.needSeq = Math.max(c.needSeq, seq);
       c.needTries = 0;
