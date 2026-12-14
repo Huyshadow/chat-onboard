@@ -50,6 +50,12 @@ var MoreBuiltinReacts string
 //go:embed 008_react_parts.sql
 var ReactParts string
 
+// SixMoreBuiltinReacts seeds the last six builtin reacts (ids ...0027-0032). Like 007 it runs on every
+// migrate and inserts nothing that is already there.
+//
+//go:embed 009_six_more_builtin_reacts.sql
+var SixMoreBuiltinReacts string
+
 // LegacySQL is the historical schema prefix. Keep these files intact so upgrade tests can apply
 // the exact schema that existed before reaction totals were removed.
 var LegacySQL = Init + "\n" + ReactPull + "\n" + ReactEmptyClear + "\n" + ReactLog + "\n" + ReactLogWatermark
@@ -67,4 +73,4 @@ BEGIN
         EXECUTE $chat_schema$` + LegacySQL + "\n" + ReactLogDrop + `$chat_schema$;
     END IF;
 END $chat_migrate$;
-` + MoreBuiltinReacts + "\n" + ReactParts
+` + MoreBuiltinReacts + "\n" + ReactParts + "\n" + SixMoreBuiltinReacts
