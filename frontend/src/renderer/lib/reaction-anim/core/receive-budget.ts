@@ -28,9 +28,11 @@ export interface ReceiveStats {
 export interface ReceiveBudget {
   /**
    * A slot for one received play, or null when the page's share is full. The release frees it once, however often it is called.
-   * Refused with `latest`, the pill gets in line for the next slot of this size; asking again keeps its place (another size moves it).
+   * Refused with `latest`, the pill gets in line for the next slot of this size. The line is newest tap first (`at`: when the pill's
+   * latest tap arrived; equal times keep the order they came in): after a burst the most recent tap plays next, not the pill that
+   * happened to be seen first. Asking again with the same tap keeps its place; a newer tap (or another size) moves it.
    */
-  take(size: PlaySize, latest?: LatestTap): (() => void) | null;
+  take(size: PlaySize, latest?: LatestTap, at?: number): (() => void) | null;
   /** The pill leaves the line (it left the screen, played, or unmounted). */
   forget(latest: LatestTap): void;
   stats(): ReceiveStats;
@@ -44,13 +46,17 @@ export interface ReceiveBudget {
   setLimits(limits: Record<PlaySize, number>): void;
   /** Called after each setLimits: a running received play whose size got a share of 0 stops (its pill shows the still). */
   onLimits(listener: (limits: Record<PlaySize, number>) => void): () => void;
+  /** A long press waited too long for the big slot and plays as a tap; `downgrades` counts them since the page's budget was made. */
+  downgrade(): void;
+  downgrades(): number;
 }
 
 export function createReceiveBudget(initial: Record<PlaySize, number> = { small: RECEIVE_PLAYS_SMALL, big: RECEIVE_PLAYS_BIG }): ReceiveBudget {
   let limits = { ...initial };
   const s: ReceiveStats = { played: 0, dropped: 0, late: 0, active: { small: 0, big: 0 }, peak: { small: 0, big: 0 } };
-  const line: Record<PlaySize, LatestTap[]> = { small: [], big: [] };
+  const line: Record<PlaySize, { tap: LatestTap; at: number }[]> = { small: [], big: [] };
   const listeners = new Set<(limits: Record<PlaySize, number>) => void>();
+  let downgrades = 0;
   // A slot in use; its release hands it to the first pill in line (still in use), or gives it back to the share. Over a share
   // the power ladder lowered, it is given back.
   const slot = (size: PlaySize) => {
@@ -59,7 +65,7 @@ export function createReceiveBudget(initial: Record<PlaySize, number> = { small:
     return () => {
       if (!mine) return;
       mine = false;
-      const next = s.active[size] <= limits[size] ? line[size].shift() : undefined;
+      const next = s.active[size] <= limits[size] ? line[size].shift()?.tap : undefined;
       if (!next) {
         s.active[size] -= 1;
         return;
@@ -69,11 +75,11 @@ export function createReceiveBudget(initial: Record<PlaySize, number> = { small:
     };
   };
   const forget = (latest: LatestTap) => {
-    line.small = line.small.filter((t) => t !== latest);
-    line.big = line.big.filter((t) => t !== latest);
+    line.small = line.small.filter((e) => e.tap !== latest);
+    line.big = line.big.filter((e) => e.tap !== latest);
   };
   return {
-    take(size, latest) {
+    take(size, latest, at = 0) {
       if (s.active[size] < limits[size]) {
         s.active[size] += 1;
         s.peak[size] = Math.max(s.peak[size], s.active[size]);
@@ -83,10 +89,10 @@ export function createReceiveBudget(initial: Record<PlaySize, number> = { small:
         s.dropped += 1;
         return null;
       }
-      if (!line[size].includes(latest)) {
-        forget(latest);
-        line[size].push(latest);
-      }
+      if (line[size].some((e) => e.tap === latest && e.at === at)) return null;
+      forget(latest);
+      const after = line[size].findIndex((e) => e.at < at);
+      line[size].splice(after < 0 ? line[size].length : after, 0, { tap: latest, at });
       return null;
     },
     forget,
@@ -98,7 +104,7 @@ export function createReceiveBudget(initial: Record<PlaySize, number> = { small:
           s.active[size] += 1;
           s.peak[size] = Math.max(s.peak[size], s.active[size]);
           s.late += 1;
-          line[size].shift()!.play(slot(size));
+          line[size].shift()!.tap.play(slot(size));
         }
       }
       for (const listener of [...listeners]) listener({ ...limits });
@@ -107,6 +113,8 @@ export function createReceiveBudget(initial: Record<PlaySize, number> = { small:
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    downgrade: () => { downgrades += 1; },
+    downgrades: () => downgrades,
     stats: () => ({ played: s.played, dropped: s.dropped, late: s.late, active: { ...s.active }, peak: { ...s.peak } }),
     load: () => (Number.isFinite(limits.small) && limits.small > 0 ? Math.min(1, s.active.small / limits.small) : 0),
   };
