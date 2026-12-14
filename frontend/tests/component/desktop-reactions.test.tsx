@@ -110,7 +110,7 @@ describe('multi-react on the desktop', () => {
     await waitFor(() => expect(api.chat.reactBatch).toHaveBeenCalledWith({ convId: 1, ops: [{ client_react_id: 'old-1', msg: 1, op: 'add', emoji: 'heart' }] }), { timeout: 2_000 });
   });
 
-  it('my message\'s unplayed tap is marked played through the chat process once its pill is seen', async () => {
+  it('an unplayed tap the chat process reported is marked played through it once its pill is seen, on my message and on another\'s', async () => {
     // Rev 5 follows rev 4 at once here; the rest between a pill's received plays has its own tests (receiver-play).
     setReactionConfig({ ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0 });
     // Every pill is fully on screen, and the window is visible and focused.
@@ -131,12 +131,13 @@ describe('multi-react on the desktop', () => {
       api.chat.markReactionPlayed.mockResolvedValue(ok({ played: true }));
       renderWithReactions(<ChatPanel access={access()} />);
       await openConversation(1);
-      // Someone else's message with an unplayed tap is not mine to play.
+      // Someone else's message: the chat process reports only taps that animate there (its author's own, mine from another
+      // device; foldLogRows), so a reported one plays.
       act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 2, 2)));
-      expect(api.chat.markReactionPlayed).not.toHaveBeenCalled();
+      await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 2, rev: 2 }));
       act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 4, 'big')));
       await waitFor(() => expect(api.chat.markReactionPlayed).toHaveBeenCalledWith({ convId: 1, seq: 1, rev: 4 }));
-      expect(api.chat.markReactionPlayed).toHaveBeenCalledTimes(1);
+      expect(api.chat.markReactionPlayed).toHaveBeenCalledTimes(2);
       // A refused mark is silent: an animation never puts up the error line.
       api.chat.markReactionPlayed.mockResolvedValue({ ok: false, error: { code: 'E_CHAT_UNAVAILABLE', message: 'Chat is not responding', retryable: true } } as never);
       act(() => fakeDesktop.emit('chatReactEvent', heartOf(1, 1, 5)));

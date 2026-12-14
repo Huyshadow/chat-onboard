@@ -47,7 +47,7 @@ export function writeReactLog(
           return;
         }
         const local = row.reactionRev ?? 0;
-        const fold = foldLogRows(before, local, list, me);
+        const fold = foldLogRows(before, local, list, me, row.sender);
         if (fold.rev <= local) {
           // Nothing newer for this message: it is current as far as these rows go, so its stale mark goes.
           if (row.reactStale) messages.put(fresh(row));
@@ -56,7 +56,7 @@ export function writeReactLog(
         }
         const record = write(msg, fold.rows);
         messages.put({ ...fresh(row), reactionRev: fold.rev, reactionPlayedRev: row.reactionPlayedRev ?? 0 } satisfies MessageRow);
-        // R5/R6: only an emoji others raised, and only above the seq already played, may play; a clear adds nothing.
+        // R5/R6: only an emoji raised elsewhere that this pill animates (fold.up), and only above the seq already played; a clear adds nothing.
         const added = play && fold.rev > (row.reactionPlayedRev ?? 0) ? fold.up : [];
         applied.push({ conv: convId, serverId: msg, rev: fold.rev, added, ...(fold.mismatches > 0 && { mismatch: fold.mismatches }), ...(fold.cleared && { cleared: true as const }) });
         // A recalled message never counts for the chat list's line.

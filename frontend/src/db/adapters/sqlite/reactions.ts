@@ -86,7 +86,7 @@ export function createReactLogWriter(db: DatabaseSync, me: string) {
         if (unknown.rev > cursor) reacts.write(convId, msg, unknown.rows);
         continue;
       }
-      const fold = foldLogRows(reacts.rows(convId, msg), row.reaction_rev, list, me);
+      const fold = foldLogRows(reacts.rows(convId, msg), row.reaction_rev, list, me, row.sender);
       if (fold.rev <= row.reaction_rev) {
         // Nothing newer for this message: it is current as far as these rows go, so its stale mark goes.
         clearStale.run(convId, msg);
@@ -95,7 +95,7 @@ export function createReactLogWriter(db: DatabaseSync, me: string) {
       const packed = reacts.write(convId, msg, fold.rows);
       if (row.sender === me) reacts.follow(convId, msg, packed);
       setRev.run(fold.rev, convId, msg);
-      // R5/R6: only an emoji others raised, and only above the seq already played, may play; a clear adds nothing.
+      // R5/R6: only an emoji raised elsewhere that this pill animates (fold.up), and only above the seq already played; a clear adds nothing.
       const added = opts.play && fold.rev > row.reaction_played_rev ? fold.up : [];
       applied.push({ conv: convId, serverId: msg, rev: fold.rev, added, ...(fold.mismatches > 0 && { mismatch: fold.mismatches }), ...(fold.cleared && { cleared: true as const }) });
     }

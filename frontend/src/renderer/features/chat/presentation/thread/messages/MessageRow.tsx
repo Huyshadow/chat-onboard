@@ -114,7 +114,7 @@ export const MessageRow = memo(function MessageRow({ message: m, first, last, on
             <time className="chat-time" dateTime={new Date(m.ts).toISOString()}>{clockTime(m.ts)}</time>
           </span>
           {m.reacts && (
-            <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} sender={m.sender} flash={flash} onSpotlight={() => setSpotlit(true)}
+            <ReactChip reacts={m.reacts} viewer={m.viewer ?? null} flash={flash} onSpotlight={() => setSpotlit(true)}
               onEffectPlay={m.frameTarget && probe?.observer() ? (e) => probe.effectPlay({ convId: m.frameTarget!.convId, msgId: m.frameTarget!.seq, ...e }) : undefined}
               onClear={m.frameTarget && actions.react && actions.clearReacts ? (reactKey) => actions.clearReacts!(m.frameTarget!, reactKey) : undefined}
               onUnplayedSeen={m.frameTarget?.seq != null && actions.markReactionPlayed ? (rev) => actions.markReactionPlayed!(m.frameTarget!.convId, m.frameTarget!.seq!, rev) : undefined} />

@@ -38,7 +38,11 @@ export interface FoldResult {
   rows: MsgReactRows;
   /** The seq of the last row applied (the input `rev` when nothing applied). */
   rev: number;
-  /** The emojis whose total went up through taps of other members (my own taps draw themselves, so they never play here). */
+  /**
+   * The emojis whose total went up through taps that animate on this device. A tap of this device (its row carries `clientReactId`)
+   * drew itself when tapped, so it never plays here. Of the rest: on my own message every tap; on someone else's message (`author`
+   * given) only the author's own taps and mine from my other devices. Without `author`, every tap made elsewhere.
+   */
   up: string[];
   /** Clears that asked for more than the rows held (clamped to 0): the log lost its older rows, or a client bug. */
   mismatches: number;
@@ -55,7 +59,7 @@ const byUserThenKeyRows = (a: StoredReactRow, b: StoredReactRow) =>
  * An add is +1; a clear removes its `amount` from its user's row (mine, or `who`) and then from the unnamed rest, and the same from the
  * aggregate, never below 0 (a clamp counts in `mismatches`); a row that reaches 0 is deleted.
  */
-export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogRow[], me: string): FoldResult {
+export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogRow[], me: string, author?: string): FoldResult {
   const total = new Map<string, number>();
   const mine = new Map<string, number>();
   const who = new Map<string, { userId: string; reactKey: string; count: number; at: number | null }>();
@@ -68,7 +72,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
   let cur = rev;
   let mismatches = 0;
   let cleared = false;
-  const byOthers = new Set<string>();
+  const elsewhere = new Set<string>();
   const ordered = [...rows].sort((a, b) => a.seq - b.seq);
   for (const r of ordered) {
     if (r.seq <= cur) continue;
@@ -78,7 +82,8 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
     if (r.op === 'add') {
       cleared = false;
       total.set(r.key, had + 1);
-      if (r.user !== me) byOthers.add(r.key);
+      const madeElsewhere = r.user !== me || r.clientReactId === undefined;
+      if (madeElsewhere && (author === undefined || author === me || r.user === author || r.user === me)) elsewhere.add(r.key);
       if (r.user === me) mine.set(r.key, (mine.get(r.key) ?? 0) + 1);
       else {
         const k = `${r.user}\u0000${r.key}`;
@@ -119,7 +124,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
     if (n >= 1) out.push({ userId: w.userId, reactKey: w.reactKey, count: n, reactedAt: w.at });
   }
   out.sort(byUserThenKeyRows);
-  const up = [...byOthers].filter((key) => (total.get(key) ?? 0) > (before.get(key) ?? 0)).sort();
+  const up = [...elsewhere].filter((key) => (total.get(key) ?? 0) > (before.get(key) ?? 0)).sort();
   return { rows: out, rev: cur, up, mismatches, ...(cleared && { cleared: true as const }) };
 }
 
