@@ -151,8 +151,9 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
   let lastView: ReactView = { active: null, open: [], visible: {} };
   const now = deps.now;
   const queues = createReactQueues({ setTimer: deps.setTimer });
-  // Closed chats with a catch-up waiting on the background queue (queueClosed), and whether stop() ran.
-  const closedQueued = new Set<number>();
+  // Closed chats with a catch-up already waiting on the background queue (queueClosed): the queue takes plain jobs and cannot
+  // dedupe them, so this keeps it to one per chat. And whether stop() ran.
+  const pendingCatchUp = new Set<number>();
   let halted = false;
   // Observability: when the first SIGNAL of a closed chat reached us, until its one background catch-up has applied.
   const closedRecv = new Map<number, number>();
@@ -491,10 +492,10 @@ export function createReactPuller(deps: ReactPullDeps): ReactPuller {
    * it stores. SIGNALs that come while it waits fold into it. Nothing animates (`added` is emptied), like the scheduled sync.
    */
   function queueClosed(conv: number): void {
-    if (closedQueued.has(conv)) return;
-    closedQueued.add(conv);
+    if (pendingCatchUp.has(conv)) return;
+    pendingCatchUp.add(conv);
     queues.background(async () => {
-      closedQueued.delete(conv);
+      pendingCatchUp.delete(conv);
       if (halted || open.has(conv)) return;
       try {
         await catchUp(conv, {
