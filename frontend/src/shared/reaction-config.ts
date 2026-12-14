@@ -41,6 +41,8 @@
 //   REACTION_POWER_MEM_REDUCED_PCT=<0..50>    default 10; free memory under this percent of the total = reduced
 //   REACTION_POWER_MEM_MINIMAL_PCT=<0..50>    default 5; under this = minimal
 //   REACTION_POWER_UP_MS=<0..600000>          default 60000; better signals this long before the level climbs one step
+//   REACTION_POWER_CPU_HOLD_MS=<0..60000>     default 10000; the page's CPU pressure counts a worse state only after it held this long
+//                                             (a burst, the app's own start included, never drops the level); a better one at once
 //   REACTION_POWER_OOM_MS=<0..3600000>        default 300000; after the window's renderer died out of memory it reloads at reduced this long
 //   REACTION_POWER_REDUCED_SHARE=<0..32>      default 12; received small plays at once at reduced (full: 32)
 //   REACTION_POWER_REDUCED_SMALL_CAP=<1..40>  default 20; small plays at once at reduced (full: 40)
@@ -98,6 +100,7 @@ export interface ReactionConfig {
   powerMemReducedPct: number;
   powerMemMinimalPct: number;
   powerUpMs: number;
+  powerCpuHoldMs: number;
   powerOomMs: number;
   powerReducedShare: number;
   powerReducedSmallCap: number;
@@ -120,7 +123,7 @@ export const DEFAULT_REACTION_CONFIG: ReactionConfig = {
   scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
   adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true, myReacts: false,
   workerClock: 'raf',
-  powerLadder: false, powerOnBattery: 'reduced', powerMemReducedPct: 10, powerMemMinimalPct: 5, powerUpMs: 60_000, powerOomMs: 300_000,
+  powerLadder: false, powerOnBattery: 'reduced', powerMemReducedPct: 10, powerMemMinimalPct: 5, powerUpMs: 60_000, powerCpuHoldMs: 10_000, powerOomMs: 300_000,
   powerReducedShare: 12, powerReducedSmallCap: 20, powerReducedLoaded: 12, powerMinimalSmallCap: 8, powerMinimalLoaded: 6,
 };
 
@@ -162,6 +165,7 @@ const KEYS: { [K in keyof ReactionConfig]: Key } = {
   powerMemReducedPct: int('REACTION_POWER_MEM_REDUCED_PCT', 0, 50),
   powerMemMinimalPct: int('REACTION_POWER_MEM_MINIMAL_PCT', 0, 50),
   powerUpMs: int('REACTION_POWER_UP_MS', 0, 600_000),
+  powerCpuHoldMs: int('REACTION_POWER_CPU_HOLD_MS', 0, 60_000),
   powerOomMs: int('REACTION_POWER_OOM_MS', 0, 3_600_000),
   powerReducedShare: int('REACTION_POWER_REDUCED_SHARE', 0, 32),
   powerReducedSmallCap: int('REACTION_POWER_REDUCED_SMALL_CAP', 1, 40),

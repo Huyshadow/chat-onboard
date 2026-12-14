@@ -71,17 +71,52 @@ describe('page power ladder', () => {
     expect(p.ticking()).toBe(false);
   });
 
-  it('the page CPU pressure joins the machine signals', () => {
+  /** A page with a CPU PressureObserver and a hand-run REACTION_POWER_CPU_HOLD_MS timer. */
+  function withPressure(over: Partial<typeof DEFAULT_REACTION_CONFIG> = {}) {
     let observe!: (records: { state: 'nominal' | 'fair' | 'serious' | 'critical' }[]) => void;
     class FakePressure {
       constructor(cb: typeof observe) { observe = cb; }
       observe = () => Promise.resolve();
       disconnect() {}
     }
-    const p = setup({}, { PressureObserver: FakePressure });
+    let hold: (() => void) | null = null;
+    const p = setup(over, {
+      PressureObserver: FakePressure,
+      setTimeout: (fn, ms) => { expect(ms).toBe(over.powerCpuHoldMs ?? 10_000); hold = fn; return 1; },
+      clearTimeout: () => { hold = null; },
+    });
+    return { ...p, cpu: (state: 'nominal' | 'fair' | 'serious' | 'critical') => observe([{ state }]), held: () => { const fn = hold; hold = null; fn?.(); } };
+  }
+
+  it('the page CPU pressure joins the machine signals once it held REACTION_POWER_CPU_HOLD_MS', () => {
+    const p = withPressure();
     p.push({ onBattery: false });
-    observe([{ state: 'critical' }]);
+    p.cpu('critical');
+    expect(p.events).toEqual([]);
+    p.held();
     expect(p.events.at(-1)?.[1]).toMatchObject({ level: 'minimal', cpu: 'critical', onBattery: false });
+  });
+
+  it('a CPU burst shorter than the hold (the app starting) never drops the level; relief counts at once', () => {
+    const p = withPressure();
+    p.cpu('serious');
+    p.cpu('critical');
+    p.cpu('nominal');
+    p.held();
+    expect(p.events).toEqual([]);
+    p.cpu('serious');
+    p.held();
+    expect(p.events.map(([, f]) => f.level)).toEqual(['reduced']);
+    // Easier again: counted now, so the climb starts now, not after another hold.
+    p.cpu('nominal');
+    p.advance(POWER_CHECK_MS + 60_000);
+    expect(p.events.map(([, f]) => f.level)).toEqual(['reduced', 'full']);
+  });
+
+  it('REACTION_POWER_CPU_HOLD_MS=0 counts every CPU state at once', () => {
+    const p = withPressure({ powerCpuHoldMs: 0 });
+    p.cpu('critical');
+    expect(p.events.map(([, f]) => f.level)).toEqual(['minimal']);
   });
 
   it('web: the battery when there is no desktop source', async () => {

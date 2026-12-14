@@ -1,7 +1,7 @@
 // The page's power ladder (REACTION_POWER_LADDER=1): merges what the machine says (desktop: the main process; web: the battery)
 // with the page's own CPU pressure, keeps the level (core/power-ladder.ts) and hands each new level's limits to the page's
 // renderer and received share (page-wiring.ts). Each change is an `anim.power` event on the observe stream.
-import type { PowerSignals, PressureState } from '@shared/power-signals';
+import { PRESSURE_STATES, type PowerSignals, type PressureState } from '@shared/power-signals';
 import type { ReactObserver } from '@shared/observe/event';
 import type { ReactionRendererFactory } from './core/renderer-factory';
 import { createPowerLadder, powerLimits, targetLevel, type PowerLevel } from './core/power-ladder';
@@ -36,6 +36,8 @@ export interface PagePowerDeps {
   now?(): number;
   setInterval?(fn: () => void, ms: number): unknown;
   clearInterval?(handle: unknown): void;
+  setTimeout?(fn: () => void, ms: number): unknown;
+  clearTimeout?(handle: unknown): void;
 }
 
 /** Starts the ladder for this page when REACTION_POWER_LADDER is on; returns its stop. Off, the page stays at full. */
@@ -45,9 +47,13 @@ export function startPagePower(factory: ReactionRendererFactory, deps: PagePower
   const now = deps.now ?? (() => Date.now());
   const every = deps.setInterval ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
   const clear = deps.clearInterval ?? ((h: unknown) => clearInterval(h as ReturnType<typeof setInterval>));
+  const after = deps.setTimeout ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const cancel = deps.clearTimeout ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
   const ladder = createPowerLadder({ upMs: c.powerUpMs, now });
   let machine: PowerSignals = deps.initial ?? {};
   let cpu: PressureState | undefined;
+  // A worse CPU state waiting out REACTION_POWER_CPU_HOLD_MS before it counts; null while none waits.
+  let cpuWait: unknown = null;
   let timer: unknown = null;
   let stopped = false;
 
@@ -93,11 +99,26 @@ export function startPagePower(factory: ReactionRendererFactory, deps: PagePower
   let pressure: PressureObserverLike | null = null;
   if (deps.PressureObserver) {
     try {
+      // The app's own start reads serious or critical for a few seconds: a worse state counts only once it held
+      // REACTION_POWER_CPU_HOLD_MS (the newest reading then), a better one at once.
+      let seen: PressureState | undefined;
+      const count = () => {
+        cpuWait = null;
+        if (seen === cpu) return;
+        cpu = seen;
+        check();
+      };
       pressure = new deps.PressureObserver((records) => {
         const last = records.at(-1);
-        if (!last || last.state === cpu) return;
-        cpu = last.state;
-        check();
+        if (!last || last.state === seen) return;
+        seen = last.state;
+        const worse = PRESSURE_STATES.indexOf(seen) > PRESSURE_STATES.indexOf(cpu ?? 'nominal');
+        if (!worse || c.powerCpuHoldMs === 0) {
+          if (cpuWait !== null) cancel(cpuWait);
+          count();
+        } else if (cpuWait === null) {
+          cpuWait = after(count, c.powerCpuHoldMs);
+        }
       });
       // NotSupportedError where the platform has no CPU pressure source: the other signals still work.
       pressure.observe('cpu').catch(() => undefined);
@@ -111,5 +132,7 @@ export function startPagePower(factory: ReactionRendererFactory, deps: PagePower
     pressure?.disconnect();
     if (timer !== null) clear(timer);
     timer = null;
+    if (cpuWait !== null) cancel(cpuWait);
+    cpuWait = null;
   };
 }
