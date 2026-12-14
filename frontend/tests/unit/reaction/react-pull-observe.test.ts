@@ -85,26 +85,26 @@ const find = (events: Seen[], name: string) => events.filter((e) => e.event === 
 const ok = (rows: LogRow[], more = false, lastSeq = rows.at(-1)?.seq ?? 0): LogPage => ({ status: 'OK', rows, lastSeq, logStartSeq: 1, more });
 
 describe('signals', () => {
-  it('a SIGNAL for a message that is on screen: signal_recv with the seq under both names, then a pull and converged', async () => {
+  it('a SIGNAL for a chat on screen: signal_recv with the seq under both names, then a pull and converged', async () => {
     const t = setup({ 901: 2 }, { serve: (_c, since) => (since === 0 ? ok([]) : ok([row(3, 901)])) });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 2);
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice', commit_ms: WALL + 200 - 40 }] }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 3, commit_ms: WALL + 200 - 40 }, 'bob');
     t.clock.advance(200);
     await flush();
-    expect(find(t.events, 'react.signal_recv')).toEqual([{ event: 'react.signal_recv', conv_id: 1, msg_id: 901, rev: 3, seq: 3, commit_ms: WALL + 200 - 40, by: 'alice' }]);
-    expect(find(t.events, 'react.converged')).toEqual([{ event: 'react.converged', conv_id: 1, msg_id: 901, rev: 3, seq: 3, converge_ms: 40, same_host: true }]);
+    expect(find(t.events, 'react.signal_recv')).toEqual([{ event: 'react.signal_recv', conv_id: 1, rev: 3, seq: 3, commit_ms: WALL + 200 - 40, effects: 0 }]);
+    expect(find(t.events, 'react.converged')).toEqual([{ event: 'react.converged', conv_id: 1, rev: 3, seq: 3, converge_ms: 40, same_host: true }]);
   });
 
-  it('a SIGNAL superseded by a newer one for the same message in the window is skipped as throttled', async () => {
+  it('a SIGNAL superseded by a newer one for the same chat in the window is skipped as throttled', async () => {
     const t = setup({ 901: 2 }, { serve: (_c, since) => (since < 2 ? ok([]) : ok([row(3, 901), row(4, 901)])) });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 2);
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice', commit_ms: WALL - 90 }] }, 'bob');
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 4, by: 'alice', commit_ms: WALL - 60 }] }, 'bob');
-    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, msg_id: 901, rev: 3, seq: 3, reason: 'throttled' }]);
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 3, commit_ms: WALL - 90 }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 4, commit_ms: WALL - 60 }, 'bob');
+    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, rev: 3, seq: 3, reason: 'throttled' }]);
     t.clock.advance(300);
     await flush();
     expect(t.calls.filter((c) => c.since === 2)).toHaveLength(1);
@@ -112,51 +112,46 @@ describe('signals', () => {
 });
 
 describe('signals that no pull will answer are skipped with a reason (the ledger exempts them)', () => {
-  const signal = (seq: number, msg = 901) => ({ type: 'REACT_SIGNAL' as const, conv: 1, msgs: [{ msg, seq, by: 'alice', commit_ms: WALL - 10 }] });
+  const signal = (seq: number) => ({ type: 'REACT_SIGNAL' as const, conv: 1, seq, commit_ms: WALL - 10 });
 
   it('a SIGNAL for a chat that is not on screen: signal_recv, then signal_skipped chat_closed, and one background catch-up of the chat', async () => {
     const t = setup({ 901: 2 });
     t.puller.signal(signal(3), 'bob'); // no view: the chat is not open
     await flush();
     expect(find(t.events, 'react.signal_recv')).toHaveLength(1);
-    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, msg_id: 901, rev: 3, seq: 3, reason: 'chat_closed' }]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, rev: 3, seq: 3, reason: 'chat_closed' }]);
     // No paint is owed, but the chat's log is caught up on the background queue (the list's reaction line comes from its rows).
     expect(t.calls).toEqual([{ conv: 1, since: 0 }]);
   });
 
-  it('a SIGNAL for a message this device does not hold: signal_skipped not_held, and the held one still converges', async () => {
+  it('rows for a message this device does not hold: the SIGNAL still converges once (it names no message to skip)', async () => {
     const t = setup({ 901: 2 }, { serve: (_c, since) => (since === 0 ? ok([]) : ok([row(4, 901), row(5, 777)])) });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 3);
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [
-      { msg: 901, seq: 4, by: 'alice', commit_ms: WALL - 10 },
-      { msg: 777, seq: 5, by: 'alice', commit_ms: WALL - 10 },
-    ] }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 5, commit_ms: WALL - 10 }, 'bob');
     t.clock.advance(300);
     await flush();
-    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, msg_id: 777, rev: 5, seq: 5, reason: 'not_held' }]);
-    expect(find(t.events, 'react.converged')).toEqual([expect.objectContaining({ msg_id: 901, rev: 4 })]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([]);
+    expect(find(t.events, 'react.converged')).toEqual([expect.objectContaining({ conv_id: 1, rev: 5, seq: 5 })]);
   });
 
-  it('a chat that closes between the pages of one pull: what the later pages owed is skipped as chat_closed', async () => {
+  it('a chat that closes between the pages of one pull: the SIGNAL is skipped as chat_closed and the rest is caught up in the background', async () => {
     // The first page names 901 and says `more`; 902 waits for the second page, and the chat closes before that call.
     const t = setup({ 901: 2, 902: 2 }, { serve: (_c, since) => (since === 0 ? ok([]) : since === 2 ? ok([row(3, 901)], true, 4) : ok([row(4, 902)])) });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 2);
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [
-      { msg: 901, seq: 3, by: 'alice', commit_ms: WALL - 10 },
-      { msg: 902, seq: 4, by: 'alice', commit_ms: WALL - 10 },
-    ] }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 4, commit_ms: WALL - 10 }, 'bob');
     t.clock.advance(100);
     await flush();
     expect(t.calls.filter((c) => c.since === 2)).toHaveLength(1); // page one is done; page two waits for the spacing
     t.puller.view({ active: null, open: [], visible: {} });
     t.clock.advance(5_000);
     await flush();
-    expect(find(t.events, 'react.signal_skipped').map((e) => [e.msg_id, e.reason])).toEqual([[901, 'chat_closed'], [902, 'chat_closed']]);
-    expect(t.calls.filter((c) => c.since === 3)).toEqual([]);
+    expect(find(t.events, 'react.signal_skipped').map((e) => [e.rev, e.reason])).toEqual([[4, 'chat_closed']]);
+    // Page two is not asked for the screen; one background catch-up asks from the cursor page one left.
+    expect(t.calls.filter((c) => c.since === 3)).toEqual([{ conv: 1, since: 3 }]);
   });
 
   it('a chat that closes before the pull of a collected SIGNAL starts: that SIGNAL is skipped as chat_closed', async () => {
@@ -167,50 +162,51 @@ describe('signals that no pull will answer are skipped with a reason (the ledger
     t.puller.signal(signal(3), 'bob'); // collected for the next microtask's pull
     t.puller.view({ active: null, open: [], visible: {} });
     await flush();
-    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, msg_id: 901, rev: 3, seq: 3, reason: 'chat_closed' }]);
-    expect(t.calls).toEqual([]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([{ event: 'react.signal_skipped', conv_id: 1, rev: 3, seq: 3, reason: 'chat_closed' }]);
+    // No pull for the screen; one background catch-up of the closed chat.
+    expect(t.calls).toEqual([{ conv: 1, since: 0 }]);
   });
 });
 
 describe('every SIGNAL ends in exactly one of converged or signal_skipped', () => {
-  /** The outcome events of one (msg, seq), as the ledger joins them. */
-  const outcomes = (events: Seen[], msg: number, rev: number) =>
-    events.filter((e) => (e.event === 'react.converged' || e.event === 'react.signal_skipped') && e.msg_id === msg && e.rev === rev);
-  const sig = (msgs: { msg: number; seq: number; commit_ms?: number }[]) => ({ type: 'REACT_SIGNAL' as const, conv: 1, msgs: msgs.map((m) => ({ by: 'alice', ...m })) });
+  /** The outcome events of one (chat, seq), as the ledger joins them. */
+  const outcomes = (events: Seen[], conv: number, rev: number) =>
+    events.filter((e) => (e.event === 'react.converged' || e.event === 'react.signal_skipped') && e.conv_id === conv && e.rev === rev);
+  const sig = (seq: number, commit_ms?: number) => ({ type: 'REACT_SIGNAL' as const, conv: 1, seq, ...(commit_ms !== undefined && { commit_ms }) });
   /** Every signal_recv has one outcome. */
   const expectOneEach = (events: Seen[]) => {
-    for (const r of find(events, 'react.signal_recv')) expect(outcomes(events, r.msg_id as number, r.rev as number), `msg ${r.msg_id} seq ${r.rev}`).toHaveLength(1);
+    for (const r of find(events, 'react.signal_recv')) expect(outcomes(events, r.conv_id as number, r.rev as number), `conv ${r.conv_id} seq ${r.rev}`).toHaveLength(1);
   };
   /** The log of `ids` after a cursor of 2: one row each, seq 3 and up. */
   const burst = (ids: number[]) => (_c: number, since: number): LogPage => (since < 2 ? ok([]) : ok(ids.map((id, i) => row(3 + i, id))));
 
   it('a SIGNAL without commit_ms (a core or a fake CS that does not send it) is painted, and says so: signal_skipped no_commit_time', async () => {
-    // The desktop KR5 W2 case: 200 held messages, a burst of SIGNALs that carry no commit time, answered by one pull.
+    // The desktop KR5 W2 case: 200 held messages changed in one SIGNAL that carries no commit time, answered by one pull.
     const ids = Array.from({ length: 200 }, (_, i) => 2 + i);
     const t = setup(Object.fromEntries(ids.map((id) => [id, 1])), { serve: burst(ids) });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 2);
-    t.puller.signal(sig(ids.map((msg, i) => ({ msg, seq: 3 + i }))), 'bob');
+    t.puller.signal(sig(2 + ids.length), 'bob');
     t.clock.advance(300);
     await flush();
-    expect(find(t.events, 'react.signal_recv')).toHaveLength(200);
+    expect(find(t.events, 'react.signal_recv')).toHaveLength(1);
     expect(find(t.events, 'react.converged')).toEqual([]); // no commit time, no convergence sample
-    expect(find(t.events, 'react.signal_skipped')).toHaveLength(200);
-    expect(find(t.events, 'react.signal_skipped').every((e) => e.reason === 'no_commit_time')).toBe(true);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ rev: 202, reason: 'no_commit_time' })]);
     expectOneEach(t.events);
   });
 
-  it('a mix of SIGNALs with and without commit_ms: one outcome each', async () => {
+  it('a SIGNAL without commit_ms folded into one with it: one outcome each, timed by the newest commit', async () => {
     const t = setup({ 901: 1, 902: 1 }, { serve: burst([901, 902]) });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 2);
-    t.puller.signal(sig([{ msg: 901, seq: 3, commit_ms: WALL - 5 }, { msg: 902, seq: 4 }]), 'bob');
+    t.puller.signal(sig(3), 'bob');
+    t.puller.signal(sig(4, WALL - 5), 'bob');
     t.clock.advance(300);
     await flush();
-    expect(find(t.events, 'react.converged').map((e) => e.msg_id)).toEqual([901]);
-    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 902, rev: 4, reason: 'no_commit_time' })]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ rev: 3, reason: 'throttled' })]);
+    expect(find(t.events, 'react.converged')).toEqual([expect.objectContaining({ rev: 4 })]);
     expectOneEach(t.events);
   });
 
@@ -219,10 +215,12 @@ describe('every SIGNAL ends in exactly one of converged or signal_skipped', () =
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 5);
-    t.puller.signal(sig([{ msg: 901, seq: 5, commit_ms: WALL }]), 'bob');
+    t.puller.signal(sig(5, WALL), 'bob');
     t.clock.advance(300);
     await flush();
-    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 901, rev: 5, reason: 'rev_held' })]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ conv_id: 1, rev: 5, reason: 'rev_held' })]);
+    // The cursor was already there: no request.
+    expect(t.calls.filter((c) => c.since === 5)).toEqual([]);
     expectOneEach(t.events);
   });
 
@@ -231,10 +229,10 @@ describe('every SIGNAL ends in exactly one of converged or signal_skipped', () =
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 2);
-    t.puller.signal(sig([{ msg: 901, seq: 4, commit_ms: WALL }]), 'bob');
+    t.puller.signal(sig(4, WALL), 'bob');
     t.clock.advance(300);
     await flush();
-    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 901, rev: 4, reason: 'answer_older' })]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ conv_id: 1, rev: 4, reason: 'answer_older' })]);
     expectOneEach(t.events);
   });
 
@@ -242,10 +240,10 @@ describe('every SIGNAL ends in exactly one of converged or signal_skipped', () =
     const t = setup({ 901: 1 }, { serve: () => ({ status: 'FORBIDDEN' }) });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
-    t.puller.signal(sig([{ msg: 901, seq: 2, commit_ms: WALL }]), 'bob');
+    t.puller.signal(sig(2, WALL), 'bob');
     t.clock.advance(300);
     await flush();
-    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 901, rev: 2, reason: 'pull_forbidden' })]);
+    expect(find(t.events, 'react.signal_skipped')).toEqual([expect.objectContaining({ conv_id: 1, rev: 2, reason: 'pull_forbidden' })]);
     expectOneEach(t.events);
   });
 
@@ -265,13 +263,13 @@ describe('every SIGNAL ends in exactly one of converged or signal_skipped', () =
     await flush();
     fail(new Error('offline')); // the open pull fails: the retry is armed
     await flush();
-    puller.signal(sig([{ msg: 901, seq: 2, commit_ms: WALL }]), 'bob');
+    puller.signal(sig(2, WALL), 'bob');
     clock.advance(1_000);
     await flush();
     puller.view({ active: null, open: [], visible: {} }); // the chat leaves while the call is out
     fail(new Error('offline'));
     await flush();
-    expect(find(events, 'react.signal_skipped')).toEqual([expect.objectContaining({ msg_id: 901, rev: 2, reason: 'chat_closed' })]);
+    expect(find(events, 'react.signal_skipped')).toEqual([expect.objectContaining({ conv_id: 1, rev: 2, reason: 'chat_closed' })]);
     expectOneEach(events);
   });
 
@@ -279,7 +277,7 @@ describe('every SIGNAL ends in exactly one of converged or signal_skipped', () =
     const t = setup({ 901: 1 });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
-    t.puller.signal(sig([{ msg: 901, seq: 2, commit_ms: WALL }, { msg: 777, seq: 3, commit_ms: WALL }]), 'bob');
+    t.puller.signal(sig(3, WALL), 'bob');
     t.puller.view({ active: null, open: [], visible: {} }); // closes before the microtask's pull starts
     await flush();
     t.clock.advance(300);
@@ -295,15 +293,15 @@ describe('pulls', () => {
     await flush();
     t.cursor.set(1, 2);
     t.events.length = 0;
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice', commit_ms: WALL + 300 - 25 }] }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 3, commit_ms: WALL + 300 - 25 }, 'bob');
     t.clock.advance(300);
     await flush();
-    expect(find(t.events, 'react.pull_start')).toEqual([{ event: 'react.pull_start', conv_id: 1, reason: 'signal', msgs_asked: 1, since: 2 }]);
+    expect(find(t.events, 'react.pull_start')).toEqual([{ event: 'react.pull_start', conv_id: 1, reason: 'signal', msgs_asked: 0, since: 2 }]);
     const end = find(t.events, 'react.pull_end')[0]!;
-    expect(end).toMatchObject({ conv_id: 1, reason: 'signal', msgs_asked: 1, msgs_answered: 1, since: 2, rows: 1, last_seq: 3, status: 'ok' });
+    expect(end).toMatchObject({ conv_id: 1, reason: 'signal', msgs_asked: 0, msgs_answered: 1, since: 2, rows: 1, last_seq: 3, status: 'ok' });
     expect(end.bytes as number).toBeGreaterThan(0);
     expect(typeof end.ms).toBe('number');
-    expect(find(t.events, 'react.converged')).toEqual([{ event: 'react.converged', conv_id: 1, msg_id: 901, rev: 3, seq: 3, converge_ms: 25, same_host: true }]);
+    expect(find(t.events, 'react.converged')).toEqual([{ event: 'react.converged', conv_id: 1, rev: 3, seq: 3, converge_ms: 25, same_host: true }]);
   });
 
   it('every page of a long log is its own pull_start / pull_end pair, so a crowd shows as its pages', async () => {
@@ -358,23 +356,23 @@ describe('the log\'s own events', () => {
   });
 });
 
-describe('signal_recv carries who and the server stages', () => {
-  it('by and effect, and the frame\'s enqueued_ms / written_ms when the server sent them', async () => {
+describe('signal_recv carries the long presses and the server stages', () => {
+  it('how many messages were long-pressed, and the frame\'s commit_ms / enqueued_ms / written_ms when the server sent them', async () => {
     const t = setup({ 901: 2 });
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice', effect: 'big', commit_ms: WALL - 9 }], enqueued_ms: WALL - 8, written_ms: WALL - 7 }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 3, effects: [901], commit_ms: WALL - 9, enqueued_ms: WALL - 8, written_ms: WALL - 7 }, 'bob');
     expect(find(t.events, 'react.signal_recv')).toEqual([
-      { event: 'react.signal_recv', conv_id: 1, msg_id: 901, rev: 3, seq: 3, by: 'alice', effect: 'big', commit_ms: WALL - 9, enqueued_ms: WALL - 8, written_ms: WALL - 7 },
+      { event: 'react.signal_recv', conv_id: 1, rev: 3, seq: 3, effects: 1, commit_ms: WALL - 9, enqueued_ms: WALL - 8, written_ms: WALL - 7 },
     ]);
   });
 
   it('a server that sends neither leaves them out (never null)', async () => {
     const t = setup({ 901: 2 });
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice' }] }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 3 }, 'bob');
     const e = find(t.events, 'react.signal_recv')[0]!;
-    expect(e).toMatchObject({ by: 'alice' });
-    expect(Object.keys(e).filter((k) => ['enqueued_ms', 'written_ms'].includes(k) && e[k] !== undefined)).toEqual([]);
+    expect(e).toMatchObject({ conv_id: 1, rev: 3, effects: 0 });
+    expect(Object.keys(e).filter((k) => ['commit_ms', 'enqueued_ms', 'written_ms'].includes(k) && e[k] !== undefined)).toEqual([]);
   });
 });
 
@@ -526,7 +524,7 @@ describe('observation off', () => {
     t.puller.view({ active: 1, open: [1], visible: {} });
     await flush();
     t.cursor.set(1, 2);
-    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, msgs: [{ msg: 901, seq: 3, by: 'alice', commit_ms: WALL }] }, 'bob');
+    t.puller.signal({ type: 'REACT_SIGNAL', conv: 1, seq: 3, commit_ms: WALL }, 'bob');
     t.clock.advance(300);
     await flush();
     expect(t.events).toEqual([]);
@@ -537,7 +535,7 @@ describe('observation off', () => {
 // `signalAt`: when the SIGNAL reached this process, handed to `applied` as a third argument only while observing, so the page can say
 // `ms_since_signal` on `react.effect_play` and `chat_list.update`.
 describe('applied() names when the SIGNAL arrived (observing only)', () => {
-  const signalOf = (seq: number, msg = 901, effect?: 'big') => ({ type: 'REACT_SIGNAL' as const, conv: 1, msgs: [{ msg, seq, by: 'alice', ...(effect && { effect }), commit_ms: WALL - 10 }] });
+  const signalOf = (seq: number, msg = 901, effect?: 'big') => ({ type: 'REACT_SIGNAL' as const, conv: 1, seq, ...(effect && { effects: [msg] }), commit_ms: WALL - 10 });
 
   it('an open chat: the third argument maps conv:msg to the SIGNAL recv time, with the big effect beside it', async () => {
     const seen: { signals: Map<string, number> | undefined; effects: Map<string, 'big'> }[] = [];

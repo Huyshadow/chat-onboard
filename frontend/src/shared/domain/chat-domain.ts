@@ -215,12 +215,15 @@ export interface ReactView {
   visible: Record<number, number[]>;
 }
 
-/** REACT_SIGNAL (S to C push, no counts): these messages' reactions changed up to `seq`; the receiver pulls the chat's log. */
+/** REACT_SIGNAL (S to C push, no counts, no message ids): this chat's reaction log is at `seq`; a receiver behind it pulls the log. */
 export interface ReactSignal {
   type: 'REACT_SIGNAL';
   conv: number;
-  /** `commit_ms`: the core's clock, Unix ms, after that seq committed (observability only). */
-  msgs: { msg: number; seq: number; by: string; effect?: 'big'; commit_ms?: number }[];
+  seq: number;
+  /** Long-pressed messages: the big effect plays on them once the pull applies them. */
+  effects?: number[];
+  /** The core's clock, Unix ms, after the newest change committed (observability only). */
+  commit_ms?: number;
   /** The CS clock, Unix ms, when it queued the frame and when the writer wrote it to the socket (observability only; either may be absent). */
   enqueued_ms?: number;
   written_ms?: number;

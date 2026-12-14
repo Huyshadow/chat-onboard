@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -284,23 +285,20 @@ func TestReactAckCarriesSeqAndSignalsOthers(t *testing.T) {
 		a.Seqs[0].Seq <= 0 || len(a.Rejected) != 0 {
 		t.Fatalf("REACT_ACK_BATCH = %+v, want OK with a sequence for t-1, nothing rejected", a)
 	}
-	want := proto.ReactSignalItem{Msg: msg.ServerID, Seq: a.Seqs[0].Seq, By: "alice", Effect: "big"}
 	for who, c := range map[string]*client{"bob": bob, "laptop": laptop} {
 		var got proto.ReactSignalMsg
 		c.expect(proto.ReactSignal, &got)
 		// commit_ms is the core's clock after the commit (between the tap and its ACK); every other field is exact.
-		if len(got.Msgs) == 1 && (got.Msgs[0].CommitMs < before || got.Msgs[0].CommitMs > after) {
-			t.Fatalf("%s signal commit_ms = %d, want in [%d, %d]", who, got.Msgs[0].CommitMs, before, after)
+		if got.CommitMs < before || got.CommitMs > after {
+			t.Fatalf("%s signal commit_ms = %d, want in [%d, %d]", who, got.CommitMs, before, after)
 		}
 		// The CS stamps the frame: queued after the commit, written after it was queued.
-		if len(got.Msgs) == 1 && got.EnqueuedMs < got.Msgs[0].CommitMs || got.WrittenMs < got.EnqueuedMs || got.WrittenMs > time.Now().UnixMilli() {
-			t.Fatalf("%s signal enqueued_ms/written_ms = %d/%d, want commit_ms %d <= enqueued <= written <= now", who, got.EnqueuedMs, got.WrittenMs, got.Msgs[0].CommitMs)
+		if got.EnqueuedMs < got.CommitMs || got.WrittenMs < got.EnqueuedMs || got.WrittenMs > time.Now().UnixMilli() {
+			t.Fatalf("%s signal enqueued_ms/written_ms = %d/%d, want commit_ms %d <= enqueued <= written <= now", who, got.EnqueuedMs, got.WrittenMs, got.CommitMs)
 		}
-		if len(got.Msgs) == 1 {
-			got.Msgs[0].CommitMs = 0
-		}
-		if got.Type != proto.ReactSignalType || got.Conv != 1 || len(got.Msgs) != 1 || got.Msgs[0] != want {
-			t.Fatalf("%s signal = %+v, want %+v", who, got, want)
+		// Only the chat, its log seq and the long-pressed message.
+		if got.Type != proto.ReactSignalType || got.Conv != 1 || got.Seq != a.Seqs[0].Seq || !slices.Equal(got.Effects, []int64{msg.ServerID}) {
+			t.Fatalf("%s signal = %+v, want conv 1 at seq %d with effect on %d", who, got, a.Seqs[0].Seq, msg.ServerID)
 		}
 	}
 	phone.none(500 * time.Millisecond)

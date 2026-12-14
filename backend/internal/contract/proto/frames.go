@@ -94,31 +94,27 @@ type ReactAckBatchMsg struct {
 	Rejected      []ReactRejected `json:"rejected,omitempty"`
 }
 
-// ReactSignalItem is one message of a REACT_SIGNAL: the highest seq that changed its reactions,
-// who changed it and, for a long press, the effect the receiver plays once its log read applies
-// that seq. CommitMs (optional) is the core's clock in Unix ms after that seq committed.
-type ReactSignalItem struct {
-	Msg      int64  `json:"msg"`
-	Seq      int64  `json:"seq"`
-	By       string `json:"by"`
-	Effect   string `json:"effect,omitempty"`
-	CommitMs int64  `json:"commit_ms,omitempty"`
-}
-
-// ReactSignalMsg (REACT_SIGNAL, S to C push, v11) says "these messages' reactions changed": no
-// counts, the receiver reads the reaction log over HTTP. It is not in the pts log and not stored: a
-// device that misses it learns the change from the next pull.
+// ReactSignalMsg (REACT_SIGNAL, S to C push, v11) says "this chat's reaction log is at seq": no counts and
+// no message ids. The receiver compares seq with its cursor for the chat: at or past it, nothing to do;
+// behind it, it reads the log over HTTP from the cursor, and the rows name the messages. It is not in the
+// pts log and not stored: a device that misses it learns the change from the next pull.
 //
-// EnqueuedMs and WrittenMs (optional, additive: a client may ignore them) are the CS's
-// clock in Unix ms: when it queued this frame for the socket, and immediately before the writer wrote it. Their
-// difference is the time the frame waited behind the socket's other frames (a throttled big group is held
-// before it is queued, which is not counted here); commit_ms to enqueued_ms is the fan-out leg.
+// Effects (optional) names the messages a long press changed: the receiver plays the big effect on them
+// once its pull reaches seq. The effect is not in the log, so this is the only place it travels.
+//
+// CommitMs, EnqueuedMs and WrittenMs (optional, additive: a client may ignore them) are clocks in Unix ms:
+// the core's after the newest change committed, then the CS's when it queued this frame for the socket and
+// immediately before the writer wrote it. enqueued_ms to written_ms is the time the frame waited behind the
+// socket's other frames (a throttled big group is held before it is queued, which is not counted here);
+// commit_ms to enqueued_ms is the fan-out leg.
 type ReactSignalMsg struct {
-	Type       string            `json:"type"`
-	Conv       int64             `json:"conv"`
-	Msgs       []ReactSignalItem `json:"msgs"`
-	EnqueuedMs int64             `json:"enqueued_ms,omitempty"`
-	WrittenMs  int64             `json:"written_ms,omitempty"`
+	Type       string  `json:"type"`
+	Conv       int64   `json:"conv"`
+	Seq        int64   `json:"seq"`
+	Effects    []int64 `json:"effects,omitempty"`
+	CommitMs   int64   `json:"commit_ms,omitempty"`
+	EnqueuedMs int64   `json:"enqueued_ms,omitempty"`
+	WrittenMs  int64   `json:"written_ms,omitempty"`
 }
 
 // ReactSignalType is ReactSignalMsg.Type.

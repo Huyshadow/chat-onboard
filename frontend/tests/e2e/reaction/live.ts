@@ -277,8 +277,8 @@ export interface CsProxy {
   close(): Promise<void>;
 }
 
-/** One REACT_SIGNAL as it reached a device: the messages and the seq each was said to be at (`rev` is that seq, the ledger's name). */
-export interface SeenSignal { at: number; user: string; conv: number; msgs: { msg: number; rev: number }[] }
+/** One REACT_SIGNAL as it reached a device: the chat and its log seq (`rev`, the ledger's name). It names no message. */
+export interface SeenSignal { at: number; user: string; conv: number; rev: number }
 
 /** A TCP proxy to the chat server that decodes the client-to-server direction. It counts requests where the server sees them,
  * so a web device (Worker through the bridge) and a desktop device are measured the same way.
@@ -322,8 +322,8 @@ export async function startCsProxy(live: LiveEnv, opts: { media?: string } = {})
       }
       for (const f of seen) {
         if (f.type === FrameType.ReactSignal) {
-          const s = f.payload as { conv: number; msgs?: { msg: number; seq: number }[] };
-          signals.push({ at: Date.now(), user, conv: s.conv, msgs: (s.msgs ?? []).map((m) => ({ msg: m.msg, rev: m.seq })) });
+          const s = f.payload as { conv: number; seq: number };
+          signals.push({ at: Date.now(), user, conv: s.conv, rev: s.seq });
           continue;
         }
         if (f.type !== FrameType.ReactAckBatch) continue;

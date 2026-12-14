@@ -33,6 +33,7 @@ export interface LedgerSummary {
   applied: number;
   lost: string[];
   doubled: string[];
+  /** [conv, seq] of each SIGNAL a device never painted within the window. */
   neverConverged: Array<[number, number]>;
   /** Absent from a ledger of an older reconcile. */
   diverged?: Array<{ device: string; msg: number; local_rev: number; server_rev: number }>;
@@ -98,7 +99,7 @@ export function renderLedger(l: LedgerSummary): string {
     `| applied | ${l.applied} |`,
     `| lost | ${withIds(l.lost.length, l.lost)} |`,
     `| doubled | ${withIds(l.doubled.length, l.doubled)} |`,
-    `| never converged | ${withIds(l.neverConverged.length, l.neverConverged.map(([m, r]) => `${m}@${r}`))} |`,
+    `| never converged | ${withIds(l.neverConverged.length, l.neverConverged.map(([c, r]) => `conv ${c}@${r}`))} |`,
     ...(l.diverged ? [`| diverged | ${withIds(l.diverged.length, l.diverged.map((d) => `${d.device}:${d.msg}@${d.local_rev}→${d.server_rev}`))} |`] : []),
     `| converge p50 / p95 / p99 | ${ms(l.convergeP.p50)} / ${ms(l.convergeP.p95)} / ${ms(l.convergeP.p99)} ms |`,
   ];

@@ -6,14 +6,15 @@
 //   commit    react.applied {trace_id, msgs: "msg:rev,...", replayed}  (core log line; its trace_id joins the CS's react.batch {trace_id, ops};
 //             `replayed` names the ops that line only answered from an earlier commit, at the message's current rev)
 //   row      react.logged {msg_id, seq}                      (core after commit, including no-op clears)
-//   SIGNAL    react.signal_recv {msg_id, rev}                  (each other device)
+//   SIGNAL    react.signal_recv {conv_id, rev}                 (each other device; the chat's log seq, no message)
 //   diverged  react.diverged {msg_id, local_rev, server_rev}  (client: a verify mismatch still there after its deadline; see react-pull.ts)
-//   paint     react.converged {msg_id, rev, converge_ms}       (the same device), or react.signal_skipped {reason} when no pull was owed:
-//             rev_held (it already had the rev), throttled (folded into a newer SIGNAL), chat_closed, not_held
+//   paint     react.converged {conv_id, rev, converge_ms}      (the same device), or react.signal_skipped {conv_id, rev, reason} when no
+//             pull was owed: rev_held (its cursor was already there), throttled (folded into a newer SIGNAL), chat_closed, answer_older,
+//             pull_forbidden, no_commit_time
 // Protocol v11 (react log): `rev` in these events is the log seq of the row (the client's ACK `seqs`, SIGNAL `seq`, and the core's
 // react.applied pairs all carry it under the old name), so the joins below are unchanged.
-// `(msg, rev)` identifies a commit exactly, so an op joins to its rows through the ACK's revs, and a SIGNAL joins to its paint on
-// (device, msg, rev). The core's react.applied line names msg:rev pairs, not op ids; op ids reach it through the batch's trace_id.
+// `(msg, rev)` identifies a commit exactly, so an op joins to its rows through the ACK's revs. A SIGNAL is per chat ({conv, seq}), so
+// it joins to its paint on (device, conv, rev): the pull that brought the chat's cursor to that seq. The core's react.applied line names msg:rev pairs, not op ids; op ids reach it through the batch's trace_id.
 // Reads .run/observe/runs/<run_id>.ndjson (client events, written by scripts/observe/collector.mjs) and the backend text logs the live
 // stack wrote for the run (.run/okr-runs/<run_id>/backend/*.log, kept by okr_live; else .run/live/ui-*.log). Plain Node, no dependency.
 import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
@@ -48,7 +49,7 @@ export function reconcile(events) {
   const committed = new Set(); // "msg:rev" of every OK react.applied row
   const replayedIn = new Map(); // trace -> Set(op) the core answered from an earlier commit (its `replayed` field)
   let backendLines = 0;
-  const signals = new Map(); // "device|msg|rev" -> {msg, rev, device}
+  const signals = new Map(); // "device|conv|rev" -> {conv, rev, device}
   const painted = new Map(); // "device|msg" -> [{rev, ms}]
   const held = new Set(); // "device|msg|rev" the device already had or folded into a newer rev
   const diverged = new Map(); // "device|msg|server_rev" -> {device, msg, local_rev, server_rev}
@@ -98,14 +99,14 @@ export function reconcile(events) {
         break;
       }
       case 'react.signal_recv': {
-        const msg = num(e.msg_id), rev = num(e.rev);
-        if (msg !== undefined && rev !== undefined) signals.set(`${deviceOf(e)}|${msg}|${rev}`, { msg, rev, device: deviceOf(e) });
+        const conv = num(e.conv_id), rev = num(e.rev);
+        if (conv !== undefined && rev !== undefined) signals.set(`${deviceOf(e)}|${conv}|${rev}`, { conv, rev, device: deviceOf(e) });
         break;
       }
       case 'react.converged': {
-        const msg = num(e.msg_id), rev = num(e.rev), ms = num(e.converge_ms);
-        if (msg === undefined || rev === undefined || ms === undefined) break;
-        const k = `${deviceOf(e)}|${msg}`;
+        const conv = num(e.conv_id), rev = num(e.rev), ms = num(e.converge_ms);
+        if (conv === undefined || rev === undefined || ms === undefined) break;
+        const k = `${deviceOf(e)}|${conv}`;
         painted.set(k, [...(painted.get(k) ?? []), { rev, ms }]);
         break;
       }
@@ -117,8 +118,8 @@ export function reconcile(events) {
         break;
       }
       case 'react.signal_skipped': {
-        const msg = num(e.msg_id), rev = num(e.rev);
-        if (msg !== undefined && rev !== undefined) held.add(`${deviceOf(e)}|${msg}|${rev}`);
+        const conv = num(e.conv_id), rev = num(e.rev);
+        if (conv !== undefined && rev !== undefined) held.add(`${deviceOf(e)}|${conv}|${rev}`);
         break;
       }
       default:
@@ -168,9 +169,9 @@ export function reconcile(events) {
   const samples = [];
   for (const [key, s] of signals) {
     if (held.has(key)) continue; // it already held the rev, or folded it into a newer one: no pull was owed
-    const paints = (painted.get(`${s.device}|${s.msg}`) ?? []).filter((p) => p.rev >= s.rev && p.ms <= CONVERGE_WINDOW_MS);
+    const paints = (painted.get(`${s.device}|${s.conv}`) ?? []).filter((p) => p.rev >= s.rev && p.ms <= CONVERGE_WINDOW_MS);
     if (paints.length === 0) {
-      neverConverged.push([s.msg, s.rev]);
+      neverConverged.push([s.conv, s.rev]);
       samples.push(Infinity); // still in the denominator: dropping it would make the tail look better than it is
     } else samples.push(Math.min(...paints.map((p) => p.ms)));
   }
