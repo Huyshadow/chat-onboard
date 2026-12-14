@@ -33,6 +33,7 @@ test.describe('live: reaction names', () => {
     const title = `Lunch crew ${run}`;
     const conv = await createGroup(live!, me, [tom, linh, zed], title);
     const [wTom, wLinh, wZed, wMe] = await Promise.all([tom, linh, zed, me].map((u) => WireDevice.connect(live!, u, `${u}-wire`)));
+    if (!wTom || !wLinh || !wZed || !wMe) throw new Error('Could not connect every live reaction member');
     let web: LiveWeb | null = null;
     try {
       const body = `Lunch at 12? ${run}`;

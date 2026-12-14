@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import {
-  KEY_OF, LIVE_SKIP, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, createGroup, everyMs, liveEnv, messageRows, nonZero,
+  KEY_OF, LIVE_SKIP, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, everyMs, liveEnv, messageRows, nonZero,
   openBar, openLiveDevice, pause, pullTruth, readCounts, runId, startCsProxy, startLiveWeb,
 } from './live';
 
@@ -52,13 +52,17 @@ test.describe('live KR2: reaction rate limit', () => {
 
       const ledger: Record<string, number> = {};
       await openBar(page, msg);
-      const at = await barCentres(page);
       const keys = Array.from({ length: TAPS }, () => KEY_OF[REACT_LABELS[Math.floor(Math.random() * REACT_LABELS.length)]!]!);
       const began = Date.now();
       let clicks = 0;
       await everyMs(TAPS, STEP_MS, async (i) => {
         const key = keys[i]!;
-        await page.mouse.click(at[key]!.x, at[key]!.y);
+        // A reaction chip changes the row's height. Re-read the live icon bounds so every
+        // timed pointer click continues to land on the key that the ledger records.
+        const label = REACT_LABELS.find((item) => KEY_OF[item] === key)!;
+        const box = await page.getByRole('menuitem', { name: label, exact: true }).boundingBox();
+        if (!box) throw new Error(`the open bar has no ${label}`);
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
         ledger[key] = (ledger[key] ?? 0) + 1;
         clicks += 1;
       });

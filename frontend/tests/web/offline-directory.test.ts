@@ -3,8 +3,8 @@ import type { ConversationTitle, DirectoryPort } from '../../src/renderer/featur
 import { withOfflineTitles, type TitleCache } from '../../src/renderer/features/chat/application/directory/offline-directory';
 
 const titles: ConversationTitle[] = [
-  { convId: 1, kind: 'direct', title: null, peer: 'Bob', memberCount: 2 },
-  { convId: 2, kind: 'group', title: 'Team', peer: null, memberCount: 3 },
+  { convId: 1, kind: 'direct', title: null, peer: 'Bob', memberCount: 2, members: [] },
+  { convId: 2, kind: 'group', title: 'Team', peer: null, memberCount: 3, members: [] },
 ];
 
 function directory(answer: 'ok' | 'down'): DirectoryPort {

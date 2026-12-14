@@ -266,8 +266,8 @@ describe('browser chat screen', () => {
 
   describe('conversation list, New chat and selection', () => {
     const titled = [
-      { convId: 1, kind: 'direct' as const, title: 'Bob Tran', peer: 'bob', memberCount: 2 },
-      { convId: 5, kind: 'group' as const, title: 'Weekend hike', peer: null, memberCount: 4 },
+      { convId: 1, kind: 'direct' as const, title: 'Bob Tran', peer: 'bob', memberCount: 2, members: [] },
+      { convId: 5, kind: 'group' as const, title: 'Weekend hike', peer: null, memberCount: 4, members: [] },
     ];
     const restored = () => anonymous({ session: async () => ({ user: ALICE, notice: null }) });
     const list = () => within(screen.getByRole('navigation', { name: 'Conversations' }));
@@ -336,7 +336,7 @@ describe('browser chat screen', () => {
       const api: Api = { snapshot: async () => online, action: async (action, convId) => { sent.push({ action, convId }); return online; } };
       let made = false;
       const directory = stub({
-        conversations: async () => ok({ items: made ? [{ convId: 7, kind: 'direct' as const, title: 'Priya Shah', peer: 'priya', memberCount: 2 }] : [] }),
+        conversations: async () => ok({ items: made ? [{ convId: 7, kind: 'direct' as const, title: 'Priya Shah', peer: 'priya', memberCount: 2, members: [] }] : [] }),
         searchUsers: async () => ok({ users: [{ id: 'priya', displayName: 'Priya Shah' }], total: 1 }),
         createConversation: async () => { made = true; return ok({ convId: 7, kind: 'direct' as const, title: null, created: true }); },
       });

@@ -19,7 +19,7 @@ const MIME: Record<string, string> = {
 // images are compressed already and go as they are.
 const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json', '.wasm']);
 // Vite names every /assets/ file after its content hash, so a name never changes content: the browser may keep it a year.
-// index.html (which names them) and the API stay no-store.
+// The HTML, theme bootstrap and API stay no-store.
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
 /** The encoding to send for an Accept-Encoding header: brotli first, then gzip, else none. */
@@ -155,7 +155,7 @@ export async function startWebServer(options: {
       let name: string;
       try { name = decodeURIComponent(target.pathname); } catch { throw new HttpError(404, 'Not found.'); }
       if (name === '/') name = '/index.html';
-      if (name !== '/index.html' && !name.startsWith('/assets/')) throw new HttpError(404, 'Not found.');
+      if (name !== '/index.html' && name !== '/theme-init.js' && !name.startsWith('/assets/')) throw new HttpError(404, 'Not found.');
       let file: string;
       try {
         file = await realpath(path.resolve(root, `.${name}`));

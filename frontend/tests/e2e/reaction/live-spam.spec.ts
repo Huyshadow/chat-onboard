@@ -3,7 +3,7 @@ import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import { maxInRollingWindow } from '../../helpers/reaction/stats';
 import {
-  KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, barCentres, chipOf, createGroup, everyMs, liveEnv, messageRows, nonZero,
+  KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, chipOf, createGroup, everyMs, liveEnv, messageRows, nonZero,
   openBar, openLiveDevice, clientMode, statusOf, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals,
 } from './live';
 
@@ -53,7 +53,6 @@ test.describe('live OKR 2: reaction spam', () => {
 
       // Open the bar and learn where the six reacts are; the pointer is then moved from react to react by the taps themselves.
       await openBar(page, msg);
-      const at = await barCentres(page);
       const first = Array.from({ length: BAR_TAPS }, () => REACT_LABELS[Math.floor(Math.random() * REACT_LABELS.length)]!);
 
       const start = await pageNow(page);
@@ -61,7 +60,11 @@ test.describe('live OKR 2: reaction spam', () => {
       let clicks = 0;
       await everyMs(BAR_TAPS, STEP_MS, async (i) => {
         const key = KEY_OF[first[i]!]!;
-        await page.mouse.click(at[key]!.x, at[key]!.y);
+        // The first accepted tap adds a reaction chip and can move the row. Read the current icon position
+        // each time so later real pointer clicks still hit the reaction the ledger records.
+        const box = await page.getByRole('menuitem', { name: first[i]!, exact: true }).boundingBox();
+        if (!box) throw new Error(`the open bar has no ${first[i]}`);
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
         tapped(key);
         clicks += 1;
       });

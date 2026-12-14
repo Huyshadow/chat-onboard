@@ -5,8 +5,8 @@ import { useDirectoryConversations, type DirectoryConversationsInput } from '@re
 
 afterEach(cleanup);
 
-const direct = (convId: number, peer: string): ConversationTitle => ({ convId, kind: 'direct', title: peer, peer, memberCount: 2 });
-const group = (convId: number): ConversationTitle => ({ convId, kind: 'group', title: `Group ${convId}`, peer: null, memberCount: 3 });
+const direct = (convId: number, peer: string): ConversationTitle => ({ convId, kind: 'direct', title: peer, peer, memberCount: 2, members: [] });
+const group = (convId: number): ConversationTitle => ({ convId, kind: 'group', title: `Group ${convId}`, peer: null, memberCount: 3, members: [] });
 const listed = (items: ConversationTitle[]) => ({ ok: true as const, data: { items } });
 
 function deferred<T>() {
