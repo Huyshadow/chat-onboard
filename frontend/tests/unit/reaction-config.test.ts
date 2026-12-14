@@ -4,7 +4,7 @@ import { BENCH_KINDS, DEFAULT_REACTION_CONFIG, parseReactionConfig, reactionConf
 describe('parseReactionConfig', () => {
   it('defaults', () => {
     expect(parseReactionConfig({})).toEqual({
-      renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receiveLatest: true, receivePlay: 'trailing', receiveCooldownMs: 2000,
+      renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receiveLatest: true, receivePlay: 'trailing', receiveCooldownMs: 2000, receiveBigWaitMs: 2000,
       scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
       adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true, myReacts: false, workerClock: 'raf',
       powerLadder: false, powerOnBattery: 'reduced', powerMemReducedPct: 10, powerMemMinimalPct: 5, powerUpMs: 60_000, powerCpuHoldMs: 10_000, powerOomMs: 300_000,

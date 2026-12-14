@@ -11,7 +11,7 @@ import { createReceiveBudget } from '../../src/renderer/lib/reaction-anim/core/r
 import { ScrollGateContext, StartPacerContext, createScrollGate, createStartPacer, type ScrollGate, type StartPacer } from '../../src/renderer/features/chat/presentation/reactions/receive-rules';
 import { renderWithReactions, setReactionConfig } from '../helpers/reaction/reaction-factory';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
-import { RECEIVE_BIG_WAIT_MS, RECEIVE_PLAY_MAX_MS, RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
+import { RECEIVE_PLAY_MAX_MS, RECEIVE_PLAY_TTL_MS } from '../../src/shared/limits';
 import type { ChatViewMessage, ChatViewSnapshot } from '../../src/shared/domain/chat-view';
 
 // The asset folder is gitignored and filled only on a dev machine: tests choose which files exist.
@@ -85,6 +85,7 @@ function setWindow(next: Partial<typeof win>) {
 // The cooldown between a pill's received plays, the scroll rules (9b/9c/19) and the load-based rest have their own tests below;
 // the others check other rules and run without them (a pill plays as soon as half of it is seen).
 const NO_COOLDOWN = { ...DEFAULT_REACTION_CONFIG, receiveCooldownMs: 0, scrollRules: false, adaptiveRest: false };
+const BIG_WAIT_MS = DEFAULT_REACTION_CONFIG.receiveBigWaitMs;
 
 beforeEach(() => {
   setReactionConfig(NO_COOLDOWN);
@@ -269,7 +270,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     expect(seen.mock.calls.map((c) => c[0])).toEqual([11, 12, 15]);
   });
 
-  it('a burst of long presses: one big play, the ones waiting past RECEIVE_BIG_WAIT_MS play as taps instead of queueing', async () => {
+  it('a burst of long presses: one big play, the ones waiting past REACTION_RECEIVE_BIG_WAIT_MS play as taps instead of queueing', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       const renderer = new FakeRenderer();
@@ -285,12 +286,120 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
       );
       showPill(1);
       expect(renderer.plays.map((p) => p.req.size)).toEqual(['big']);
-      act(() => { vi.advanceTimersByTime(RECEIVE_BIG_WAIT_MS - 1); });
+      act(() => { vi.advanceTimersByTime(BIG_WAIT_MS - 1); });
       expect(renderer.plays).toHaveLength(1);
       act(() => { vi.advanceTimersByTime(1); });
       expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'small', 'small']);
       expect(seen.mock.calls.map((c) => c[0])).toEqual([21, 22, 23]);
       expect(budget.stats().active).toEqual({ small: 2, big: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** Pills that each got one long press now; the page's share is `small` taps and one big. */
+  function mountLongPresses(revs: number[], small: number) {
+    const renderer = new FakeRenderer();
+    const budget = createReceiveBudget({ small, big: 1 });
+    const seen = vi.fn();
+    const taps = revs.map((rev) => reacts({ reactKey: 'heart', rev, effect: 'big', at: Date.now() }));
+    renderWithReactions(
+      <ReceiveBudgetContext.Provider value={budget}>
+        <ReactionRendererContext.Provider value={renderer}>
+          {taps.map((r, i) => <ReactChip key={i} reacts={r} viewer="bob" onUnplayedSeen={seen} />)}
+        </ReactionRendererContext.Provider>
+      </ReceiveBudgetContext.Provider>,
+    );
+    showPill(1);
+    return { renderer, budget, seen };
+  }
+
+  it('REACTION_RECEIVE_BIG_WAIT_MS sets how long a long press waits for the big slot', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      setReactionConfig({ ...NO_COOLDOWN, receiveBigWaitMs: 500 });
+      const { renderer } = mountLongPresses([31, 32], 4);
+      act(() => { vi.advanceTimersByTime(499); });
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big']);
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'small']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a long press past the big wait while the small share is full too waits in the small line and plays as a tap when a slot frees', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const budget = createReceiveBudget({ small: 1, big: 1 });
+      const holdSmall = budget.take('small')!;
+      const renderer = new FakeRenderer();
+      const seen = vi.fn();
+      const taps = [41, 42].map((rev) => reacts({ reactKey: 'heart', rev, effect: 'big', at: Date.now() }));
+      renderWithReactions(
+        <ReceiveBudgetContext.Provider value={budget}>
+          <ReactionRendererContext.Provider value={renderer}>
+            {taps.map((r, i) => <ReactChip key={i} reacts={r} viewer="bob" onUnplayedSeen={seen} />)}
+          </ReactionRendererContext.Provider>
+        </ReceiveBudgetContext.Provider>,
+      );
+      showPill(1);
+      act(() => { vi.advanceTimersByTime(BIG_WAIT_MS); });
+      // Past the big wait it asks for a small slot; there is none: it waits (not marked played, not dropped).
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big']);
+      expect(seen.mock.calls.map((c) => c[0])).toEqual([41]);
+      act(() => holdSmall());
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'small']);
+      expect(seen.mock.calls.map((c) => c[0])).toEqual([41, 42]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** Spammer S (pill 0) long-presses every 300 ms; B (pill 1) long-presses once at `bAt` ms into S's 3 s big play. */
+  async function spamRun(bAt: number) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const renderer = new FakeRenderer();
+    const budget = createReceiveBudget({ small: 4, big: 1 });
+    const seen = vi.fn();
+    const t0 = Date.now();
+    const taps: ChatViewReacts[] = [reacts({ reactKey: 'heart', rev: 100, effect: 'big', at: t0 }), reacts(null)];
+    const page = () => (
+      <ReceiveBudgetContext.Provider value={budget}>
+        <ReactionRendererContext.Provider value={renderer}>
+          {taps.map((r, i) => <ReactChip key={i} reacts={r} viewer="bob" onUnplayedSeen={seen} />)}
+        </ReactionRendererContext.Provider>
+      </ReceiveBudgetContext.Provider>
+    );
+    const view = renderWithReactions(page());
+    showPill(1);
+    let rev = 100;
+    for (let ms = 300; ms < 3000; ms += 300) {
+      act(() => { vi.advanceTimersByTime(300); });
+      taps[0] = reacts({ reactKey: 'heart', rev: ++rev, effect: 'big', at: Date.now() });
+      if (ms >= bAt && taps[1]!.unplayed === null) taps[1] = reacts({ reactKey: 'heart', rev: 900, effect: 'big', at: Date.now() });
+      view.rerender(page());
+    }
+    act(() => { vi.advanceTimersByTime(3000 - 2700); });
+    await act(async () => renderer.plays[0]!.finish('ended'));
+    return { renderer, seen };
+  }
+
+  it('spam: a long press from someone else late in the spammer\'s big play gets the big slot next', async () => {
+    try {
+      const { renderer, seen } = await spamRun(1500);
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'big']);
+      expect(seen.mock.calls.map((c) => c[0])).toEqual([100, 900]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('spam: a long press from someone else early in the spammer\'s big play plays as a tap after 2 s; the spammer plays big again', async () => {
+    try {
+      const { renderer, seen } = await spamRun(300);
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'small', 'big']);
+      expect(seen.mock.calls.map((c) => c[0])).toEqual([100, 900, 109]);
     } finally {
       vi.useRealTimers();
     }

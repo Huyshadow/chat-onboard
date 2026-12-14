@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { RECEIVE_BIG_WAIT_MS, RECEIVE_PLAY_MAX_MS, RECEIVE_PLAY_TTL_MS } from '@shared/limits';
+import { RECEIVE_PLAY_MAX_MS, RECEIVE_PLAY_TTL_MS } from '@shared/limits';
 import type { ChatViewReacts } from '@shared/domain/chat-view';
 import { capCount } from '@renderer/features/chat/presentation/shared/model';
 import { usePillSeen } from '../usePillSeen';
@@ -35,7 +35,7 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * the latest. A play also needs a slot of the page's share; with none free it is dropped (marked played, the count shows it),
  * except the pill's latest: a refused pill keeps its newest tap (not marked played; a newer tap on it replaces it, so the ones
  * between never play) and gets in line; when a slot frees for it, that latest tap plays. The line is newest tap first, so after a burst
- * the most recent tap plays next. A long press waits at most RECEIVE_BIG_WAIT_MS for the one big slot, then plays as a tap, so a burst
+ * the most recent tap plays next. A long press waits at most REACTION_RECEIVE_BIG_WAIT_MS (2 s) for the one big slot, then plays as a tap, so a burst
  * of long presses never becomes a queue of big plays. REACTION_RECEIVE_LATEST=0 drops them all.
  * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen, and so is a small tap on
  * an emoji the pill no longer counts. A small tap on an emoji counted past the pill's CHIP_ICONS icons plays over the pill (`.chat-react-float`).
@@ -69,7 +69,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const heldSize = useRef<PlaySize>('small');
   const handedSlot = useRef<{ size: PlaySize; release: () => void } | null>(null);
   const [handed, setHanded] = useState(0);
-  // A long press waiting in the big line: when RECEIVE_BIG_WAIT_MS since it arrived runs out, the start runs again and plays it as a tap.
+  // A long press waiting in the big line: when REACTION_RECEIVE_BIG_WAIT_MS since it arrived runs out, the start runs again and plays it as a tap.
   const [bigWaitUntil, setBigWaitUntil] = useState<number | null>(null);
   useEffect(() => {
     if (bigWaitUntil === null) return;
@@ -94,7 +94,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const at = unplayed?.at;
   const counted = reactKey !== null && totalsOf(reacts).some((t) => t.key === reactKey);
   const config = useReactionConfig();
-  const { receivePlay, receiveLatest, receiveCooldownMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
+  const { receivePlay, receiveLatest, receiveCooldownMs, receiveBigWaitMs, scrollRules, dwellMs, scrollSettleMs, offscreenStopMs, adaptiveRest } = config;
   const gate = useScrollGate(config.scrollSpeedLimitPxS);
   const pacer = useStartPacer(config.startStaggerMs);
   // The end of the last received play's rest; a timer clears it so the newest tap waiting then plays.
@@ -113,8 +113,8 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     }
     /** Starts the play or drops it; false when the pill waits in line with its latest tap (not marked played). */
     const start = () => {
-      // A long press that waited RECEIVE_BIG_WAIT_MS for the one big slot plays as a tap.
-      const late = big && at !== undefined && Date.now() - at >= RECEIVE_BIG_WAIT_MS;
+      // A long press that waited REACTION_RECEIVE_BIG_WAIT_MS for the one big slot plays as a tap.
+      const late = big && at !== undefined && Date.now() - at >= receiveBigWaitMs;
       const size: PlaySize = big && !late ? 'big' : 'small';
       // Stale: it arrived long before anyone could see it; the count already shows it. A small tap the pill does not count has nothing to play on.
       const stale = (at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS) || (size === 'small' && !counted);
@@ -131,7 +131,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
       }
       if (!got && !stale && receiveLatest) {
         setPlay(null);
-        setBigWaitUntil(size === 'big' && at !== undefined ? at + RECEIVE_BIG_WAIT_MS : null);
+        setBigWaitUntil(size === 'big' && at !== undefined ? at + receiveBigWaitMs : null);
         return false;
       }
       setBigWaitUntil(null);
@@ -172,7 +172,7 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
       clearTimeout(timer);
       giveUp?.();
     };
-  }, [seen, seenSince, reactKey, rev, big, at, counted, waits, handed, budget, receiveLatest, latest, free, giveBack, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
+  }, [seen, seenSince, reactKey, rev, big, at, counted, waits, handed, budget, receiveLatest, receiveBigWaitMs, latest, free, giveBack, scrollRules, gate, pacer, dwellMs, scrollSettleMs]);
   useEffect(() => () => {
     free();
     giveBack();
