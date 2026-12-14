@@ -148,7 +148,7 @@ export function createPageReacts(d: PageReactsDeps): PageReacts {
   };
 
   const startLane = (me: { user: string; device: string }) => {
-    const store = createPendingReacts(d.storage, pendingReactsKey(me.user, me.device));
+    const store = createPendingReacts(d.storage, pendingReactsKey(me.user, me.device), { ...(d.observe && { observe: d.observe }) });
     pending = store;
     started = false;
     lane = createReactLane({

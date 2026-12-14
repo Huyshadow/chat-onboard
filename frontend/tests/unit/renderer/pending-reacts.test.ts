@@ -160,3 +160,43 @@ describe('pending_reacts (Page localStorage)', () => {
     expect(storage.data.has('pending_reacts:bob:dev-9')).toBe(true);
   });
 });
+
+describe('pending_reacts: storage problems are logged, not swallowed', () => {
+  const observer = () => {
+    const events: { event: string; fields: Record<string, unknown> }[] = [];
+    return { events, emit: (event: string, fields: Record<string, unknown>) => void events.push({ event, fields }) };
+  };
+
+  it('a saved value that is not JSON logs react.pending_corrupt with its size and loads nothing', () => {
+    const storage = memoryStorage();
+    storage.data.set(KEY, '[{"clientReactId":');
+    const observe = observer();
+    const store = createPendingReacts(storage, KEY, { observe });
+    expect(store.load(NOW)).toEqual([]);
+    expect(observe.events).toEqual([{ event: 'react.pending_corrupt', fields: { bytes: 18 } }]);
+  });
+
+  it('entries that are not ops are dropped and logged as react.pending_dropped_invalid with how many', () => {
+    const storage = memoryStorage();
+    storage.data.set(KEY, JSON.stringify([tap('r1'), { clientReactId: 'bad' }, 42]));
+    const observe = observer();
+    const store = createPendingReacts(storage, KEY, { observe });
+    expect(store.load(NOW).map((t) => t.clientReactId)).toEqual(['r1']);
+    expect(observe.events).toEqual([{ event: 'react.pending_dropped_invalid', fields: { dropped: 2 } }]);
+  });
+
+  it('a save that throws logs react.pending_save_failed; the ops stay in memory', () => {
+    const storage = memoryStorage();
+    storage.setItem = () => {
+      throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' });
+    };
+    const observe = observer();
+    const store = createPendingReacts(storage, KEY, { observe });
+    const op = tap('r1');
+    store.put(op);
+    expect(observe.events).toEqual([
+      { event: 'react.pending_save_failed', fields: { ops: 1, bytes: JSON.stringify([op]).length, error: 'QuotaExceededError' } },
+    ]);
+    expect(store.load(NOW).map((t) => t.clientReactId)).toEqual(['r1']);
+  });
+});

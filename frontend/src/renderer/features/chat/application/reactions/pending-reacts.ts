@@ -2,9 +2,11 @@
 // resent after a restart with the same client_react_id, the same content and the same order; an ACKed one (`ackSeq`) is never resent,
 // it stays drawn until the store has read its log row. The Page owns this key; the Engine never sees it.
 // localStorage can be missing or throw (private window, blocked site data, quota). Then the store keeps working in
-// memory: ops still send, they just do not survive a restart.
+// memory: ops still send, they just do not survive a restart. Each of these is logged (`observe`), never swallowed: a corrupt value
+// (`react.pending_corrupt`), entries that are not ops (`react.pending_dropped_invalid`), a save that throws (`react.pending_save_failed`).
 
 import { PENDING_REACT_TTL_MS } from '@shared/limits';
+import { noopObserver, type ReactObserver } from '@shared/observe/event';
 
 // An op older than this is dropped, sent or not.
 export { PENDING_REACT_TTL_MS };
@@ -74,30 +76,49 @@ function isOp(v: unknown): v is PendingOp {
   );
 }
 
-export function createPendingReacts(storage: PendingReactsStorage | null, key: string): PendingReacts {
+export interface PendingReactsDeps {
+  /** The test harness's observer; absent: nothing is emitted. */
+  observe?: ReactObserver;
+}
+
+export function createPendingReacts(storage: PendingReactsStorage | null, key: string, deps: PendingReactsDeps = {}): PendingReacts {
+  const observe = deps.observe ?? noopObserver;
   // Memory is the working copy; localStorage is only where it survives a restart. It is read once, on first use.
   let ops: PendingOp[] | null = null;
 
   const readStored = (): PendingOp[] => {
+    let raw: string | null | undefined;
     try {
-      const raw = storage?.getItem(key);
-      if (raw == null) return [];
-      const parsed: unknown = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter(isOp) : [];
+      raw = storage?.getItem(key);
     } catch {
+      // Blocked: start in memory.
       return [];
     }
+    if (raw == null) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      observe.emit('react.pending_corrupt', { bytes: raw.length });
+      return [];
+    }
+    if (!Array.isArray(parsed)) return [];
+    const kept = parsed.filter(isOp);
+    if (kept.length !== parsed.length) observe.emit('react.pending_dropped_invalid', { dropped: parsed.length - kept.length });
+    return kept;
   };
 
   const current = (): PendingOp[] => (ops ??= readStored());
 
   const save = (next: PendingOp[]) => {
     ops = next;
+    const json = next.length === 0 ? '' : JSON.stringify(next);
     try {
       if (next.length === 0) storage?.removeItem(key);
-      else storage?.setItem(key, JSON.stringify(next));
-    } catch {
+      else storage?.setItem(key, json);
+    } catch (err) {
       // Blocked or full: keep going in memory.
+      observe.emit('react.pending_save_failed', { ops: next.length, bytes: json.length, error: err instanceof Error ? err.name : typeof err });
     }
   };
 
