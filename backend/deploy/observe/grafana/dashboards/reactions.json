@@ -242,7 +242,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Pull latency p50 / p99 (core, react_pull_ms)",
+      "title": "Pull latency p50 / p95 / p99 (core, react_pull_ms)",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -285,6 +285,15 @@
         },
         {
           "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(react_pull_ms_bucket[1m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "C",
           "datasource": {
             "type": "prometheus",
             "uid": "prom"
@@ -497,6 +506,68 @@
       ]
     },
     {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Oldest open transaction (core, pg_oldest_xact_ms)",
+      "description": "How long the oldest transaction holding an xid has been open, cluster-wide. A reaction log pull returns only rows below pg_snapshot_xmin, so while this is high every chat's new reactions are held back. -1 means the gauge's own read failed. The red line is the PgOldestXactHigh alert threshold (5 s for 1 min).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 5000
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          },
+          "expr": "max by (instance) (pg_oldest_xact_ms{job=\"core\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ]
+    },
+    {
       "id": 10,
       "type": "table",
       "title": "react.batch lines (filter with the trace_id box above)",
@@ -506,7 +577,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 48,
         "w": 24,
         "h": 10
       },

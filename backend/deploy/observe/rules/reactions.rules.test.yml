@@ -1,0 +1,34 @@
+# Run from deploy/observe: docker run --rm -v "$PWD:/w" -w /w/rules --entrypoint promtool prom/prometheus:v2.55.1 test rules reactions.rules.test.yml
+rule_files: [reactions.rules.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      # 5 s open for 45 s only (a slow batch): never fires.
+      - series: 'pg_oldest_xact_ms{job="core",stack="demo",instance="a"}'
+        values: '0 6000 7000 8000 0 0 0 0 0 0 0 0'
+      # stuck from t=0: pending until 1 m, firing after.
+      - series: 'pg_oldest_xact_ms{job="core",stack="live",instance="b"}'
+        values: '6000+15000x12'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: PgOldestXactHigh
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PgOldestXactHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, stack: live}
+            exp_annotations:
+              summary: "A transaction has been open for 126k ms; reaction pulls are held back"
+              description: "Find it with: SELECT pid, state, xact_start, query FROM pg_stat_activity WHERE backend_xid IS NOT NULL ORDER BY xact_start;"
+  - interval: 15s
+    input_series:
+      - series: 'pg_oldest_xact_ms{job="core",stack="demo",instance="a"}'
+        values: '-1x12'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PgOldestXactUnknown
+        exp_alerts:
+          - exp_labels: {severity: warning, stack: demo}
+            exp_annotations:
+              summary: "pg_oldest_xact_ms cannot be read (-1); PgOldestXactHigh cannot fire"
