@@ -26,7 +26,7 @@ if [[ -f .env ]]; then
 fi
 mkdir -p "$RUN"
 
-# load_reacts fills the react catalogue: the Telegram stand-in files become a manifest (all 26 reacts, parts and
+# load_reacts fills the react catalogue: the Telegram stand-in files become a manifest (all 32 reacts, parts and
 # sha256) under $RUN/react-manifest, then `chat reacts load` writes their bytes to the media store the cores share
 # (CHAT_MEDIA, else $RUN/media) and the parts to the reacts rows. Without the source folder the placeholder rows stay.
 load_reacts() {

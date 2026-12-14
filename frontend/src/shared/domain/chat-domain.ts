@@ -295,7 +295,7 @@ export function conversationTitleOf(r: ConversationRecord, members: MemberRecord
 }
 
 /**
- * The seeded reacts (backend migrations 001: ids ...0001-0006, 007: ...0007-0026): what the picker lists and the engine
+ * The seeded reacts (backend migrations 001: ids ...0001-0006, 007: ...0007-0026, 009: ...0027-0032): what the picker lists and the engine
  * knows until the device keeps a catalogue from the server. The first six are the picker's bar; the panel lists them all.
  */
 export const SEEDED_REACTS = [
@@ -325,6 +325,12 @@ export const SEEDED_REACTS = [
   { id: '00000000-0000-7000-8000-000000000024', key: 'whale', label: 'Whale', glyph: '🐳' },
   { id: '00000000-0000-7000-8000-000000000025', key: 'heartfire', label: 'Heart on fire', glyph: '❤️‍🔥' },
   { id: '00000000-0000-7000-8000-000000000026', key: 'moon', label: 'Moon', glyph: '🌚' },
+  { id: '00000000-0000-7000-8000-000000000027', key: 'kiss', label: 'Kiss', glyph: '😘' },
+  { id: '00000000-0000-7000-8000-000000000028', key: 'pill', label: 'Pill', glyph: '💊' },
+  { id: '00000000-0000-7000-8000-000000000029', key: 'seenoevil', label: 'See no evil', glyph: '🙈' },
+  { id: '00000000-0000-7000-8000-000000000030', key: 'cool', label: 'Cool', glyph: '😎' },
+  { id: '00000000-0000-7000-8000-000000000031', key: 'alien', label: 'Alien', glyph: '👾' },
+  { id: '00000000-0000-7000-8000-000000000032', key: 'shrug', label: 'Shrug', glyph: '🤷‍♂️' },
 ] as const;
 
 /** The files of a react version, by part (react asset sync): `idle` plays at rest, the rest are the picker / send / effect art. */
