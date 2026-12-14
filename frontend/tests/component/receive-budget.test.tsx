@@ -61,3 +61,44 @@ describe('receive budget: the page plays at most a few received reacts at once',
     expect(b.stats()).toMatchObject({ played: 50, dropped: 0, peak: { big: 50 } });
   });
 });
+
+describe('receive budget: the power ladder sets the share', () => {
+  it('a lower share refuses new takes; a slot released over it is given back, not handed to the line', () => {
+    const b = createReceiveBudget({ small: 3, big: 1 });
+    const slots = [b.take('small')!, b.take('small')!, b.take('small')!];
+    b.setLimits({ small: 1, big: 1 });
+    const waiting = { play: vi.fn() };
+    expect(b.take('small', waiting)).toBeNull();
+    slots[0]!();
+    slots[1]!();
+    expect(waiting.play).not.toHaveBeenCalled();
+    expect(b.stats().active.small).toBe(1);
+    slots[2]!();
+    expect(waiting.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('a share of 0 drops every tap and empties the line; a larger share later plays the line now', () => {
+    const b = createReceiveBudget({ small: 1, big: 1 });
+    const held = b.take('small')!;
+    const first = { play: vi.fn() };
+    expect(b.take('small', first)).toBeNull();
+    b.setLimits({ small: 0, big: 0 });
+    expect(b.take('small', { play: vi.fn() })).toBeNull();
+    expect(b.stats().dropped).toBe(1);
+    held();
+    expect(first.play).not.toHaveBeenCalled();
+    const second = { play: vi.fn() };
+    b.setLimits({ small: 0, big: 0 });
+    b.setLimits({ small: 2, big: 1 });
+    expect(b.take('small', second)).not.toBeNull();
+    const third = { play: vi.fn() };
+    const fourth = { play: vi.fn() };
+    b.take('small');
+    b.setLimits({ small: 2, big: 1 });
+    expect(b.take('small', third)).toBeNull();
+    expect(b.take('small', fourth)).toBeNull();
+    b.setLimits({ small: 3, big: 1 });
+    expect(third.play).toHaveBeenCalledTimes(1);
+    expect(fourth.play).not.toHaveBeenCalled();
+  });
+});

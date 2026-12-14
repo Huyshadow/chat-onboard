@@ -254,6 +254,17 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     expect(budget.stats()).toMatchObject({ played: 3, dropped: 0, late: 1, active: { small: 2 } });
   });
 
+  it('the power ladder goes to minimal (share 0): the received plays running stop and their slots go back', async () => {
+    const { renderer, budget } = mountFlood();
+    showPill(1);
+    expect(renderer.plays).toHaveLength(2);
+    await act(async () => budget.setLimits({ small: 0, big: 0 }));
+    expect(renderer.stopped).toBe(2);
+    expect(budget.stats().active).toEqual({ small: 0, big: 0 });
+    // The third pill left the line: nothing more plays.
+    expect(renderer.plays).toHaveLength(2);
+  });
+
   it('newer taps on a pill in line replace its latest: only the last one plays, once', async () => {
     const { renderer, seen, update } = mountFlood();
     showPill(1);

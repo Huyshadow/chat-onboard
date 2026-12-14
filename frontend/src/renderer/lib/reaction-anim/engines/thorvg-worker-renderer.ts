@@ -4,7 +4,7 @@ import { MAX_REACT_STILL_BYTES } from '@shared/limits';
 import { reactPartSha } from '@shared/react-part-path';
 import type { WorkerPort } from '../workers/in-page-port';
 import { WorkerReply, type WorkerRequest } from '../core/protocol';
-import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type ReactionRenderer, type RendererOptions, type RendererStats } from '../core/renderer';
+import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type ReactionRenderer, type RenderLimits, type RendererOptions, type RendererStats } from '../core/renderer';
 // `?worker&url`, as in search-client.ts: the only syntax Vite bundles a worker for that still lets the URL go
 // through the Trusted Types policy before `new Worker()`.
 import animationWorkerUrl from '../workers/reaction-lottie.worker.ts?worker&url';
@@ -116,6 +116,10 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   private refused = 0;
   private failed = 0;
   private disposed = false;
+  // The power ladder's limits (limit()); until it sets them, SMALL_CAP, the worker's own MAX_LOADED and a pool that may grow.
+  private smallCap = SMALL_CAP;
+  private maxLoaded: number | null = null;
+  private addWorkers = true;
 
   constructor(opts: RendererOptions & { makeWorker?: () => WorkerPort; poolSize?: number; kind?: WorkerRendererKind } = {}) {
     this.kind = opts.kind ?? 'thorvg-worker';
@@ -131,7 +135,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
 
   play(r: PlayRequest): PlayHandle | null {
     if (this.disposed || this.reducedMotion()) return null;
-    if (r.size === 'small' && this.count('small') >= SMALL_CAP) {
+    if (r.size === 'small' && this.count('small') >= this.smallCap) {
       this.refused++;
       return null;
     }
@@ -193,6 +197,23 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
   warm(): void {
     if (this.disposed) return;
     for (let slot = 0; slot < this.minPool; slot++) this.startAt(slot);
+  }
+
+  // Plays already running keep going. A lower maxLoaded reaches every running worker now (and each one started later); with
+  // addWorkers off, the added workers with nothing to draw are stopped now and the busy ones when the idle check finds them idle.
+  limit(limits: RenderLimits): void {
+    this.smallCap = limits.smallCap;
+    this.addWorkers = limits.addWorkers;
+    if (this.maxLoaded !== limits.maxLoaded) {
+      this.maxLoaded = limits.maxLoaded;
+      for (const w of this.pool) w?.postMessage({ type: 'limit', maxLoaded: limits.maxLoaded } satisfies WorkerRequest);
+    }
+    if (!limits.addWorkers) {
+      for (let i = this.minPool; i < this.pool.length; i += 1) {
+        const w = this.pool[i];
+        if (w && !this.busyWorker(w)) this.stopAdded(i, w);
+      }
+    }
   }
 
   stats(): RendererStats {
@@ -271,7 +292,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
       const load = w ? this.loadOf(w) : 0;
       if (load < bestLoad) { best = i; bestLoad = load; }
     }
-    if (bestLoad < WORKER_GROW_AT) return best;
+    if (bestLoad < WORKER_GROW_AT || !this.addWorkers) return best;
     const free = this.pool.findIndex((w, i) => i >= this.minPool && !w);
     if (free >= 0) return free;
     if (this.pool.length < this.maxPool) { this.pool.push(null); return this.pool.length - 1; }
@@ -315,6 +336,7 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
       started.onerror = failAll;
       started.onmessageerror = failAll;
       this.pool[slot] = started;
+      if (this.maxLoaded !== null) started.postMessage({ type: 'limit', maxLoaded: this.maxLoaded } satisfies WorkerRequest);
       this.peakWorkers = Math.max(this.peakWorkers, this.pool.filter(Boolean).length);
       if (slot >= this.minPool) this.watchIdle();
     }
@@ -330,12 +352,10 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
       for (let i = this.minPool; i < this.pool.length; i += 1) {
         const w = this.pool[i];
         if (!w) continue;
-        const busy = [...this.plays.values()].some((p) => p.worker === w) || [...this.stopping.values()].some((s) => s.worker === w);
+        const busy = this.busyWorker(w);
         if (busy || !this.idleSince.has(w)) this.idleSince.set(w, now);
-        if (!busy && now - this.idleSince.get(w)! >= WORKER_IDLE_MS) {
-          w.terminate();
-          this.idleSince.delete(w);
-          this.pool[i] = null;
+        if (!busy && (!this.addWorkers || now - this.idleSince.get(w)! >= WORKER_IDLE_MS)) {
+          this.stopAdded(i, w);
         } else {
           alive += 1;
         }
@@ -345,6 +365,16 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
         this.idleTimer = null;
       }
     }, IDLE_CHECK_MS);
+  }
+
+  private busyWorker(w: WorkerPort): boolean {
+    return [...this.plays.values()].some((p) => p.worker === w) || [...this.stopping.values()].some((s) => s.worker === w);
+  }
+
+  private stopAdded(slot: number, w: WorkerPort) {
+    w.terminate();
+    this.idleSince.delete(w);
+    this.pool[slot] = null;
   }
 
   private failPlay(p: Play, reason: string) {

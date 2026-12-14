@@ -120,6 +120,10 @@ async function transition<T>(work: () => Promise<T>, identity?: string | null): 
 
 const desktop: DesktopApi = {
   reactionConfig: reactionConfigFromArgv(process.argv),
+  power: {
+    current: () => invoke(CHANNELS.powerCurrent, undefined),
+    onSignals: (listener) => subscribe(EVENTS.powerSignals, listener),
+  },
   app: {
     getInfo: () => invoke(CHANNELS.appGetInfo, undefined),
   },

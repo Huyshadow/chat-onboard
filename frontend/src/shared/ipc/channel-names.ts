@@ -39,6 +39,7 @@ export const CHANNELS = {
   chatOpenPort: 'chat:openPort',
   chatResetData: 'chat:resetData',
   perfRendererReady: 'perf:rendererReady',
+  powerCurrent: 'power:current',
 } as const;
 
 export type ChannelName = (typeof CHANNELS)[keyof typeof CHANNELS];
@@ -52,6 +53,7 @@ export const EVENTS = {
   chatReactLibraryChanged: 'chat:reactLibraryChanged',
   chatPort: 'chat:port',
   dalPort: 'dal:port',
+  powerSignals: 'power:signals',
 } as const;
 
 export type EventName = (typeof EVENTS)[keyof typeof EVENTS];

@@ -7,6 +7,8 @@ import { createPageProbe } from './observe/probe';
 import { createDesktopPartSource } from './features/chat/adapters/desktop/desktop-part-source';
 import { createDesktopChatAccess } from './features/chat/adapters/desktop/desktop-chat-access';
 import { ReactionRendererFactory } from './lib/reaction-anim/core/renderer-factory';
+import { browserPower } from './lib/reaction-anim/browser-power';
+import { startPagePower } from './lib/reaction-anim/page-power';
 import { loadBenchRenderers } from './lib/reaction-anim/bench/register-renderers';
 import { ReactionFactoryContext } from './features/chat/presentation/reactions/renderer-context';
 import { createPageServices, PageServicesProvider } from './features/chat/presentation/shared/page-services';
@@ -32,6 +34,16 @@ async function start(root: HTMLElement): Promise<void> {
 
   // One probe, one set of receive rules and one picker flag for this window, made here and passed down.
   const probe = createPageProbe();
+  // REACTION_POWER_LADDER: the main process's battery, heat and memory signals plus this page's CPU pressure.
+  const power = desktop.power;
+  const initial = power ? await power.current().then((r) => (r.ok ? r.data : null), () => null) : null;
+  startPagePower(reactions, {
+    ...browserPower(), ...(power && { initial, onSignals: power.onSignals }), observer: () => probe.observer(),
+    onLevel: (level, signals) => {
+      document.documentElement.dataset.reactionPower = level;
+      document.documentElement.dataset.reactionPowerWhy = JSON.stringify(signals);
+    },
+  });
   const access = createDesktopChatAccess(desktop, probe);
   const services = createPageServices(probe, createDesktopPartSource(access.chat, probe));
   const readyReporter = createPageReadyReporter((marks) => desktop.perf.rendererReady(marks));
