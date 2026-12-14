@@ -37,3 +37,17 @@ export function createDraftStore(db: DatabaseSync, key: Buffer, transaction: <T>
     },
   };
 }
+
+/**
+ * Gate 4: called inside the transaction that first inserts a pending message row. The composer saved the text as the draft
+ * before it emptied the box, so until this commit a crash brings the text back; after it the row holds the text and the
+ * draft goes. Only the draft of the sent text: one typed after Send stays.
+ */
+export function createSentDraftDrop(db: DatabaseSync, key: Buffer) {
+  const select = db.prepare('SELECT text_enc FROM drafts WHERE conv_id = ?');
+  const remove = db.prepare('DELETE FROM drafts WHERE conv_id = ?');
+  return (convId: number, body: string): void => {
+    const row = select.get(convId) as { text_enc: Uint8Array } | undefined;
+    if (row && open(key, row.text_enc, aad.draft(convId)).trim() === body.trim()) remove.run(convId);
+  };
+}

@@ -20,6 +20,11 @@ export interface DraftDeps {
 export interface DraftCoordinator {
   load(): Promise<void>;
   edit(text: string): void;
+  /**
+   * Send pressed: saves `text` now (no debounce) so a crash before the message row commits brings it back, then empties
+   * without saving: the empty draft is never written for a send, the DAL drops the draft when the row commits.
+   */
+  send(text: string): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -29,11 +34,14 @@ export function createDraftCoordinator(deps: DraftDeps): DraftCoordinator {
   let loaded = false;
   let disposed = false;
   let cancelSave: (() => void) | null = null;
+  // Text not saved yet. Disposal saves only that, so leaving right after a send never writes the empty box.
+  let dirty = false;
 
   const scheduleSave = () => {
     cancelSave?.();
     cancelSave = deps.schedule(() => {
       cancelSave = null;
+      dirty = false;
       void store.save(convId, text);
     }, DRAFT_DEBOUNCE_MS);
   };
@@ -54,14 +62,23 @@ export function createDraftCoordinator(deps: DraftDeps): DraftCoordinator {
     },
     edit(next) {
       text = next;
+      dirty = true;
       if (loaded) scheduleSave();
+    },
+    async send(sent) {
+      cancelSave?.();
+      cancelSave = null;
+      dirty = false;
+      const saved = store.save(convId, sent);
+      text = '';
+      await saved;
     },
     async dispose() {
       disposed = true;
       cancelSave?.();
       cancelSave = null;
       // Leaving the conversation must not drop the last 300 ms of typing.
-      if (loaded) await store.save(convId, text);
+      if (loaded && dirty) await store.save(convId, text);
     },
   };
 }

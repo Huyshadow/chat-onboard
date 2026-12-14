@@ -121,4 +121,40 @@ describe('encrypted chat drafts', () => {
     expect(() => db.loadDraft(1.5)).toThrow();
     expect(db.loadDraft(1)).toEqual({ text });
   });
+  // Gate 4: "safely accepted" is the pending row committed. Its insert drops the draft of the sent text in the same
+  // transaction, so a crash leaves exactly one of the two: the draft (row not committed) or the row (draft gone).
+  const pending = (body: string, clientMsgId = '1') => ({ op: 'saveUnsent' as const, row: { convId: 1, clientMsgId, body, ts: 1, status: 'pending' as const, attempts: 0 } });
+
+  it('inserting the pending row deletes the draft of the sent text', () => {
+    const db = open();
+    db.saveDraft(1, '  hello \n');
+    db.writeBatch([pending('hello')]);
+    close(db);
+    expect(open().loadDraft(1)).toEqual({ text: '' });
+  });
+
+  it('keeps a draft that is not the sent text (typed after Send) and other chats\' drafts', () => {
+    const db = open();
+    db.saveDraft(1, 'typed after send');
+    db.saveDraft(2, 'hello');
+    db.writeBatch([pending('hello')]);
+    expect(db.loadDraft(1)).toEqual({ text: 'typed after send' });
+    expect(db.loadDraft(2)).toEqual({ text: 'hello' });
+  });
+
+  it('a later save of an existing row (a status change) never deletes a draft', () => {
+    const db = open();
+    db.writeBatch([pending('hello')]);
+    db.saveDraft(1, 'hello');
+    db.writeBatch([{ op: 'saveUnsent', row: { ...pending('hello').row, status: 'failed' } }]);
+    expect(db.loadDraft(1)).toEqual({ text: 'hello' });
+  });
+
+  it('a batch that fails keeps the draft (same transaction)', () => {
+    const db = open();
+    db.saveDraft(1, 'hello');
+    expect(() => db.writeBatch([pending('hello'), { op: 'setStatus', clientMsgId: '1', status: 'bogus' as never }])).toThrow();
+    expect(db.loadUnsent()).toEqual([]);
+    expect(db.loadDraft(1)).toEqual({ text: 'hello' });
+  });
 });

@@ -17,7 +17,7 @@ import { IpcError } from '@shared/ipc/errors';
 import type { ReceiptRow, SyncPage } from '@shared/domain/chat-domain';
 import { MAX_DAL_CONVS, MAX_DAL_UNSENT } from '@shared/limits';
 import { open, seal } from '../crypto/crypto';
-import { createDraftStore } from './drafts';
+import { createDraftStore, createSentDraftDrop } from './drafts';
 import { searchMessages } from './message-search';
 import { listConversations, listMessages } from './queries';
 import { createReactRows } from './react-rows';
@@ -317,6 +317,7 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
   /** My key for one of my unsent rows. */
   const myKey = (clientMsgId: string): [string, string, string] => [account.userId, account.deviceId, clientMsgId];
 
+  const dropSentDraft = createSentDraftDrop(db, key);
   function saveUnsent(row: UnsentRow): void {
     const k = { sender: account.userId, senderDeviceId: account.deviceId, clientMsgId: row.clientMsgId };
     const params: SQLInputValue[] = [
@@ -326,7 +327,9 @@ export function openChatDatabase(opts: { file: string; key: Buffer; log: Logger;
       row.attachment ? seal(key, JSON.stringify(row.attachment), aad.unsentAttachment(k)) : null,
       row.attachment?.mediaId ?? null,
     ];
+    const isNew = selectStatusByKey.get(...myKey(row.clientMsgId)) === undefined;
     upsertUnsent.run(...params);
+    if (isNew) dropSentDraft(row.convId, row.body);
   }
 
   function writeBatch(ops: WriteOp[]): void {

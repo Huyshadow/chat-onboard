@@ -80,4 +80,35 @@ describe('draft coordinator', () => {
     await f.coordinator.dispose();
     expect(f.saved).toEqual(['']);
   });
+  // Gate 4: Send persists the text before the box empties, and never saves the emptied box (the DAL drops the draft
+  // when the pending row commits).
+  it('send saves the text at once, then empties without saving the empty draft', async () => {
+    const f = fixture({ stored: '' });
+    await f.coordinator.load();
+    f.coordinator.edit('hello');
+    await f.coordinator.send('hello');
+    expect(f.saved).toEqual(['hello']);
+    f.clock.advance(1000);
+    await f.coordinator.dispose();
+    expect(f.saved).toEqual(['hello']);
+  });
+
+  it('text typed and sent within the debounce is still saved before the box empties', async () => {
+    const f = fixture({ stored: '' });
+    await f.coordinator.load();
+    f.coordinator.edit('quick');
+    f.clock.advance(DRAFT_DEBOUNCE_MS - 1);
+    await f.coordinator.send('quick');
+    f.clock.advance(DRAFT_DEBOUNCE_MS);
+    expect(f.saved).toEqual(['quick']);
+  });
+
+  it('typing after a send is saved as usual', async () => {
+    const f = fixture({ stored: '' });
+    await f.coordinator.load();
+    await f.coordinator.send('hello');
+    f.coordinator.edit('next');
+    f.clock.advance(DRAFT_DEBOUNCE_MS);
+    expect(f.saved).toEqual(['hello', 'next']);
+  });
 });

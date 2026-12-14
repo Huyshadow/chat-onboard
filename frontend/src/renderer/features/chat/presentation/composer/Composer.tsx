@@ -23,7 +23,7 @@ export interface ComposerProps {
 type Handed = PageMessage<never>;
 
 export function Composer({ access, convId, sendBlockedBy, placeholder, local, onError, onToast }: ComposerProps) {
-  const [draft, setDraft] = useDraft(access.drafts, convId);
+  const [draft, setDraft, draftSend] = useDraft(access.drafts, convId);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   const [sending, setSending] = useState(false);
@@ -47,6 +47,10 @@ export function Composer({ access, convId, sendBlockedBy, placeholder, local, on
     const body = typed.trim();
     if (body === '' || sendBlockedBy) return;
     onError(null);
+    // Gate 4: the text is saved as the draft before the box empties, so a crash before the message row commits brings it
+    // back. Not awaited: the access holds the hand-over until this save committed, the draw does not wait. The row's
+    // commit drops the draft (DAL); the emptied box is never saved.
+    void draftSend.persist(typed);
     const again = unconfirmed.current?.convId === convId && unconfirmed.current.body === body ? unconfirmed.current : null;
     unconfirmed.current = null;
     let key: string;
@@ -67,7 +71,8 @@ export function Composer({ access, convId, sendBlockedBy, placeholder, local, on
     // Draw first and empty the box, as the save and the SEND start (proposal, send flow: draw, save and SEND at
     // once). Before ENGINE_READY the bubble is drawn and the message held without an id.
     local?.sending(key, body);
-    setDraft('');
+    draftSend.empty();
+    latestDraft.current = '';
     const outcome = await done.catch(() => null);
     if (!outcome || !outcome.result.ok) {
       local?.refused(key);
