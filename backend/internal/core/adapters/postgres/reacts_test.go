@@ -231,6 +231,77 @@ func TestLoaderRetireWithPublishedAddsNothing(t *testing.T) {
 	}
 }
 
+// TestLoaderStaleManifestSameBytes: the database owns a builtin's versions. A manifest built in
+// another checkout still lists v1 (seeded id) after the database moved the key to v2 with that id
+// and the same bytes: the load updates v2, never inserts v1 (which hit reacts_pkey).
+func TestLoaderStaleManifestSameBytes(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	a := freshReact(reactKey(t, st), 1, false)
+	if err := st.UpsertReacts(ctx, []reaction.Asset{a}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pgx.Exec(ctx, `UPDATE reacts SET asset_version = 2 WHERE react_id = $1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.DisplayName = "Renamed"
+	if err := st.UpsertReacts(ctx, []reaction.Asset{a}); err != nil {
+		t.Fatal(err)
+	}
+	var n, version int
+	var id uuid.UUID
+	var name string
+	if err := st.pgx.QueryRow(ctx, `SELECT count(*) OVER (), asset_version, react_id, display_name FROM reacts WHERE react_key = $1`, a.Key).Scan(&n, &version, &id, &name); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || version != 2 || id != a.ID || name != "Renamed" {
+		t.Fatalf("rows = %d, v%d %s %q; want one row v2 %s \"Renamed\"", n, version, id, name, a.ID)
+	}
+}
+
+// TestLoaderNewBytesNewVersion: new bytes for a builtin are a new version: the published one is
+// retired and the new one gets a fresh id, because the manifest's seeded id already names v1. That
+// holds for a manifest that raised the version (v2) and for a stale one that still says v1 (v3).
+func TestLoaderNewBytesNewVersion(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	v1 := freshReact(reactKey(t, st), 1, false)
+	if err := st.UpsertReacts(ctx, []reaction.Asset{v1}); err != nil {
+		t.Fatal(err)
+	}
+	v2 := v1
+	v2.Version, v2.SHA256 = 2, strings.Repeat("b", 64)
+	if err := st.UpsertReacts(ctx, []reaction.Asset{v2}); err != nil {
+		t.Fatal(err)
+	}
+	stale := v1
+	stale.SHA256 = strings.Repeat("c", 64)
+	if err := st.UpsertReacts(ctx, []reaction.Asset{stale}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.pgx.Query(ctx, `SELECT asset_version, status, content_sha256, react_id FROM reacts WHERE react_key = $1 ORDER BY asset_version`, v1.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	ids := map[uuid.UUID]bool{}
+	for rows.Next() {
+		var version int
+		var status, sha string
+		var id uuid.UUID
+		if err := rows.Scan(&version, &status, &sha, &id); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("v%d %s %c", version, status, sha[0]))
+		ids[id] = true
+	}
+	want := []string{"v1 retired a", "v2 retired b", "v3 published c"}
+	if !reflect.DeepEqual(got, want) || len(ids) != 3 || !ids[v1.ID] {
+		t.Fatalf("versions = %v (%d ids, seeded kept %v), want %v with 3 ids, v1 keeping the seeded one", got, len(ids), ids[v1.ID], want)
+	}
+}
+
 // TestUpsertReactsRollsBack: one bad asset in the batch undoes the whole load.
 func TestUpsertReactsRollsBack(t *testing.T) {
 	ctx := context.Background()
