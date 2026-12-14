@@ -36,7 +36,9 @@ export interface ReactFlash { reactKey: string; size: 'small' | 'big'; nonce: nu
  * except the pill's latest: a refused pill keeps its newest tap (not marked played; a newer tap on it replaces it, so the ones
  * between never play) and gets in line; when a slot frees for it, that latest tap plays. The line is newest tap first, so after a burst
  * the most recent tap plays next. A long press waits at most REACTION_RECEIVE_BIG_WAIT_MS (2 s) for the one big slot, then plays as a tap, so a burst
- * of long presses never becomes a queue of big plays. REACTION_RECEIVE_LATEST=0 drops them all.
+ * of long presses never becomes a queue of big plays. A pill whose big play saw another pill's long press downgraded that way plays its
+ * next tap small too, so a pill that keeps getting long presses leaves the big slot to the others' next one. REACTION_RECEIVE_LATEST=0
+ * drops them all.
  * A tap that waited off screen longer than RECEIVE_PLAY_TTL_MS is dropped the same way when its pill is seen, and so is a small tap on
  * an emoji the pill no longer counts. A small tap on an emoji counted past the pill's CHIP_ICONS icons plays over the pill (`.chat-react-float`).
  * After a received play ends the pill rests before the next: under a flood every pull brings a newer tap, and without the rest
@@ -71,6 +73,9 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
   const [handed, setHanded] = useState(0);
   // A long press waiting in the big line: when REACTION_RECEIVE_BIG_WAIT_MS since it arrived runs out, the start runs again and plays it as a tap.
   const [bigWaitUntil, setBigWaitUntil] = useState<number | null>(null);
+  // The page's downgrade count when this pill's big play started; past its end, `yieldBig` makes its next play small if it grew.
+  const bigFrom = useRef<number | null>(null);
+  const yieldBig = useRef(false);
   useEffect(() => {
     if (bigWaitUntil === null) return;
     const t = setTimeout(() => setHanded((n) => n + 1), Math.max(0, bigWaitUntil - Date.now()));
@@ -115,7 +120,9 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     const start = () => {
       // A long press that waited REACTION_RECEIVE_BIG_WAIT_MS for the one big slot plays as a tap.
       const late = big && at !== undefined && Date.now() - at >= receiveBigWaitMs;
-      const size: PlaySize = big && !late ? 'big' : 'small';
+      if (late) budget.downgrade();
+      // Another pill's long press was downgraded during this pill's last big play: this play is small.
+      const size: PlaySize = big && !late && !yieldBig.current ? 'big' : 'small';
       // Stale: it arrived long before anyone could see it; the count already shows it. A small tap the pill does not count has nothing to play on.
       const stale = (at !== undefined && Date.now() - at > RECEIVE_PLAY_TTL_MS) || (size === 'small' && !counted);
       const given = handedSlot.current;
@@ -135,6 +142,8 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
         return false;
       }
       setBigWaitUntil(null);
+      yieldBig.current = false;
+      bigFrom.current = got && size === 'big' ? budget.downgrades() : null;
       budget.forget(latest);
       markedRev.current = rev;
       report.current?.(rev);
@@ -178,6 +187,8 @@ function useUnplayedPlay(pill: RefObject<Element | null>, drawn: boolean, reacts
     giveBack();
   }, [free, giveBack]);
   const done = useCallback(() => {
+    if (bigFrom.current !== null) yieldBig.current = budget.downgrades() > bigFrom.current;
+    bigFrom.current = null;
     free();
     setPlay(null);
     if (receivePlay !== 'trailing') return;

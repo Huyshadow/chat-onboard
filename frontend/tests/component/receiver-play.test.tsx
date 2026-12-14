@@ -382,7 +382,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     }
     act(() => { vi.advanceTimersByTime(3000 - 2700); });
     await act(async () => renderer.plays[0]!.finish('ended'));
-    return { renderer, seen };
+    return { renderer, seen, taps, rerender: () => view.rerender(page()) };
   }
 
   it('spam: a long press from someone else late in the spammer\'s big play gets the big slot next', async () => {
@@ -395,11 +395,31 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     }
   });
 
-  it('spam: a long press from someone else early in the spammer\'s big play plays as a tap after 2 s; the spammer plays big again', async () => {
+  it('spam: a long press from someone else early in the spammer\'s big play plays as a tap; the spammer\'s next play is small too, and the big slot goes to the other pill\'s next long press', async () => {
     try {
-      const { renderer, seen } = await spamRun(300);
-      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'small', 'big']);
+      const { renderer, seen, taps, rerender } = await spamRun(300);
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'small', 'small']);
       expect(seen.mock.calls.map((c) => c[0])).toEqual([100, 900, 109]);
+      // The other pill's tap play ends; its next long press finds the big slot free (the spammer's play is a tap).
+      await act(async () => renderer.plays[1]!.finish('ended'));
+      taps[1] = reacts({ reactKey: 'heart', rev: 901, effect: 'big', at: Date.now() });
+      rerender();
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'small', 'small', 'big']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('spam: a pill alone getting long presses keeps playing big (nobody was downgraded)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const { renderer, update } = mount(reacts({ reactKey: 'heart', rev: 50, effect: 'big', at: Date.now() }));
+      showPill(1);
+      act(() => { vi.advanceTimersByTime(1000); });
+      update(reacts({ reactKey: 'heart', rev: 51, effect: 'big', at: Date.now() }));
+      act(() => { vi.advanceTimersByTime(1000); });
+      await act(async () => renderer.plays[0]!.finish('ended'));
+      expect(renderer.plays.map((p) => p.req.size)).toEqual(['big', 'big']);
     } finally {
       vi.useRealTimers();
     }

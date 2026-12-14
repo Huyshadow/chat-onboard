@@ -46,6 +46,9 @@ export interface ReceiveBudget {
   setLimits(limits: Record<PlaySize, number>): void;
   /** Called after each setLimits: a running received play whose size got a share of 0 stops (its pill shows the still). */
   onLimits(listener: (limits: Record<PlaySize, number>) => void): () => void;
+  /** A long press waited too long for the big slot and plays as a tap; `downgrades` counts them since the page's budget was made. */
+  downgrade(): void;
+  downgrades(): number;
 }
 
 export function createReceiveBudget(initial: Record<PlaySize, number> = { small: RECEIVE_PLAYS_SMALL, big: RECEIVE_PLAYS_BIG }): ReceiveBudget {
@@ -53,6 +56,7 @@ export function createReceiveBudget(initial: Record<PlaySize, number> = { small:
   const s: ReceiveStats = { played: 0, dropped: 0, late: 0, active: { small: 0, big: 0 }, peak: { small: 0, big: 0 } };
   const line: Record<PlaySize, { tap: LatestTap; at: number }[]> = { small: [], big: [] };
   const listeners = new Set<(limits: Record<PlaySize, number>) => void>();
+  let downgrades = 0;
   // A slot in use; its release hands it to the first pill in line (still in use), or gives it back to the share. Over a share
   // the power ladder lowered, it is given back.
   const slot = (size: PlaySize) => {
@@ -109,6 +113,8 @@ export function createReceiveBudget(initial: Record<PlaySize, number> = { small:
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    downgrade: () => { downgrades += 1; },
+    downgrades: () => downgrades,
     stats: () => ({ played: s.played, dropped: s.dropped, late: s.late, active: { ...s.active }, peak: { ...s.peak } }),
     load: () => (Number.isFinite(limits.small) && limits.small > 0 ? Math.min(1, s.active.small / limits.small) : 0),
   };
