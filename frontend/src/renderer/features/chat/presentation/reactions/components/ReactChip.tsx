@@ -250,13 +250,11 @@ function useFloatLeave(floating: ReactFlash | null): ReactFlash | null {
  * nothing (a tap goes through the round react button or the bar). Pending while my taps are on their way. `flash` plays
  * once per nonce; if the pill is not drawn yet (my first tap is on its way), it plays when the pill appears.
  */
-export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpotlight, onEffectPlay, onClear }: {
+export function ReactChip({ reacts, viewer, flash, onUnplayedSeen, onSpotlight, onEffectPlay, onClear }: {
   reacts: ChatViewReacts;
   viewer: string | null;
   /** My own tap's play on this pill: small on the tapped icon, or big over the bubble (long press). */
   flash?: ReactFlash | null;
-  /** Who wrote the message: only its author's page plays an unplayed tap (spec 5.6). */
-  sender?: string;
   /** The unplayed tap started playing (or could not): mark it played through `rev`. Without it nothing plays. */
   onUnplayedSeen?(rev: number): void;
   /** Another member's long press started its big play here: the row puts the message in the spotlight. */
@@ -270,10 +268,11 @@ export function ReactChip({ reacts, viewer, flash, sender, onUnplayedSeen, onSpo
   const chip = useRef<HTMLButtonElement>(null);
   const [ended, setEnded] = useState<number | null>(null);
   const [burstAt, setBurstAt] = useState<{ nonce: number; x: number; y: number } | null>(null);
-  const authorsPill = viewer !== null && sender === viewer;
   // The pill's button exists only while something is counted: the seen-observer must wait for it, not attach to nothing.
   const hasTaps = reacts.rows.some((r) => r.count > 0);
-  const playing = useUnplayedPlay(chip, hasTaps, reacts, authorsPill ? onUnplayedSeen : undefined);
+  // Which received taps animate on which pill (mine: anyone's; someone else's: the author's own and mine from another device) is
+  // decided where the log is folded (react-state.ts `foldLogRows`): a tap that reaches `unplayed` plays on any pill.
+  const playing = useUnplayedPlay(chip, hasTaps, reacts, onUnplayedSeen);
   const spotlight = useRef(onSpotlight);
   spotlight.current = onSpotlight;
   const receivedBig = playing.play?.size === 'big' ? playing.play.nonce : null;

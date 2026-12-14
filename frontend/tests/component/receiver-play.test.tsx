@@ -110,12 +110,12 @@ const reacts = (unplayed: ChatViewReacts['unplayed']): ChatViewReacts => ({
   pending: false, failed: false, unplayed,
 });
 
-function mount(r: ChatViewReacts, opts: { sender?: string; renderer?: FakeRenderer } = {}) {
+function mount(r: ChatViewReacts, opts: { renderer?: FakeRenderer } = {}) {
   const renderer = opts.renderer ?? new FakeRenderer();
   const onUnplayedSeen = vi.fn();
   const chip = (x: ChatViewReacts) => (
     <ReactionRendererContext.Provider value={renderer}>
-      <ReactChip reacts={x} viewer="bob" sender={opts.sender ?? 'bob'} onUnplayedSeen={onUnplayedSeen} />
+      <ReactChip reacts={x} viewer="bob" onUnplayedSeen={onUnplayedSeen} />
     </ReactionRendererContext.Provider>
   );
   const view = renderWithReactions(chip(r));
@@ -159,13 +159,6 @@ describe('receiver: an unplayed tap plays once when the pill is seen', () => {
     setWindow({ visible: true });
     expect(renderer.plays).toHaveLength(1);
     expect(onUnplayedSeen).toHaveBeenCalledWith(7);
-  });
-
-  it('not my message → no play', () => {
-    const { renderer, onUnplayedSeen } = mount(reacts({ reactKey: 'heart', rev: 7 }), { sender: 'alice' });
-    showPill(1);
-    expect(renderer.plays).toHaveLength(0);
-    expect(onUnplayedSeen).not.toHaveBeenCalled();
   });
 
   it('second view after marking → no play', async () => {
@@ -234,7 +227,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     const page = () => (
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={renderer}>
-          {taps.map((r, i) => <ReactChip key={i} reacts={r} viewer="bob" sender="bob" onUnplayedSeen={seen} />)}
+          {taps.map((r, i) => <ReactChip key={i} reacts={r} viewer="bob" onUnplayedSeen={seen} />)}
         </ReactionRendererContext.Provider>
       </ReceiveBudgetContext.Provider>
     );
@@ -309,7 +302,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     const page = (r: ChatViewReacts) => (
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={renderer}>
-          <ReactChip reacts={r} viewer="bob" sender="bob" onUnplayedSeen={seen} />
+          <ReactChip reacts={r} viewer="bob" onUnplayedSeen={seen} />
         </ReactionRendererContext.Provider>
       </ReceiveBudgetContext.Provider>
     );
@@ -330,7 +323,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
   it('a pill in line that unmounts leaves the line', async () => {
     const budget = createReceiveBudget({ small: 1, big: 1 });
     const renderer = new FakeRenderer();
-    const pill = (rev: number) => <ReactChip reacts={reacts({ reactKey: 'heart', rev, at: Date.now() })} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />;
+    const pill = (rev: number) => <ReactChip reacts={reacts({ reactKey: 'heart', rev, at: Date.now() })} viewer="bob" onUnplayedSeen={() => undefined} />;
     const page = (both: boolean) => (
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={renderer}>
@@ -426,7 +419,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
     const view = renderWithReactions(
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={new FakeRenderer()}>
-          <ReactChip reacts={reacts({ reactKey: 'heart', rev: 7 })} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
+          <ReactChip reacts={reacts({ reactKey: 'heart', rev: 7 })} viewer="bob" onUnplayedSeen={() => undefined} />
         </ReactionRendererContext.Provider>
       </ReceiveBudgetContext.Provider>,
     );
@@ -444,7 +437,7 @@ describe('receiver under a flood: one play per pill, a few per page', () => {
       const page = (r: ChatViewReacts) => (
         <ReceiveBudgetContext.Provider value={budget}>
           <ReactionRendererContext.Provider value={renderer}>
-            <ReactChip reacts={r} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
+            <ReactChip reacts={r} viewer="bob" onUnplayedSeen={() => undefined} />
           </ReactionRendererContext.Provider>
         </ReceiveBudgetContext.Provider>
       );
@@ -482,7 +475,7 @@ describe('scroll rules: when a seen pill starts its received play (9b, 9c) and w
         <StartPacerContext.Provider value={pacer}>
           <ReceiveBudgetContext.Provider value={budget}>
             <ReactionRendererContext.Provider value={renderer}>
-              <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} />
+              <ReactChip reacts={x} viewer="bob" onUnplayedSeen={onUnplayedSeen} />
             </ReactionRendererContext.Provider>
           </ReceiveBudgetContext.Provider>
         </StartPacerContext.Provider>
@@ -509,7 +502,7 @@ describe('scroll rules: when a seen pill starts its received play (9b, 9c) and w
           <ReceiveBudgetContext.Provider value={budget}>
             <ReactionRendererContext.Provider value={renderer}>
               {Array.from({ length: n }, (_, i) => (
-                <ReactChip key={i} reacts={reacts({ reactKey: 'heart', rev: i + 1, at: Date.now() })} viewer="bob" sender="bob" onUnplayedSeen={onUnplayedSeen} />
+                <ReactChip key={i} reacts={reacts({ reactKey: 'heart', rev: i + 1, at: Date.now() })} viewer="bob" onUnplayedSeen={onUnplayedSeen} />
               ))}
             </ReactionRendererContext.Provider>
           </ReceiveBudgetContext.Provider>
@@ -710,7 +703,7 @@ describe('rest after a received play follows the load when it ends (18)', () => 
     const chip = (x: ChatViewReacts) => (
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={renderer}>
-          <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
+          <ReactChip reacts={x} viewer="bob" onUnplayedSeen={() => undefined} />
         </ReactionRendererContext.Provider>
       </ReceiveBudgetContext.Provider>
     );
@@ -764,7 +757,7 @@ describe('the count bumps when it grows', () => {
     const chip = (x: ChatViewReacts) => (
       <ReceiveBudgetContext.Provider value={budget}>
         <ReactionRendererContext.Provider value={renderer}>
-          <ReactChip reacts={x} viewer="bob" sender="bob" onUnplayedSeen={() => undefined} />
+          <ReactChip reacts={x} viewer="bob" onUnplayedSeen={() => undefined} />
         </ReactionRendererContext.Provider>
       </ReceiveBudgetContext.Provider>
     );
@@ -837,7 +830,7 @@ describe('a received long press puts the message in the spotlight', () => {
     const onSpotlight = vi.fn();
     const chip = (r: ChatViewReacts, flash: { reactKey: string; size: 'small' | 'big'; nonce: number } | null = null) => (
       <ReactionRendererContext.Provider value={new FakeRenderer()}>
-        <ReactChip reacts={r} viewer="bob" sender="bob" flash={flash} onUnplayedSeen={() => undefined} onSpotlight={onSpotlight} />
+        <ReactChip reacts={r} viewer="bob" flash={flash} onUnplayedSeen={() => undefined} onSpotlight={onSpotlight} />
       </ReactionRendererContext.Provider>
     );
     const view = renderWithReactions(chip(reacts({ reactKey: 'heart', rev: 7 })));
@@ -889,7 +882,8 @@ function laneWith(saved: { serverId: number; rev: number; effect?: 'big' }[], ma
 }
 
 describe('receiver in the browser thread', () => {
-  it('my message\'s unplayed tap is marked played through the lane; another\'s message does not', () => {
+  // Which taps animate on whose message is the store's call (foldLogRows): a tap it reported as added plays on any pill.
+  it('an unplayed tap the chat process reported is marked played through the lane, on my message and on another\'s', () => {
     const message = (seq: number, sender: string): ChatViewMessage => ({
       key: `s-${seq}`, convId: 2, seq, sender, body: 'hi', ts: 1_700_000_000_000, state: 'sent', attachment: null,
       reacts: reacts(undefined), reactionRev: 6,
@@ -905,8 +899,7 @@ describe('receiver in the browser thread', () => {
       </ReactionRendererContext.Provider>,
     );
     showPill(1);
-    expect(markPlayed).toHaveBeenCalledTimes(1);
-    expect(markPlayed).toHaveBeenCalledWith(2, 1, 6);
+    expect(markPlayed.mock.calls).toEqual([[2, 1, 6], [2, 2, 6]]);
     expect(act).not.toHaveBeenCalled();
   });
 });
@@ -924,7 +917,7 @@ describe('my own tap on an emoji the pill does not show', () => {
     });
     const chip = (r: ChatViewReacts, flash: { reactKey: string; size: 'small' | 'big'; nonce: number } | null) => (
       <ReactionRendererContext.Provider value={renderer}>
-        <ReactChip reacts={r} viewer="bob" sender="bob" flash={flash} onUnplayedSeen={() => undefined} />
+        <ReactChip reacts={r} viewer="bob" flash={flash} onUnplayedSeen={() => undefined} />
       </ReactionRendererContext.Provider>
     );
     // I tapped 'wow', 4th on the pill: it plays above the pill.

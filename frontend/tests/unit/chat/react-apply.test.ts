@@ -7,6 +7,8 @@ import { reactViewRows } from '../../../src/shared/domain/react-state';
 
 const at = (s: number) => new Date(Date.UTC(2026, 11, 3, 9, 0, s)).toISOString();
 const add = (seq: number, user: string, key = 'heart', msg = 7): LogRow => ({ seq, msg, user, key, op: 'add', amount: 1, at: at(seq) });
+/** My add from this device: the server names its clientReactId only to the device that sent it. */
+const here = (row: LogRow): LogRow => ({ ...row, clientReactId: `r${row.seq}` });
 const clear = (seq: number, user: string, amount: number, key = 'heart', msg = 7): LogRow => ({ seq, msg, user, key, op: 'clear', amount, at: at(seq) });
 const total = (rows: MsgReactRows, key = 'heart') => rows.find((r) => r.userId === '' && r.reactKey === key)?.count ?? 0;
 const named = (rows: MsgReactRows) => rows.filter((r) => r.userId !== '').map((r) => [r.userId, r.reactKey, r.count]);
@@ -19,11 +21,17 @@ describe('foldLogRows', () => {
     expect(out.up).toEqual(['heart']);
   });
 
-  it('an add by me is the aggregate and my own row, and does not play (my tap draws itself)', () => {
-    const out = foldLogRows([], 0, [add(1, 'bob'), add(2, 'bob')], 'bob');
+  it('an add by me from this device is the aggregate and my own row, and does not play (my tap drew itself)', () => {
+    const out = foldLogRows([], 0, [here(add(1, 'bob')), here(add(2, 'bob'))], 'bob');
     expect(total(out.rows)).toBe(2);
     expect(named(out.rows)).toEqual([['bob', 'heart', 2]]);
     expect(out.up).toEqual([]);
+  });
+
+  it('an add by me from my other device plays here (no clientReactId: another device sent it)', () => {
+    const out = foldLogRows([], 0, [add(1, 'bob', 'wow'), here(add(2, 'bob', 'haha'))], 'bob');
+    expect(named(out.rows)).toEqual([['bob', 'haha', 1], ['bob', 'wow', 1]]);
+    expect(out.up).toEqual(['wow']);
   });
 
   it('another member gets a who row with reacted_at = the row\'s time (the last add)', () => {
@@ -96,8 +104,16 @@ describe('foldLogRows', () => {
     expect(out.mismatches).toBe(1);
   });
 
-  it('only the emojis that others raised are up; a clear and my own add are not', () => {
-    const out = foldLogRows([], 0, [add(1, 'carol', 'heart'), add(2, 'bob', 'haha'), add(3, 'carol', 'wow'), clear(4, 'carol', 1, 'wow')], 'bob');
+  it('someone else\'s message (author given): the author\'s own taps and mine from my other device play; other members\' do not', () => {
+    // bob reads; alice wrote the message.
+    const rows = [add(1, 'carol', 'heart'), add(2, 'alice', 'wow'), add(3, 'bob', 'haha'), here(add(4, 'bob', 'sad'))];
+    expect(foldLogRows([], 0, rows, 'bob', 'alice').up).toEqual(['haha', 'wow']);
+    // My own message: every tap made elsewhere, as before.
+    expect(foldLogRows([], 0, rows, 'bob', 'bob').up).toEqual(['haha', 'heart', 'wow']);
+  });
+
+  it('only the emojis raised on another device are up; a clear and my add from this device are not', () => {
+    const out = foldLogRows([], 0, [add(1, 'carol', 'heart'), here(add(2, 'bob', 'haha')), add(3, 'carol', 'wow'), clear(4, 'carol', 1, 'wow')], 'bob');
     expect(out.up).toEqual(['heart']);
   });
 });

@@ -58,7 +58,7 @@ function mount(r: ChatViewReacts, props: { flash?: ReactFlash | null; renderer?:
   const onEffectPlay = vi.fn();
   const chip = (flash: ReactFlash | null | undefined) => (
     <ReactionRendererContext.Provider value={renderer}>
-      <ReactChip reacts={r} viewer="bob" sender="bob" flash={flash ?? null} onUnplayedSeen={() => undefined} onEffectPlay={onEffectPlay} />
+      <ReactChip reacts={r} viewer="bob" flash={flash ?? null} onUnplayedSeen={() => undefined} onEffectPlay={onEffectPlay} />
     </ReactionRendererContext.Provider>
   );
   const view = renderWithReactions(chip(props.flash));

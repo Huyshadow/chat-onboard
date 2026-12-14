@@ -383,18 +383,25 @@ describe.each([
     expect(await h.store.dueReactChats(1_800_000_000_000, 10)).toEqual([{ conv: 1, lastReactSyncAt: 1_700_000_000_000 }]);
   });
 
-  it('returns added emojis only when asked to play: a count others raised, nothing for a clear (marked cleared), my own tap or a seq already played', async () => {
+  it('returns added emojis only when asked to play and only what the pill animates; nothing for a clear (marked cleared), a tap of this device or a seq already played', async () => {
     const h = await setup();
-    await h.append(1, [other(42)], 42);
+    await h.append(1, [mineMsg(42), other(43)], 43);
     // Not asked to play (the first pull of a chat): nothing animates.
     expect(await h.store.applyReactLog(1, [add(1, 'tom', '👍')], 1)).toEqual([{ conv: 1, serverId: 42, rev: 1, added: [] }]);
+    // My message: any member's tap plays.
     expect(await h.store.applyReactLog(1, [add(2, 'tom', '👍')], 2, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 2, added: ['👍'] }]);
     expect(await h.store.applyReactLog(1, [add(3, 'tom', '😂')], 3, { play: true })).toMatchObject([{ added: ['😂'] }]);
     expect(await h.store.applyReactLog(1, [clear(4, 'tom', 2, '👍')], 4, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 4, added: [], cleared: true }]);
-    // My own tap draws itself: it never plays from the log.
-    expect(await h.store.applyReactLog(1, [add(5, 'bob', '👍')], 5, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 5, added: [] }]);
+    // A tap of this device (the server names its clientReactId only to this device) drew itself: it never plays from the log.
+    expect(await h.store.applyReactLog(1, [{ ...add(5, 'bob', '👍'), clientReactId: 'd1-5' }], 5, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 5, added: [] }]);
+    // My tap from my other device plays here.
+    expect(await h.store.applyReactLog(1, [add(6, 'bob', '😮')], 6, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 6, added: ['😮'] }]);
     await h.store.markReactionPlayed(1, 42, 9);
     expect(await h.store.applyReactLog(1, [add(8, 'tom', '👍')], 8, { play: true })).toEqual([{ conv: 1, serverId: 42, rev: 8, added: [] }]);
+    // alice's message: another member's tap does not animate here; alice's own tap on it does, and so does mine from another device.
+    expect(await h.store.applyReactLog(1, [add(10, 'tom', '👍', 43)], 10, { play: true })).toEqual([{ conv: 1, serverId: 43, rev: 10, added: [] }]);
+    expect(await h.store.applyReactLog(1, [add(11, 'alice', '👍', 43)], 11, { play: true })).toEqual([{ conv: 1, serverId: 43, rev: 11, added: ['👍'] }]);
+    expect(await h.store.applyReactLog(1, [add(12, 'bob', '😂', 43)], 12, { play: true })).toEqual([{ conv: 1, serverId: 43, rev: 12, added: ['😂'] }]);
   });
 
   it('markReactStale marks only the messages the device holds; marking twice is one mark; applyReactLog clears react_stale of what it applies', async () => {
@@ -445,7 +452,8 @@ describe.each([
   it('rows for an unknown message never animate and are not reported as applied', async () => {
     const h = await setup();
     await h.append(1, [other(42)], 42);
-    const applied = await h.store.applyReactLog(1, [add(5, 'tom', 'heart', 777), add(6, 'tom', 'heart', 42)], 6, { play: true });
+    // alice wrote message 42: her own tap on it animates.
+    const applied = await h.store.applyReactLog(1, [add(5, 'tom', 'heart', 777), add(6, 'alice', 'heart', 42)], 6, { play: true });
     expect(applied).toEqual([{ conv: 1, serverId: 42, rev: 6, added: ['heart'] }]);
   });
 
