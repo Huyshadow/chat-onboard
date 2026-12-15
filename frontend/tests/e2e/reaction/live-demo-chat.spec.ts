@@ -1,6 +1,6 @@
 import { chromium, expect, test, type Browser, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { startWebServer } from '../../../scripts/web/server';
-import { signInWeb, webOptions } from '../../helpers/web-accounts';
+import { observedPageUrl, signInWeb, webOptions } from '../../helpers/web-accounts';
 import { launchApp, signInDesktop } from '../helpers';
 import { SEEDED_REACTS } from '../../../src/shared/domain/chat-domain';
 import { webClientDir } from './okr-b';
@@ -149,7 +149,7 @@ test.describe('demo: a direct chat between the desktop app and the browser', () 
     const context = await browser.newContext({ viewport: null });
     await context.addInitScript(BOTH_ACTIVE);
     const web = await context.newPage();
-    await web.goto(bridge.url);
+    await web.goto(observedPageUrl(bridge.url));
 
     const page: Record<Who, Page> = { minh: pc, lan: web };
     const tag: Record<Who, string> = { minh: `PC · ${names.minh}`, lan: `Browser · ${names.lan}` };
