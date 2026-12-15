@@ -484,8 +484,8 @@
 /* A tap in flight is not dimmed (Zalo, Telegram): it is best effort, and dimming blinked the pill on every tap. */
 /* The react button sits just outside the bubble's bottom corner (the far side from the status column on mine), seen
    while the message is hovered or focused, or its menu is open; a touch screen has no hover, so it always shows. The
-   picker itself is not positioned: the bar hangs off the bubble, from its left edge for theirs, its right edge for mine,
-   so it stays on screen. */
+   picker itself is not positioned: the bar hangs off the bubble, just above the react button (Zalo PC), and FramePicker
+   nudges it (--rx-nudge) when it would leave the thread. */
 .chat-frame-picker { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .chat-frame-picker { transition: opacity 120ms ease; }
@@ -530,27 +530,28 @@
   stroke-linejoin: round;
 }
 
-/* The bar, drawn like Telegram's reaction strip: a solid 40 px pill (radius 20) just above the bubble, on its corner side, so it never
-   covers the text it reacts to. Reacts sit 32 px apart and draw at 26 px; the hovered one grows to 32 px around its own centre, so its
+/* The bar, drawn like Telegram's reaction strip: a solid 40 px pill (radius 20) just above the react button (Zalo PC), lined up with
+   the button's outer edge, so the pointer that opened it is already next to it. Reacts sit 32 px apart and draw at 26 px; the hovered one grows to 32 px around its own centre, so its
    neighbours never move and no circle shows behind it. A small "thought bubble" tail points down at the message. Opening, the pill
    unrolls from its corner and each react pops in as the edge reaches it. My own react keeps a tinted circle. */
 .chat-frame-menu {
-  position: absolute; bottom: calc(100% - 4px); left: 0; z-index: 5; display: flex; align-items: center; gap: 0;
+  position: absolute; bottom: 30px; right: calc(-12px - var(--rx-nudge, 0px)); z-index: 5; display: flex; align-items: center; gap: 0;
   height: 40px; padding: 0 7px; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box;
   background: var(--rx-card); border: 0; border-radius: 20px; box-shadow: var(--rx-strip-shadow);
-  color: var(--rx-ink); transform-origin: 0 100%;
-  --rx-tail-x: 22px;
+  color: var(--rx-ink); transform-origin: 100% 100%;
+  /* The tail's 10 px circle sits over the button's centre, 15 px in from the bar's edge. */
+  --rx-tail-x: calc(10px + var(--rx-nudge, 0px));
 }
-.chat-message[data-mine='true'] .chat-frame-menu { left: auto; right: 0; transform-origin: 100% 100%; }
-/* The tail: a 10 px and a 5 px circle under the pill, toward the bubble. */
+.chat-message[data-mine='true'] .chat-frame-menu { right: auto; left: calc(-12px - var(--rx-nudge, 0px)); transform-origin: 0 100%; }
+/* The tail: a 10 px and a 5 px circle under the pill, down to the react button. */
 .chat-frame-menu:not([data-wide])::before,
 .chat-frame-menu:not([data-wide])::after {
   content: ''; position: absolute; border-radius: 50%; background: var(--rx-card); box-shadow: var(--rx-strip-shadow); pointer-events: none;
 }
-.chat-frame-menu:not([data-wide])::before { width: 10px; height: 10px; bottom: -7px; left: var(--rx-tail-x); }
-.chat-frame-menu:not([data-wide])::after { width: 5px; height: 5px; bottom: -14px; left: calc(var(--rx-tail-x) - 4px); }
-.chat-message[data-mine='true'] .chat-frame-menu:not([data-wide])::before { left: auto; right: var(--rx-tail-x); }
-.chat-message[data-mine='true'] .chat-frame-menu:not([data-wide])::after { left: auto; right: calc(var(--rx-tail-x) - 4px); }
+.chat-frame-menu:not([data-wide])::before { width: 10px; height: 10px; bottom: -7px; right: var(--rx-tail-x); }
+.chat-frame-menu:not([data-wide])::after { width: 5px; height: 5px; bottom: -14px; right: calc(var(--rx-tail-x) + 2px); }
+.chat-message[data-mine='true'] .chat-frame-menu:not([data-wide])::before { right: auto; left: var(--rx-tail-x); }
+.chat-message[data-mine='true'] .chat-frame-menu:not([data-wide])::after { right: auto; left: calc(var(--rx-tail-x) + 2px); }
 /* Open: the pill grows out of its corner (scale 0.5 x 0.8 -> 1, 200 ms easeOutCirc) and fades in. Transform and opacity only, so the
    compositor runs it without the main thread. */
 @keyframes chat-frame-unroll {
@@ -647,7 +648,7 @@
   width: min(304px, calc(100vw - 32px)); height: auto; padding: 0 8px; overflow: hidden; border-radius: 10px;
   background: var(--rx-card); box-shadow: var(--rx-shadow);
   /* The panel opens upward where the bar was, so the pointer is already on it; FramePicker flips it below (data-flip) on the first messages. */
-  bottom: calc(100% - 4px); transform-origin: 0 100%;
+  transform-origin: 100% 100%;
 }
 /* Telegram's expand: the panel grows out of where the bar was (300 ms easeOutCirc), then the tiles pop in on a diagonal wave, right
    before left and top before bottom (126 ms each). Transform and opacity only, so the compositor runs it. */
@@ -662,10 +663,10 @@
     animation-delay: calc(40ms + (var(--row, 0) * 2 + 7 - var(--col, 0)) * 12ms);
   }
 }
-.chat-message[data-mine='true'] .chat-frame-menu[data-wide] { transform-origin: 100% 100%; }
+.chat-message[data-mine='true'] .chat-frame-menu[data-wide] { transform-origin: 0 100%; }
 /* Not enough room above (the first messages, under the thread header): the panel opens downward from the bubble instead. */
-.chat-frame-menu[data-wide][data-flip] { bottom: auto; top: calc(100% + 22px); transform-origin: 0 0; }
-.chat-message[data-mine='true'] .chat-frame-menu[data-wide][data-flip] { transform-origin: 100% 0; }
+.chat-frame-menu[data-wide][data-flip] { bottom: auto; top: calc(100% + 22px); transform-origin: 100% 0; }
+.chat-message[data-mine='true'] .chat-frame-menu[data-wide][data-flip] { transform-origin: 0 0; }
 .chat-frame-menu[data-wide] > .chat-frame-head,
 .chat-frame-menu[data-wide] > .chat-react-hint { display: flex; }
 .chat-frame-head { grid-column: 1 / -1; justify-self: stretch; align-items: center; justify-content: space-between; min-height: 30px; padding: 6px 0 0 6px; }
