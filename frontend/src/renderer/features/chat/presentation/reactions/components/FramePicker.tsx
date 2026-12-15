@@ -36,8 +36,9 @@ function useFrameReacts(): { list: readonly FrameReact[]; byId: ReadonlyMap<stri
   const stored = useContext(FrameCatalogue);
   return useMemo(() => {
     // "All" is the builtins (spec §6.5); my own custom reacts get their own tab, someone else's are drawn, never offered.
+    // A builtin's name is the server's (`chat reacts load`), so a react added there needs no app change.
     const builtins = stored?.filter((r) => r.ownerId === null && !r.deleted) ?? [];
-    const list = builtins.length ? builtins.map((r) => ({ id: r.id, key: r.key, label: seededLabel.get(r.key) ?? labelOf(r.key) })) : FRAME_REACTS;
+    const list = builtins.length ? builtins.map((r) => ({ id: r.id, key: r.key, label: r.name || seededLabel.get(r.key) || labelOf(r.key) })) : FRAME_REACTS;
     return { list, byId: new Map(list.map((r) => [r.id, r])) };
   }, [stored]);
 }
