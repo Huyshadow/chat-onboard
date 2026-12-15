@@ -1,51 +1,65 @@
-# Reactions calm down under CPU pressure
+# Power ladder: page jank signal and hover clips off
 
-Date: 2026-12-15 · Branch: `feat/react-cpu-calm` (from origin/main 2132a133) · Size: small change
+Date: 2026-12-15 · Branch: `feat/react-cpu-calm` (from origin/main 2132a133) · Size: small change (1 PR)
 
 ## Why
 
-ThorVG draws every reaction frame on the CPU. When the CPU is under pressure, the plays stutter and add to the load.
-Rather than finding another way to draw them, draw less: the decorative loops stop, and only what the user does on
-purpose still animates.
+ThorVG draws every reaction frame on the CPU. When the CPU is short, plays stutter and add to the load. Two gaps in the
+power ladder (#325):
+
+1. It only sees **machine** CPU pressure (`PressureObserver` reads the real CPU). A page that is slow for any other reason,
+   including DevTools CPU throttling (4x, 20x), never lowers the level.
+2. Below full it cuts how many plays run, but the decorative picker hover clips keep playing.
 
 ## What changes
 
-While the **CPU signals** say the CPU is under pressure, the page is in **calm** mode:
+### 1. New signal: `jank` (measured in the page)
 
-| Play | Calm mode |
-|---|---|
-| Picker hover clip (`hover.json`: hover in the bar/panel, the panel's open intro) | not played: the still icon; a hover play already running is stopped at once |
-| My own tap / long press (`tap`, `big`) | plays once, as today |
-| Received taps | unchanged: whatever the power ladder's level allows today |
+- `PerformanceObserver({ type: 'long-animation-frame', buffered: false })`; each entry adds its `blockingDuration`.
+- Every 5 s window: `blocked % = sum(blockingDuration) / window`.
+- `blocked % ≥ REACTION_POWER_JANK_SERIOUS_PCT` (default 30) → `serious` → **reduced**;
+  `≥ REACTION_POWER_JANK_CRITICAL_PCT` (default 60) → `critical` → **minimal**; below → `nominal`.
+- Same hold as the CPU pressure: a worse state counts after `REACTION_POWER_CPU_HOLD_MS` (10 s); a better one at once
+  (the level still climbs one step per `REACTION_POWER_UP_MS`).
+- New optional field `jank` in `PowerSignals` (page-only, like `cpu`); shown in `data-reaction-power-why` and `anim.power`.
+- No observer support → no `jank` field; nothing else changes.
 
-- CPU signals = page `PressureObserver('cpu')` (`serious`/`critical`) and the OS `speedLimit` (< 100). Heat, battery,
-  memory, Low Power Mode and OOM do not turn calm mode on (they keep the ladder's behaviour as today).
-- Timing as the ladder: a worse CPU state counts after `REACTION_POWER_CPU_HOLD_MS` (10 s); calm ends after
-  `REACTION_POWER_UP_MS` (60 s) of fine CPU signals.
-- Only with `REACTION_POWER_LADDER=1` and the new `REACTION_POWER_CALM=0|1` (default 1). Off = exactly today.
-- `<html data-reaction-calm="1|0">` and an `anim.calm { on }` observe event, for the e2e and Grafana.
+### 2. New level limit: `hover`
+
+| Level | Picker hover clip (`hover.json`: bar/panel hover, panel open intro) | My tap / long press | Received taps |
+|---|---|---|---|
+| full | plays | plays | as today |
+| reduced | **still icon** | plays once, as today | as today |
+| minimal | **still icon** | plays once, as today | as today (stills) |
+
+- `PowerLimits.hover: boolean` (full true, reduced/minimal false), passed to the renderer through `RenderLimits`.
+- When a level with `hover: false` starts, hover plays already running stop at once.
+- Note: on battery alone the default level is reduced (`REACTION_POWER_ON_BATTERY=reduced`), so hover is off on battery;
+  `=full` keeps it.
+
+Everything stays behind `REACTION_POWER_LADDER=1` (default 0). Off = exactly today.
 
 ## Approaches
 
 | | Approach | Verdict |
 |---|---|---|
-| A | Compositor sprite sheets baked on the device, used while the CPU is under pressure | Dropped: 7 tasks (bake worker, store, renderer, switch), and a truly frozen CPU stops the compositor too |
-| B | Cut how many plays run (the ladder's levels, already on main) | Kept as is, but it does not stop the decorative loops |
-| **C** | **Calm mode: no hover clips while the CPU is under pressure, my own taps still play once** | **Picked**: one decorator, the still icon path already exists |
+| A | Compositor sprite sheets baked on the device under CPU pressure | Dropped: 7 tasks, and a truly frozen CPU stops the compositor too |
+| B | A separate "calm" mode from CPU signals only, beside the ladder | Dropped: user wants it inside the ladder |
+| **C** | **Inside the ladder: a measured `jank` signal + a `hover` limit per level** | **Picked** |
 
 ## How (for the builder)
 
-- `page-power.ts`: a second `createPowerLadder` fed `targetLevel(cpuSignals(signals), c)`; calm = that ladder below full.
-  The interval keeps checking while either ladder is below its target.
-- `cpuSignals(s)` in `core/power-ladder.ts`: only `cpu` and `speedLimit`.
-- A renderer decorator in `page-wiring.ts`'s chain (`withCalm`): calm → `play()` of `hover.json` returns `null`; on calm
-  turning on, it stops the hover handles it holds. Everything else passes through. `setPageCalm(factory, on)` next to
-  `setPagePowerLimits`.
-- Tests: unit (`cpuSignals`; calm on after the hold, off after the climb; heat alone never calm); component (decorator
-  refuses hover, passes tap/big, stops running hover on calm); live desktop e2e: CDP
-  `Emulation.setPressureStateOverride { source: 'cpu', state: 'critical' }` → `data-reaction-calm="1"` → hovering the bar
-  plays nothing, my tap plays once; `nominal` → back after `UP_MS`.
+- `src/shared/power-signals.ts`: `jank: z.enum(PRESSURE_STATES).optional()`.
+- `src/shared/reaction-config.ts`: `REACTION_POWER_JANK_SERIOUS_PCT` / `_CRITICAL_PCT` (`0..100`, defaults 30 / 60).
+- `core/power-ladder.ts`: `targetLevel` maps `jank` like `cpu`; `powerLimits` adds `hover`.
+- `page-power.ts`: a jank meter (window 5 s, `PerformanceObserver` injected as a dep like `PressureObserver`), with the
+  same hold logic as `cpu` (share it, do not copy it).
+- Renderer side: `RenderLimits.hover`; a decorator in `page-wiring.ts`'s chain refuses `hover.json` plays (`null` → still)
+  and stops the running ones when `limit({ hover: false })` arrives.
+- Tests: unit (jank % → state; hold; `targetLevel` with jank; `powerLimits.hover`); component (decorator refuses hover,
+  passes tap/big, stops running hover); live desktop e2e: CDP `Emulation.setCPUThrottlingRate { rate: 20 }` →
+  `data-reaction-power` leaves `full` → hovering the bar plays nothing, my tap plays; rate 1 → back to full after the climb.
 
 ## Left to the builder
 
-Module names; whether `withCalm` sits under or over `withInteractStop`.
+Module names; where the decorator sits in the chain; exact e2e waits.
