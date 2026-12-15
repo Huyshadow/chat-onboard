@@ -138,10 +138,10 @@ A `ReactionRenderer` made in `pageRenderer()` only when the ladder is on, wrappi
   to the bake queue; until it is baked the play uses ThorVG. A dpr change (window moved to another display) simply misses
   and gets baked later *(my call)*.
 - Only when `REACTION_POWER_LADDER=1` **and** `REACTION_POWER_SPRITES=1`: with either off, nothing is baked or stored.
-- When: after a pack is saved and once at page start for parts without sheets; one clip at a time; only while the level is
+- When: a play that finds no sheet queues its clip and size (any level); the queue bakes one clip at a time, only while the level is
   **full**, the page is visible, and in idle time (`requestIdleCallback`). A drop below full stops the queue after the
   current clip. Never blocks a play.
-- Eviction: a sheet whose part is no longer stored is deleted on the next start.
+- Eviction: the store keeps the newest 200 sheets; a key includes the clip's `src`, so a new part revision bakes a new sheet and the old one ages out.
 
 ### 5.5 Driving CPU pressure in tests
 
