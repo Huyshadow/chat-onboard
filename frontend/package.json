@@ -62,7 +62,7 @@
     "bench:bytes": "node scripts/bench/bytes.mjs",
     "assets:lottie": "node scripts/import-reaction-assets.mjs --format lottie && rm -rf .vite out .run/web-chat",
     "test:live:clear": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-clear.spec.ts",
-    "demo:chat": "pnpm assets:lottie && bash scripts/test-live.sh up && bash scripts/test-live.sh ui tests/e2e/reaction/live-demo-chat.spec.ts",
+    "demo:chat": "bash scripts/demo-chat.sh",
     "test:live:power": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-power.spec.ts"
   },
   "pnpm": {
