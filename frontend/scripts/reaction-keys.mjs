@@ -1,5 +1,5 @@
-// The 32 seeded reacts, shared by the import script and its test. Order = seed order: the react_id of the n-th key is
-// 00000000-0000-7000-8000-<n, 12 digits> (migrations 001, 007 and 009), and the manifest keeps those ids.
+// The 33 seeded reacts, shared by the import script and its test. Order = seed order: the react_id of the n-th key is
+// 00000000-0000-7000-8000-<n, 12 digits> (migrations 001, 007 and 009; lol has no migration, `chat reacts load` adds its row), and the manifest keeps those ids.
 
 /** Seeded react key → Telegram reaction folder (Telegram has no 😆 or 😮; these are the closest). */
 export const MAPPING = {
@@ -35,6 +35,7 @@ export const MAPPING = {
   cool: '68_Smiling_Face_with_Sunglasses',
   alien: '69_Alien_Monster',
   shrug: '70_Shrugging_Man',
+  lol: '90_LOL',
 };
 export const JSONS = ['hover.json', 'center.json', 'around.json', 'effect.json', 'activate.json'];
 
@@ -49,6 +50,7 @@ export const DISPLAY_NAMES = {
   scream: 'Scream', party: 'Party', vomit: 'Vomit', poo: 'Poo', pray: 'Pray', ok: 'OK', peace: 'Peace', clown: 'Clown',
   yawn: 'Yawn', woozy: 'Woozy', loveeyes: 'Love eyes', whale: 'Whale', heartfire: 'Heart on fire', moon: 'Moon',
   kiss: 'Kiss', pill: 'Pill', seenoevil: 'See no evil', cool: 'Cool', alien: 'Alien', shrug: 'Shrug',
+  lol: 'LOL',
 };
 
 /** The seeded react_id of a key (its 1-based place in MAPPING). */

@@ -15,7 +15,7 @@ describe('import-reaction-assets script', () => {
   beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), 'reaction-assets-')); });
   afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-  /** A Telegram-like source tree holding 2 of the 32 seeded reacts; like has no effect.json. */
+  /** A Telegram-like source tree holding 2 of the 33 seeded reacts; like has no effect.json. */
   async function source(): Promise<string> {
     const src = path.join(root, 'src');
     const like = { dir: '02_Thumbs_Up', jsons: ['hover', 'center', 'activate'] };
@@ -51,7 +51,7 @@ describe('import-reaction-assets script', () => {
     expect((await readdir(dest)).filter((n) => !n.startsWith('.') && n !== 'bundled.json').sort()).toEqual(['heart', 'like']);
   });
 
-  /** A source with all 32 keys: idle.webp (a real WebP signature) and five Lottie files each, every file different. */
+  /** A source with all 33 keys: idle.webp (a real WebP signature) and five Lottie files each, every file different. */
   async function fullSource(): Promise<string> {
     const src = path.join(root, 'full');
     for (const [key, dir] of Object.entries(MAPPING)) {
@@ -86,12 +86,12 @@ describe('import-reaction-assets script', () => {
     type Entry = { id: string; key: string; version: number; display_name: string; parts: Record<string, { file: string; sha256: string; bytes: number }> };
     const read = async (file: string) => (JSON.parse(await readFile(file, 'utf8')) as { reacts: Entry[] }).reacts;
 
-    it('writes the loader manifest: 32 seeded ids, version 1, parts that match the files beside it', async () => {
+    it('writes the loader manifest: 33 seeded ids, version 1, parts that match the files beside it', async () => {
       const out = path.join(root, 'react-manifest', 'manifest.json');
       const result = run('--src', await fullSource(), '--manifest', out);
       expect(result.status).toBe(0);
       const reacts = await read(out);
-      expect(reacts).toHaveLength(32);
+      expect(reacts).toHaveLength(33);
       expect(reacts.map((r) => r.key)).toEqual(Object.keys(MAPPING));
       for (const r of reacts) {
         expect(r.id).toBe(seedId(r.key));
@@ -109,7 +109,7 @@ describe('import-reaction-assets script', () => {
       expect(reacts.find((r) => r.key === 'mindblown')).toMatchObject({ id: '00000000-0000-7000-8000-000000000012', display_name: 'Mind blown' });
       // One summary line, not one per key.
       expect(result.stdout.trim().split('\n')).toHaveLength(1);
-      expect(result.stdout).toContain('keys=32');
+      expect(result.stdout).toContain('keys=33');
     });
 
     it('a second run with unchanged files keeps every version; one changed part bumps only that react', async () => {
