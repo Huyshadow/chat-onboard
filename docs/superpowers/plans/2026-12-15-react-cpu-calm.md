@@ -4,7 +4,7 @@
 
 **Goal:** The power ladder also drops when the page itself is janky (so DevTools CPU throttling trips it), and below full the picker hover clips stay still while my own taps still play once.
 
-**Architecture:** `page-power.ts` gets a jank meter (long animation frames, blocked % per 5 s window) that feeds a new `jank` signal through the same hold as `cpu`. `powerLimits()` gains `hover`; a renderer decorator in the page chain refuses `hover.json` plays and stops running ones when hover turns off.
+**Architecture:** `page-power.ts` gets a jank meter (long animation frames, time in long frames per 5 s window) that feeds a new `jank` signal through the same hold as `cpu`. `powerLimits()` gains `hover`; a renderer decorator in the page chain refuses `hover.json` plays and stops running ones when hover turns off.
 
 **Tech Stack:** TypeScript, Vitest (+ jsdom), Playwright on Electron, CDP.
 
@@ -45,19 +45,19 @@ Paths are relative to `frontend/`; `lib/` = `src/renderer/lib/reaction-anim/`. O
   - config `powerJankSeriousPct: number` / `powerJankCriticalPct: number`
   - `export const JANK_WINDOW_MS = 5_000` (page-power.ts)
   - `export function jankState(blockedMs: number, windowMs: number, c: { powerJankSeriousPct: number; powerJankCriticalPct: number }): PressureState`
-  - `PagePowerDeps.PerformanceObserver?: new (cb: (list: { getEntries(): { blockingDuration?: number }[] }) => void) => { observe(o: { type: 'long-animation-frame'; buffered?: boolean }): void; disconnect(): void }`
+  - `PagePowerDeps.PerformanceObserver?: new (cb: (list: { getEntries(): { duration: number }[] }) => void) => { observe(o: { type: 'long-animation-frame'; buffered?: boolean }): void; disconnect(): void }`
 
 - [ ] **Step 1: Write failing tests**
   - power-ladder.test.ts: `targetLevel({ jank: 'serious' }, t)` → `'reduced'`; `{ jank: 'critical' }` → `'minimal'`; `{ jank: 'nominal' }` → `'full'`.
   - page-power.test.tsx (fake timers, fake PerformanceObserver that lets the test push entries):
     - `jankState`: `(1500, 5000, {30,60})` → `'serious'`; `(3000, 5000, …)` → `'critical'`; `(1499, 5000, …)` → `'nominal'`.
-    - `jank held 10 s drops to reduced`: push 2 000 ms of `blockingDuration` every 5 s window → level `full` at 9 s, `reduced` after 10 s; `anim.power` signals include `jank: 'serious'`.
-    - `a single long block shorter than the hold never drops the level`: one 3 000 ms entry, then nothing → level stays `full` through 30 s.
+    - `jank held 10 s drops to reduced`: push long frames totalling 2 000 ms of `duration` every 5 s window → level `full` at 9 s, `reduced` after 10 s; `anim.power` signals include `jank: 'serious'`.
+    - `a single long block shorter than the hold never drops the level`: one 3 000 ms frame, then nothing → level stays `full` through 30 s.
     - `relief counts at once`: after `reduced`, a window with 0 ms → `jank: 'nominal'` at once (level then climbs per `powerUpMs`).
     - `no PerformanceObserver support: no jank field`: deps without it → no throw, signals never carry `jank`.
   - power-signals.test.ts / config test: `jank` accepts the four states; `REACTION_POWER_JANK_SERIOUS_PCT=40` → 40, `=101` → default 30 with a warn.
 - [ ] **Step 2: Run** `pnpm vitest run tests/web/power-ladder.test.ts tests/component/page-power.test.tsx tests/unit/power-signals.test.ts` — Expected: FAIL.
-- [ ] **Step 3: Implement.** In `page-power.ts`, lift the existing `cpu` hold (`seen`/`cpuWait`/`count`) into one local helper `held(onCount: (s: PressureState) => void)` returning `push(state)` and `dispose()`; use it for `cpu` and `jank`. The meter sums `blockingDuration` from the observer and, every `JANK_WINDOW_MS` (via `deps.setInterval`), pushes `jankState(sum, JANK_WINDOW_MS, c)` and resets the sum. `check()` merges `jank` into the signals like `cpu`. Stop disconnects the observer and clears the interval. `browserPower()` adds `PerformanceObserver` only when `PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')`.
+- [ ] **Step 3: Implement.** In `page-power.ts`, lift the existing `cpu` hold (`seen`/`cpuWait`/`count`) into one local helper `held(onCount: (s: PressureState) => void)` returning `push(state)` and `dispose()`; use it for `cpu` and `jank`. The meter sums each entry's `duration` from the observer and, every `JANK_WINDOW_MS` (via `deps.setInterval`), pushes `jankState(sum, JANK_WINDOW_MS, c)` and resets the sum. `check()` merges `jank` into the signals like `cpu`. Stop disconnects the observer and clears the interval. `browserPower()` adds `PerformanceObserver` only when `PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')`.
 - [ ] **Step 4: Run** the same command — Expected: PASS. Then `set -o pipefail; pnpm test 2>&1 | tail -5` — all pass.
 - [ ] **Step 5: Commit** `feat(reactions): power ladder reads page jank (long animation frames)`
 

@@ -15,8 +15,8 @@ power ladder (#325):
 
 ### 1. New signal: `jank` (measured in the page)
 
-- `PerformanceObserver({ type: 'long-animation-frame', buffered: false })`; each entry adds its `blockingDuration`.
-- Every 5 s window: `blocked % = sum(blockingDuration) / window`.
+- `PerformanceObserver({ type: 'long-animation-frame', buffered: false })`; each entry adds its whole `duration` (a frame over 50 ms; `blockingDuration` alone undercounts: checked 15 Dec, a 6 ms task at 20x throttle is a 69 ms frame but only 19 ms of `blockingDuration`).
+- Every 5 s window: `blocked % = sum(long frame duration) / window`.
 - `blocked % ≥ REACTION_POWER_JANK_SERIOUS_PCT` (default 30) → `serious` → **reduced**;
   `≥ REACTION_POWER_JANK_CRITICAL_PCT` (default 60) → `critical` → **minimal**; below → `nominal`.
 - Same hold as the CPU pressure: a worse state counts after `REACTION_POWER_CPU_HOLD_MS` (10 s); a better one at once
@@ -63,3 +63,12 @@ Everything stays behind `REACTION_POWER_LADDER=1` (default 0). Off = exactly tod
 ## Left to the builder
 
 Module names; where the decorator sits in the chain; exact e2e waits.
+
+## Checked 15 Dec (Electron 43.8.1)
+
+- `long-animation-frame` entries and `PressureObserver` exist in a secure page.
+- `Emulation.setCPUThrottlingRate { rate: 20 }` (= DevTools CPU throttle) slows the **main thread** (fixed work 6 ms → 69 ms)
+  but **not dedicated workers** (5 ms → 4 ms). So DevTools throttling does not slow ThorVG's drawing; it slows the page's own
+  work (React, play start, messages). The jank signal sees that, and only while the main thread has work to do (an idle
+  page under throttle shows no long frames).
+- Real worker starvation is still seen by `PressureObserver` (machine CPU) and the OS speed limit, not by jank.
