@@ -73,6 +73,10 @@ const INTRO_PER_FRAME = 3;
 const waveOrder = (i: number) => Math.floor(i / PANEL_COLUMNS) * 2 + PANEL_COLUMNS - 1 - (i % PANEL_COLUMNS);
 /** Room a react's name needs above the bar (thread.css: the label sits 34 px above its react). */
 const TIP_ROOM = 34;
+/** How far the bar's bottom sits above the bubble's bottom: over the react button and its tail (thread.css `.chat-frame-menu` bottom). */
+const BAR_LIFT = 30;
+/** The least space kept between the bar and the thread's side when it is nudged back in. */
+const NUDGE_GAP = 8;
 
 /**
  * Opens on a sent message. Each pick is one tap (+1 of that react for me) and shows at once; the picker stays open
@@ -288,24 +292,31 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
   // cross the next message, whose hover opens its own bar and closes this one). With less room above than the panel is tall, and more
   // below, it opens downward instead; the thread's scroll box clips it at the composer, so room below counts only up to there.
   // The bar's react names show above each react; on the top message the scroll box clips them there, so they show below (tipBelow).
+  // The bar and the panel hang over the react button and grow away from it; on a short bubble near the thread's edge they would leave
+  // the scroll box, so they slide back in (nudge) and the tail moves along to stay over the button.
   const menu = useRef<HTMLSpanElement>(null);
   const [flip, setFlip] = useState(false);
   const [tipBelow, setTipBelow] = useState(false);
+  const [nudge, setNudge] = useState(0);
   useLayoutEffect(() => {
     const panel = menu.current;
     const bubble = panel?.offsetParent;
-    if (!open || !panel || !(bubble instanceof HTMLElement)) { setFlip(false); setTipBelow(false); return; }
+    if (!open || !panel || !(bubble instanceof HTMLElement)) { setFlip(false); setTipBelow(false); setNudge(0); return; }
     let box: HTMLElement | null = panel.parentElement;
     while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
     if (!box) return;
     const room = box.getBoundingClientRect();
+    const at = bubble.getBoundingClientRect();
+    // Where the menu's far edge lands without a nudge (thread.css: 12 px past the bubble's corner on the button's side).
+    const mineSide = panel.closest('.chat-message')?.getAttribute('data-mine') === 'true';
+    const over = mineSide ? at.left - 12 + panel.offsetWidth - (room.right - NUDGE_GAP) : room.left + NUDGE_GAP - (at.right + 12 - panel.offsetWidth);
+    setNudge(Math.max(0, Math.round(over)));
     if (!wide) {
       setFlip(false);
-      setTipBelow(panel.getBoundingClientRect().top - room.top < TIP_ROOM);
+      setTipBelow(at.bottom - BAR_LIFT - panel.offsetHeight - room.top < TIP_ROOM);
       return;
     }
-    const at = bubble.getBoundingClientRect();
-    const above = at.top + 8 - room.top;
+    const above = at.bottom - BAR_LIFT - room.top;
     const below = room.bottom - (at.bottom + 22);
     setFlip(above < panel.offsetHeight && below > above);
   }, [open, wide]);
@@ -325,7 +336,8 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
       </button>
       {open && (
         <span ref={menu} role="menu" aria-label="Pick a reaction" className="chat-frame-menu" data-reaction-row="" data-flip={flip || undefined} data-tip-below={(!wide && tipBelow) || undefined} data-closing={launch !== null || undefined} data-custom-tab={custom ? tab : undefined}
-          data-wide={wide || undefined} data-manage={(wide && manage) || undefined}>
+          data-wide={wide || undefined} data-manage={(wide && manage) || undefined}
+          style={nudge ? ({ '--rx-nudge': `${nudge}px` } as CSSProperties) : undefined}>
           {wide && (
             <span className="chat-frame-head">
               <b>{tab === 'mine' ? 'MY REACTS' : 'REACTS'}</b>
