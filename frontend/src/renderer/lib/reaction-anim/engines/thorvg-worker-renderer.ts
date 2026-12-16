@@ -64,6 +64,8 @@ interface Play {
   /** Frees the cap slot and removes the canvas. */
   release(): void;
   resolve(result: PlayResult): void;
+  /** The worker drew the first frame. */
+  drawn(): void;
 }
 
 /** A play that was stopped: its slot is free, `done` waits for the worker's last frame count. */
@@ -178,6 +180,8 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
 
     let resolve!: (result: PlayResult) => void;
     const done = new Promise<PlayResult>((res) => { resolve = res; });
+    let drawn!: () => void;
+    const firstFrame = new Promise<void>((res) => { drawn = res; });
     const play: Play = {
       id, worker, size: r.size, group: r.group,
       release: () => {
@@ -185,12 +189,13 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
         canvas.remove();
       },
       resolve: (result) => resolve(result),
+      drawn: () => drawn(),
     };
     this.plays.set(id, play);
     const send = (type: 'pause' | 'resume') => {
       if (this.plays.get(id) === play) worker.postMessage({ type, id } satisfies WorkerRequest);
     };
-    return { stop: () => this.stopPlay(play), done, pause: () => send('pause'), resume: () => send('resume') };
+    return { stop: () => this.stopPlay(play), done, drawn: firstFrame, pause: () => send('pause'), resume: () => send('resume') };
   }
 
   /** Starts the fixed pool now (the slots a play would start lazily); the added slots still start only under load. */
@@ -315,6 +320,11 @@ export class ThorvgWorkerRenderer implements ReactionRenderer {
         const reply = parsed.data;
         // still: renderLottieStill's own worker; frame: cached-blit-shared's protocol, never asked by this renderer.
         if (reply.type === 'still' || reply.type === 'frame') return;
+        if (reply.type === 'drawn') {
+          const drawnPlay = this.plays.get(reply.id);
+          if (drawnPlay?.worker === started) drawnPlay.drawn();
+          return;
+        }
         const stopping = this.stopping.get(reply.id);
         if (stopping?.worker === started) {
           if (reply.type === 'ended') stopping.finish(reply.frames, reply.ms, measuresOf(reply));

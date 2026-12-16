@@ -154,6 +154,26 @@ describe('browser media bridge', () => {
     expect(upstream.seen.at(-1)!.headers.range).toBe('bytes=2-5');
   });
 
+  it('a JSON or SVG body (a react part) is compressed when the client takes it; an image or a range is not', async () => {
+    const { cookie } = await signIn();
+    const lottie = JSON.stringify({ v: '5.7.0', layers: Array.from({ length: 200 }, (_, i) => ({ ind: i, ty: 4, ks: {} })) });
+    const json = await upload(cookie, Buffer.from(lottie), 'application/json');
+    const br = await call(cookie, 'GET', `/${json}`, { headers: { 'accept-encoding': 'br' } });
+    expect(br.headers.get('content-encoding')).toBe('br');
+    expect(br.headers.get('content-length')).toBeNull();
+    expect(await br.text()).toBe(lottie);
+    const gzip = await call(cookie, 'GET', `/${await upload(cookie, Buffer.from('<svg/>'), 'image/svg+xml')}`, { headers: { 'accept-encoding': 'gzip' } });
+    expect(gzip.headers.get('content-encoding')).toBe('gzip');
+    expect(await gzip.text()).toBe('<svg/>');
+    const png = await call(cookie, 'GET', `/${await upload(cookie, Buffer.from('0123456789'), 'image/png')}`, { headers: { 'accept-encoding': 'br' } });
+    expect(png.headers.get('content-encoding')).toBeNull();
+    expect(await png.text()).toBe('0123456789');
+    const range = await call(cookie, 'GET', `/${json}`, { headers: { 'accept-encoding': 'br', range: 'bytes=0-3' } });
+    expect(range.status).toBe(206);
+    expect(range.headers.get('content-encoding')).toBeNull();
+    expect(await range.text()).toBe(lottie.slice(0, 4));
+  });
+
   it('svg is never served inline', async () => {
     const { cookie } = await signIn();
     const id = await upload(cookie, Buffer.from('<svg/>'), 'image/svg+xml');

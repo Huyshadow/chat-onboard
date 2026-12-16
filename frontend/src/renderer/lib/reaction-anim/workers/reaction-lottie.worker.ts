@@ -10,6 +10,9 @@ import type { StillMsg, WorkerReply } from '../core/protocol';
 // Plain `DotLottie`, not `DotLottieWorker`: that one builds a blob: worker and fetches wasm from a CDN.
 
 DotLottie.setWasmUrl(wasmUrl);
+// Fetch and compile the wasm as the worker starts (the renderer's warm(), before the first picker opens), not inside the first play:
+// over a tunnel its ~0.5 MB took 1-5 s, and the bar's opening plays waited for it.
+void DotLottie.preload().catch(() => undefined);
 
 const player = createLottiePlayer({
   create: (config) => new DotLottie(config),

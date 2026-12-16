@@ -121,6 +121,12 @@ describe('WebSocket to TCP relay behind the web server', () => {
     expect(cs.received).toEqual([]);
   });
 
+  it('lets the desktop app, which sends no Origin, open the relay', async () => {
+    const desktop = new WebSocket(`${bridge.url.replace('http:', 'ws:')}/relay?server=127.0.0.1:${csPort}`);
+    await new Promise<void>((resolve, reject) => { desktop.once('open', resolve); desktop.once('error', reject); });
+    desktop.close();
+  });
+
   it('rejects an upgrade with a foreign Host header', async () => {
     expect(await rejected(bridge.url, { Origin: bridge.url, Host: 'evil.test' })).toBe(403);
     expect(logs).toContainEqual(['chat.relay_rejected', { reason: 'host' }]);
@@ -213,7 +219,7 @@ describe('relay backpressure', () => {
     await listen(server);
     url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
     stub = stubTcp();
-    detach = attachRelay(server, { url: () => url, servers: parseServerList('localhost:1'), connect: (() => stub) as unknown as typeof net.connect });
+    detach = attachRelay(server, { origins: () => [url], servers: parseServerList('localhost:1'), connect: (() => stub) as unknown as typeof net.connect });
   });
   afterEach(async () => {
     detach();

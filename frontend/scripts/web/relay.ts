@@ -18,7 +18,7 @@ export const addressKey = (a: ChatAddress): string => `${a.host.includes(':') ? 
  * over to), and without it the first is used. Returns a function that detaches the relay. */
 export function attachRelay(
   server: http.Server,
-  opts: { url: () => string; servers: ChatAddress[]; log?: (event: string, fields: object) => void; connect?: typeof net.connect },
+  opts: { origins: () => string[]; servers: ChatAddress[]; log?: (event: string, fields: object) => void; connect?: typeof net.connect },
 ): () => void {
   const byKey = new Map(opts.servers.map((a) => [addressKey(a), a]));
   const connect = opts.connect ?? net.connect;
@@ -70,14 +70,15 @@ export function attachRelay(
   }
 
   const onUpgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
-    const url = opts.url();
+    const url = opts.origins().find((o) => new URL(o).host === req.headers.host);
     const parsed = new URL(req.url ?? '/', 'http://relay.invalid');
     const wanted = parsed.searchParams.get('server');
     const target = wanted === null ? opts.servers[0] : byKey.get(wanted);
     const reason =
       parsed.pathname !== '/relay' ? 'path'
-      : req.headers.origin !== url ? 'origin'
-      : req.headers.host !== new URL(url).host ? 'host'
+      : url === undefined ? 'host'
+      // No Origin at all is the desktop app (a browser always sends one); it signs in on the chat protocol, not with a cookie.
+      : req.headers.origin !== undefined && req.headers.origin !== url ? 'origin'
       : req.headers['sec-fetch-site'] === 'cross-site' ? 'site'
       : target === undefined ? 'target'
       : undefined;

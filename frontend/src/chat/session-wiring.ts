@@ -263,6 +263,9 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
         },
       }),
       bundled: bundledSha,
+      // Builtin parts download right after the first getDifference: the catch-up first, then the clips, with no fixed wait.
+      preloadAfterOnline: true,
+      preloadDelayMs: 0,
       log: deps.log,
       observe: observer,
     });
@@ -441,6 +444,7 @@ export function createSessionResources<S extends SourceRegistry>(deps: SessionWi
           if (phase === 'online') void history.retry().catch(() => undefined);
           // Custom react uploads interrupted by a restart or a drop continue (uploading) or re-post (processing).
           if (phase === 'online') void reactUploads?.resume().catch(() => undefined);
+          if (phase === 'online') catalogue.online();
           if (phase === 'online' && prefetchOwed) {
             const convIds = prefetchOwed;
             prefetchOwed = null;

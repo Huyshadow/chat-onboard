@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BURST_FLY_MS, BURST_PARTICLES, BURST_POP_MS, playFallbackBurst } from '../../src/renderer/features/chat/presentation/reactions/components/fallback-burst';
+import { ZOOM_BIG_MS, ZOOM_HOVER_MS, ZOOM_TAP_MS, playFallbackBurst } from '../../src/renderer/features/chat/presentation/reactions/components/fallback-burst';
 
 interface FakeAnimation { target: Element; keyframes: Keyframe[]; options: KeyframeAnimationOptions; cancel: ReturnType<typeof vi.fn>; finish(): void }
 
@@ -39,36 +39,41 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('the code-drawn burst', () => {
-  it('pops the still (scale 1 → 1.5 → 1, ~400 ms) and flies 6 copies outward and out (~600 ms), transform and opacity only', () => {
+describe('the fallback zoom (no clip on the device yet)', () => {
+  it('a long press zooms one copy of the still to the big play\'s size (112 px), holds, then shrinks and fades; transform and opacity only', () => {
     const { host, still } = setup();
-    const burst = playFallbackBurst({ host, still, size: 20, radius: 40, onEnd: vi.fn() });
+    const burst = playFallbackBurst({ host, still, size: 20, zoomPx: 112, durationMs: ZOOM_BIG_MS, onEnd: vi.fn() });
     expect(burst).not.toBeNull();
-    expect(host.children).toHaveLength(1 + BURST_PARTICLES);
-    const [pop, ...flies] = animations;
-    expect(pop!.options.duration).toBe(BURST_POP_MS);
-    expect(pop!.keyframes.map((k) => k.transform)).toEqual(['scale(1)', 'scale(1.5)', 'scale(1)']);
-    expect(flies).toHaveLength(BURST_PARTICLES);
-    for (const fly of flies) {
-      expect(fly.options.duration).toBe(BURST_FLY_MS);
-      expect(fly.keyframes.at(-1)).toMatchObject({ opacity: 0 });
-      for (const k of fly.keyframes) expect(Object.keys(k).every((p) => ['transform', 'opacity', 'offset'].includes(p))).toBe(true);
-    }
-    // They fly in different directions, about `radius` away.
-    const ends = new Set(flies.map((f) => String(f.keyframes.at(-1)!.transform)));
-    expect(ends.size).toBe(BURST_PARTICLES);
-    // Copies of the still, not the original, and not marked as a react of their own.
-    expect(host.querySelectorAll('img')).toHaveLength(1 + BURST_PARTICLES);
+    expect(animations).toHaveLength(1);
+    const zoom = animations[0]!;
+    expect(zoom.options.duration).toBe(ZOOM_BIG_MS);
+    expect(zoom.keyframes.map((k) => k.transform)).toEqual(['scale(1)', 'scale(5.6)', 'scale(5.6)', 'scale(1)']);
+    expect(zoom.keyframes.at(-1)!.opacity).toBe(0);
+    for (const k of zoom.keyframes) expect(Object.keys(k).filter((p) => !['transform', 'opacity', 'offset', 'easing'].includes(p))).toEqual([]);
+    // A copy of the still, not the original, and not marked as a react of its own.
+    expect(host.querySelectorAll('img')).toHaveLength(1);
     expect(host.querySelector('[data-react-key]')).toBeNull();
     expect(still.children).toHaveLength(1); // the original is untouched
+  });
+
+  it('a tap zooms to its center size, shorter', () => {
+    const { host, still } = setup();
+    playFallbackBurst({ host, still, size: 20, zoomPx: 38, durationMs: ZOOM_TAP_MS, onEnd: vi.fn() });
+    expect(animations[0]!.options.duration).toBe(ZOOM_TAP_MS);
+    expect(animations[0]!.keyframes[1]!.transform).toBe('scale(1.9)');
+  });
+
+  it('fade: false keeps the copy opaque as it shrinks back', () => {
+    const { host, still } = setup();
+    playFallbackBurst({ host, still, size: 20, zoomPx: 26, durationMs: ZOOM_HOVER_MS, fade: false, onEnd: vi.fn() });
+    expect(animations[0]!.options.duration).toBe(ZOOM_HOVER_MS);
+    expect(animations[0]!.keyframes.at(-1)!.opacity).toBe(1);
   });
 
   it('calls onEnd once when every animation ended, and clears its copies', async () => {
     const { host, still } = setup();
     const onEnd = vi.fn();
-    playFallbackBurst({ host, still, size: 20, radius: 40, onEnd });
-    for (const a of animations.slice(0, -1)) a.finish();
-    await Promise.resolve();
+    playFallbackBurst({ host, still, size: 20, zoomPx: 112, durationMs: ZOOM_BIG_MS, onEnd });
     await Promise.resolve();
     expect(onEnd).not.toHaveBeenCalled();
     animations.at(-1)!.finish();
@@ -79,7 +84,7 @@ describe('the code-drawn burst', () => {
   it('cancel stops the animations, removes the copies and never calls onEnd', async () => {
     const { host, still } = setup();
     const onEnd = vi.fn();
-    const burst = playFallbackBurst({ host, still, size: 20, radius: 40, onEnd })!;
+    const burst = playFallbackBurst({ host, still, size: 20, zoomPx: 112, durationMs: ZOOM_BIG_MS, onEnd })!;
     burst.cancel();
     expect(animations.every((a) => a.cancel.mock.calls.length >= 1)).toBe(true);
     expect(host.children).toHaveLength(0);
@@ -92,7 +97,7 @@ describe('the code-drawn burst', () => {
   it('plays nothing under prefers-reduced-motion: reduce', () => {
     const { host, still } = setup();
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce') }));
-    expect(playFallbackBurst({ host, still, size: 20, radius: 40, onEnd: vi.fn() })).toBeNull();
+    expect(playFallbackBurst({ host, still, size: 20, zoomPx: 112, durationMs: ZOOM_BIG_MS, onEnd: vi.fn() })).toBeNull();
     expect(animations).toHaveLength(0);
     expect(host.children).toHaveLength(0);
     vi.unstubAllGlobals();
@@ -101,20 +106,20 @@ describe('the code-drawn burst', () => {
   it('plays nothing where Element.animate does not exist (treated like reduced motion)', () => {
     const { host, still } = setup();
     Element.prototype.animate = undefined as never;
-    expect(playFallbackBurst({ host, still, size: 20, radius: 40, onEnd: vi.fn() })).toBeNull();
+    expect(playFallbackBurst({ host, still, size: 20, zoomPx: 112, durationMs: ZOOM_BIG_MS, onEnd: vi.fn() })).toBeNull();
     expect(host.children).toHaveLength(0);
   });
 
   it('plays nothing without a still to copy', () => {
     const { host } = setup();
-    expect(playFallbackBurst({ host, still: null, size: 20, radius: 40, onEnd: vi.fn() })).toBeNull();
+    expect(playFallbackBurst({ host, still: null, size: 20, zoomPx: 112, durationMs: ZOOM_BIG_MS, onEnd: vi.fn() })).toBeNull();
     expect(animations).toHaveLength(0);
   });
 
   it('an animate that throws leaves nothing behind', () => {
     const { host, still } = setup();
     Element.prototype.animate = (() => { throw new Error('boom'); }) as never;
-    expect(playFallbackBurst({ host, still, size: 20, radius: 40, onEnd: vi.fn() })).toBeNull();
+    expect(playFallbackBurst({ host, still, size: 20, zoomPx: 112, durationMs: ZOOM_BIG_MS, onEnd: vi.fn() })).toBeNull();
     expect(host.children).toHaveLength(0);
   });
 });

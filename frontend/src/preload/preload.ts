@@ -142,9 +142,9 @@ const desktop: DesktopApi = {
       return result;
     },
     // Who signed in is read from the status that follows: the reply names no one, and a refused login changes nothing.
-    login: ({ login, password }) =>
+    login: ({ login, password, server }) =>
       transition(async () => {
-        const result = await invoke<ResultOf<typeof chatLogin>>(CHANNELS.chatLogin, { login, password });
+        const result = await invoke<ResultOf<typeof chatLogin>>(CHANNELS.chatLogin, { login, password, ...(server !== undefined && { server }) });
         if (result.ok && result.data.ok) {
           const status = await invoke<ResultOf<typeof chatStatus>>(CHANNELS.chatStatus, undefined);
           if (status.ok) observeIdentity(status.data.user);

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { COMPLETE_TIMEOUT_MS, MEDIA_TIMEOUT_MS, type MediaErrorKind } from '@chat/adapters/media/media-api';
 import { inlineMime, MAX_UPLOAD_BYTES } from '@shared/media';
 import type { AuthBridge, BridgeReply, BridgeRequest } from './auth-bridge';
+import { compressorFor } from './compress';
 
 export interface MediaBridge {
   /** `target` is the page's URL and `cookies` what the server already parsed from it; the reply is written to `res`. */
@@ -227,9 +228,12 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
     if (up === null || (up.status !== 200 && up.status !== 206)) return relay(res, up, who.cookies);
     // The type comes from our own table, never from the service's string: a stored SVG or HTML file is a download.
     const inline = inlineMime(up.headers.get('content-type') ?? '');
-    const headers: Record<string, string> = { 'Content-Type': inline ?? 'application/octet-stream', 'Accept-Ranges': 'bytes' };
+    const headers: Record<string, string> = { 'Content-Type': inline ?? 'application/octet-stream', 'Accept-Ranges': 'bytes', Vary: 'Accept-Encoding' };
     if (inline === null || download) headers['Content-Disposition'] = 'attachment';
-    for (const name of ['Content-Length', 'Content-Range']) {
+    // Judged on the service's own type: a react part's JSON is served as octet-stream above, but still compresses.
+    const compress = up.body === null ? null : compressorFor(req, up.status, up.headers.get('content-type'), up.headers.get('content-encoding'));
+    if (compress) headers['Content-Encoding'] = compress.encoding;
+    for (const name of compress ? [] : ['Content-Length', 'Content-Range']) {
       const value = up.headers.get(name);
       if (value !== null) headers[name] = value;
     }
@@ -237,7 +241,8 @@ export function createMediaBridge(deps: { bridge: Pick<AuthBridge, 'session' | '
     res.writeHead(up.status, headers);
     if (up.body === null) { res.end(); return; }
     // A download the page walks away from, or a service that dies halfway, ends the response; it never leaves one hanging.
-    await pipeline(Readable.fromWeb(up.body as Parameters<typeof Readable.fromWeb>[0]), res).catch(() => { res.destroy(); });
+    const body = Readable.fromWeb(up.body as Parameters<typeof Readable.fromWeb>[0]);
+    await (compress ? pipeline(body, compress.stream, res) : pipeline(body, res)).catch(() => { res.destroy(); });
   }
 
   return {

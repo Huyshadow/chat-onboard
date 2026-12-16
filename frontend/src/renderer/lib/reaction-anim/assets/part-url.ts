@@ -1,6 +1,7 @@
 import type { ReactPartName } from '@shared/domain/chat-domain';
 import { bundledSha } from '@shared/bundled-reacts';
 import { reactionAsset, type ReactionFile } from './reaction-assets';
+import { bundledImageUrl, bundledText } from './bundled-inline';
 
 // Where a react's parts are drawn from: this build's own files (the six bar reacts) or the parts the device downloaded.
 // Kept apart from `reaction-assets.ts` (the build-time glob): tests replace that module's `reactionAsset` to choose which files exist.
@@ -21,7 +22,8 @@ export function bundledPart(key: string, part: ReactPartName): { url: string; sh
 /** The Vite URL of the bundled file of a part, or null (the drawing path needs no hash: the catalogue already compared it). */
 export function bundledUrl(key: string, part: ReactPartName): string | null {
   for (const file of bundledFile(part)) {
-    const url = reactionAsset(key, file);
+    // Web: the still's bytes are in the JS (bundled-inline.web.ts), so it draws without a request.
+    const url = (part === 'idle' ? bundledImageUrl(key, file) : null) ?? reactionAsset(key, file);
     if (url) return url;
   }
   return null;
@@ -50,4 +52,9 @@ export function partUrl(
   const localPath = row.parts?.[part];
   if (localPath === undefined) return null;
   return localPath.startsWith('bundled:') ? bundled(key, part) : urlOf(localPath);
+}
+
+/** A bundled clip's JSON when the build carries it inside the JS (web, bundled-inline.web.ts), else null: play it from its URL. */
+export function bundledClipText(key: string, part: ReactPartName): string | null {
+  return part === 'idle' ? null : bundledText(key, `${part}.json`);
 }

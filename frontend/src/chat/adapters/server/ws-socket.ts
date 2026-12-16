@@ -19,7 +19,7 @@ export function wsConnect(relayUrl: string, WebSocketImpl: typeof WebSocket = We
       if (event === 'connect') ws.addEventListener('open', () => (cb as () => void)());
       else if (event === 'close') ws.addEventListener('close', () => (cb as () => void)());
       else if (event === 'error') ws.addEventListener('error', (e) => (cb as (err: unknown) => void)(e));
-      else ws.addEventListener('message', (e) => (cb as (bytes: Uint8Array) => void)(new Uint8Array((e as MessageEvent<ArrayBuffer>).data)));
+      else ws.addEventListener('message', (e) => (cb as (bytes: Uint8Array) => void)(new Uint8Array((e as { data: ArrayBuffer }).data)));
     }
     return {
       write(bytes) {

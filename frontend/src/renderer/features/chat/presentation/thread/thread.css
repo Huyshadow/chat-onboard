@@ -476,11 +476,12 @@
 }
 
 /* The summary pill: half outside the bubble's bottom-right edge, on theirs and mine alike. The bubble makes room below
-   its text and the row below it, so the pill covers neither. It sits in the bubble's flow (a float on its own line, the
-   negative bottom margin hangs its lower half out), so a short bubble widens to hold it instead of the pill sliding over
-   the avatar or under the react button. The 26px chip: -1px = 12px of room minus half the chip, -19px = half the chip
-   plus the bubble's 6px padding. */
-.chat-frame { position: relative; z-index: 1; float: right; clear: both; display: inline-flex; align-items: center; gap: 4px; margin: -1px 14px -19px 0; white-space: nowrap; }
+   its text and the row below it, so the pill covers neither. It sits in the bubble's flow (a block line of its own, the
+   pill pushed to its end, the negative bottom margin hangs its lower half out), so a short bubble widens to hold it
+   instead of the pill sliding over the avatar or under the react button. A float here widened every reacted bubble: the
+   bubble's fit-content width counts a float beside the text even with clear. The 26px chip: -1px = 12px of room minus
+   half the chip, -19px = half the chip plus the bubble's 6px padding. */
+.chat-frame { position: relative; z-index: 1; clear: both; display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin: -1px 14px -19px 0; white-space: nowrap; }
 .chat-bubble:has(> .chat-frame) { display: flow-root; margin-bottom: 16px; }
 /* Mine: the react button is on the left corner, so the pill keeps the right one and stays clear of the button. */
 .chat-message[data-mine='true'] .chat-frame { margin-right: 0; margin-left: 10px; }
@@ -503,7 +504,20 @@
      shadow, kept short, inside the row. */
   .chat-bubble:has(> .chat-frame-picker) { margin-bottom: 16px; }
   .chat-message { padding-bottom: 10px; margin-bottom: -10px; }
-  .chat-frame-picker > .chat-frame-trigger { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.12); }
+  /* Shown on every bubble, it stays quiet: a smaller flat chip with a hairline and a grey heart, no shadow. The heart turns
+     blue only while its bar is open; my own react in it keeps its colours. */
+  .chat-frame-picker > .chat-frame-trigger {
+    right: -9px;
+    bottom: -11px;
+    width: 24px;
+    height: 24px;
+    border: 1px solid var(--rx-line);
+    box-shadow: none;
+    color: var(--rx-sub);
+  }
+  .chat-message[data-mine='true'] .chat-frame-picker > .chat-frame-trigger { right: auto; left: -9px; }
+  .chat-frame-picker > .chat-frame-trigger svg { width: 13px; height: 13px; }
+  .chat-frame-picker[data-open] > .chat-frame-trigger { color: var(--rx-accent); }
 }
 .chat-frame-trigger {
   position: absolute;
@@ -857,6 +871,10 @@
 .chat-dialog.chat-reactions-dialog {
   width: min(420px, 100%); height: auto; max-height: min(560px, 100%); border-radius: 20px;
   background: var(--rx-card); border: 1px solid var(--rx-line); box-shadow: var(--rx-shadow); color: var(--rx-ink);
+}
+/* A phone keeps it a centred card: the shared scrim turns other dialogs into a full-window sheet under 560px. */
+@media (max-width: 559px) {
+  .chat-dialog-scrim:has(> .chat-reactions-dialog) { padding: var(--space-4); place-items: center; }
 }
 .chat-reactions-dialog:focus { outline: none; }
 .chat-dialog.chat-reactions-dialog > .chat-dialog-head { padding: 16px 12px 12px 20px; background: var(--rx-card); }

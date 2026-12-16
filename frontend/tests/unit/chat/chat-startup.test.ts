@@ -41,6 +41,19 @@ describe('direct SQLite chat startup', () => {
     expect(calls[0]).toMatch(/^electron-[0-9a-f-]{36}$/);
     expect(f.deps.settings.view().settings.chat).toEqual({ user: 'alice', device: calls[0] });
   });
+  it('a Server field naming another server saves it and restarts, signing in nowhere; the same one signs in', async () => {
+    const f = fixture();
+    const chosen: Array<string | null> = [];
+    f.deps.server = { current: 'https://a.trycloudflare.com', choose: async (origin) => { chosen.push(origin); } };
+    const handlers = makeChatHandlers(f.deps);
+    await expect(handlers.login({ login: 'alice', password: 'pw', server: 'b.trycloudflare.com' }, ctx)).resolves.toEqual({ ok: false, code: 'unavailable' });
+    await expect(handlers.login({ login: 'alice', password: 'pw', server: 'ftp://x' }, ctx)).resolves.toEqual({ ok: false, code: 'bad_request' });
+    await expect(handlers.login({ login: 'alice', password: 'pw', server: '' }, ctx)).resolves.toEqual({ ok: false, code: 'unavailable' });
+    expect(chosen).toEqual(['https://b.trycloudflare.com', null]);
+    expect(f.actions).toEqual([]);
+    await expect(handlers.login({ login: 'alice', password: 'pw', server: 'https://a.trycloudflare.com/' }, ctx)).resolves.toEqual({ ok: true });
+    expect(handlers.currentStatus().server).toBe('https://a.trycloudflare.com');
+  });
   it('answers a refused login with its code and opens nothing', async () => {
     const f = fixture();
     f.deps.auth.login = async () => { throw Object.assign(new Error('auth invalid_credentials'), { code: 'invalid_credentials' }); };

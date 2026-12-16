@@ -70,12 +70,14 @@ function playCanvas() {
 }
 
 function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?: number; raf?: FakeRaf; readPart?: (sha256: string) => Promise<string> } = {}) {
+  // `drawn` (the first frame is on the canvas) goes to its own list, so the rest of the tests read the outcomes alone.
   const replies: WorkerReply[] = [];
+  const drawn: number[] = [];
   const fetch = vi.fn(async (_src: string) => ok('{"v":"5.7"}'));
   const player = createLottiePlayer({
     create: opts.create ?? ((config) => new FakeLottie(config)),
     fetch,
-    post: (reply) => replies.push(reply),
+    post: (reply) => { if (reply.type === 'drawn') drawn.push(reply.id); else replies.push(reply); },
     now: () => Date.now(),
     offscreen: (width, height) => ({ width, height }) as unknown as OffscreenCanvas,
     ...(opts.maxLoaded !== undefined && { maxLoaded: opts.maxLoaded }),
@@ -88,7 +90,7 @@ function setup(opts: { create?: (c: LottieConfig) => LottieAnimation; maxLoaded?
     canvases.push(c);
     player.handle({ type: 'play', id, canvas: c.canvas, src: '/a/hover.json', width: 60, height: 60, dpr: 2, loop: false, ...over });
   };
-  return { replies, fetch, player, play, canvases };
+  return { replies, drawn, fetch, player, play, canvases };
 }
 
 beforeEach(() => {
@@ -101,6 +103,19 @@ afterEach(() => {
 });
 
 describe('reaction lottie worker', () => {
+  it('says drawn once per play, when its first frame is on the canvas and not before the file is loaded', async () => {
+    let finishLoad!: () => void;
+    const loaded = new Promise<void>((r) => { finishLoad = r; });
+    const { drawn, fetch, play } = setup();
+    fetch.mockImplementationOnce(async () => { await loaded; return ok('{"v":"5.7"}'); });
+    play(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(drawn).toEqual([]);
+    finishLoad();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(drawn).toEqual([1]);
+  });
+
   it('plays a 1 s file at 60 fps and reports the frames drawn', async () => {
     const { replies, play } = setup();
     play(1, { width: 120, height: 90 });
@@ -341,7 +356,7 @@ describe('reaction lottie worker', () => {
       offscreen: (width, height) => ({ width, height }) as unknown as OffscreenCanvas });
     player.handle({ type: 'play', id: 1, canvas: playCanvas().canvas, src: '/a.json', width: 10, height: 10, dpr: 1, loop: false });
     await vi.advanceTimersByTimeAsync(1100);
-    const ended = replies[0] as Extract<WorkerReply, { type: 'ended' }>;
+    const ended = replies.find((r) => r.type === 'ended') as Extract<WorkerReply, { type: 'ended' }>;
     expect(ended.frame_times).toHaveLength(ended.frames);
   });
 

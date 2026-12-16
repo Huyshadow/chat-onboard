@@ -20,7 +20,7 @@ import { createKeyStore } from '../adapters/db/key-store';
 import { spawnDbWorker } from '../adapters/db/spawn-db';
 import { createPortBroker } from '../adapters/ports/port-broker';
 import { spawnChatWorker } from '../adapters/chat/spawn-chat';
-import { chatDirFor, makeChatHandlers } from '../adapters/ipc/handlers/chat';
+import { chatDirFor, makeChatHandlers, type ChatHandlerDeps } from '../adapters/ipc/handlers/chat';
 import { makeReactPartTextHandler } from '../adapters/ipc/handlers/react-parts';
 import { readReactPart, reactPartsDir } from '@chat/adapters/media/desktop-react-parts';
 import { registerMediaProtocol } from '../adapters/media/media-protocol';
@@ -40,6 +40,8 @@ export interface ChatDeps {
   /** Where the chat servers are (CHAT_SERVER) and the account service (CHAT_AUTH_URL): the app's, never the user's. */
   servers: ChatServerAddress[];
   authUrl: string;
+  /** The remote server choice (adapters/chat/remote-server.ts); unset in the tests. */
+  server?: ChatHandlerDeps['server'];
   /** Replaces the account session; the tests inject theirs. */
   auth?: DesktopAuth;
 }
@@ -60,7 +62,7 @@ async function copyAsDownload(from: string, to: string, log: Logger): Promise<vo
   }
 }
 
-export function composeChat({ log, settings, broadcast, windows, dialogs, buildDir, servers, authUrl, auth: injected }: ChatDeps) {
+export function composeChat({ log, settings, broadcast, windows, dialogs, buildDir, servers, authUrl, server, auth: injected }: ChatDeps) {
   const userDataDir = app.getPath('userData');
   const auth =
     injected ??
@@ -133,6 +135,7 @@ export function composeChat({ log, settings, broadcast, windows, dialogs, buildD
     ports,
     auth,
     servers,
+    ...(server && { server }),
     directory: createDirectoryClient({ baseUrl: authUrl, getToken: () => auth.getToken() }),
   });
   host.onStatus(announce);

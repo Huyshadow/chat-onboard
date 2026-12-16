@@ -29,6 +29,8 @@ export const ChatStatus = z
     node: z.string().max(128).nullable(),
     user: ChatUser.nullable(),
     device: z.string().max(128).nullable(),
+    // Desktop only: the remote server's origin the app uses (the login form's Server field), null for this Mac's own.
+    server: z.string().max(256).nullable().optional(),
     pending: z.number().int().nonnegative(),
     storageWarning: z.literal('draft_cleanup_incomplete').optional(),
     // v1/2: ENGINE_READY (the Page arms its client_msg_id clock with it) and each chat's send state.
@@ -134,7 +136,8 @@ export const LoginFailure = z.enum(['invalid_credentials', 'session_ended', 'dev
 export const chatLogin = defineChannel({
   name: CHANNELS.chatLogin,
   // The password is used for this one call and is neither stored nor logged (no field is in `log`).
-  request: z.object({ login: z.string().min(1).max(64), password: z.string().min(1).max(4_096) }).strict(),
+  // server: the desktop's Server field as typed; a different one than the app uses is saved and the app restarts on it.
+  request: z.object({ login: z.string().min(1).max(64), password: z.string().min(1).max(4_096), server: z.string().max(256).optional() }).strict(),
   response: z.discriminatedUnion('ok', [z.object({ ok: z.literal(true) }).strict(), z.object({ ok: z.literal(false), code: LoginFailure }).strict()]),
   errors: ['E_NOT_SAVED'],
   // The account call (10 s at most) and the store opening; a sign-in over an old session also drains its worker.

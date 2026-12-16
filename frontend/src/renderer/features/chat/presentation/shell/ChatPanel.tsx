@@ -62,11 +62,15 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
     else setError(chatMessageFor(res.error.code));
   }
 
-  async function signIn(login: string, password: string) {
+  async function signIn(login: string, password: string, server?: string) {
     setError(null);
     setNotice(null);
     setBusy(true);
-    const res = await access.chat.login({ login, password });
+    // Another server restarts the app on it; until it closes, say so instead of the reply's error.
+    const switching = server !== undefined && server !== (status?.server ?? '');
+    if (switching) setNotice('Switching server: the app restarts, then sign in again.');
+    const res = await access.chat.login({ login, password, ...(server !== undefined && { server }) });
+    if (switching && res.ok && !res.data.ok && res.data.code === 'unavailable') return;
     setBusy(false);
     if (!res.ok) setError(chatMessageFor(res.error.code));
     else if (!res.data.ok) setError(loginFailureCopy(res.data.code));
@@ -123,7 +127,8 @@ export function ChatPanel({ visible = true, access }: { visible?: boolean; acces
               action: status.state === 'unavailable' ? { label: 'Try again', onClick: () => void tryAgain() } : undefined,
             }
       }
-      onSignIn={(login, password) => void signIn(login, password)}
+      {...(status.server !== undefined && { server: status.server })}
+      onSignIn={(login, password, server) => void signIn(login, password, server)}
       onSignOut={() => void signOut()}
       theme={theme}
       onThemeChange={(next) => void changeTheme(next)}

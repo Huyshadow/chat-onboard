@@ -12,6 +12,7 @@ const signed = process.platform === 'darwin' ? signing.mac === 'signed' : proces
 // bundle it and fail; Node 24 lists it, which is why the build passes locally.
 export default defineConfig({
   resolve: { alias: sourceAliases },
-  define: { DESKFLOW_SIGNED: JSON.stringify(signed), DESKFLOW_UPDATE_FEED: JSON.stringify(UPDATE_FEED) },
+  // DESKFLOW_DEFAULT_SERVER (scripts/web-tunnel.sh mac): the remote server a build uses when neither CHAT_REMOTE_URL nor a saved Server field names one.
+  define: { DESKFLOW_SIGNED: JSON.stringify(signed), DESKFLOW_UPDATE_FEED: JSON.stringify(UPDATE_FEED), DESKFLOW_DEFAULT_SERVER: JSON.stringify(process.env.DESKFLOW_DEFAULT_SERVER ?? '') },
   build: { rollupOptions: { external: ['node:sqlite'] } },
 });

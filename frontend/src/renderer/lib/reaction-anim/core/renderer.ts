@@ -47,6 +47,9 @@ export interface PlayResult {
 export interface PlayHandle {
   stop(): void;
   done: Promise<PlayResult>;
+  /** Resolves once the first frame is drawn (the ThorVG worker renderers); never, for a play that ends without one. Absent: the
+   * renderer draws at once, or cannot tell. The caller keeps the still icon until then, so a cold worker shows no blank. */
+  drawn?: Promise<void>;
   /** The interaction policy (REACTION_INTERACT_STOP): no frame is drawn between pause() and resume(), and the clip continues where it paused. */
   pause?(): void;
   resume?(): void;

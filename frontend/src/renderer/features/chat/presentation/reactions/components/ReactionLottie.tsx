@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import type { ReactPartName } from '@shared/domain/chat-domain';
 import type { ChatViewReact } from '@shared/domain/chat-view';
 import type { PlayHandle, PlayResult, ReactionClipFile } from '@renderer/lib/reaction-anim/core/renderer';
-import { partUrl } from '@renderer/lib/reaction-anim/assets/part-url';
+import { bundledClipText, partUrl } from '@renderer/lib/reaction-anim/assets/part-url';
 import { useReactionRenderer } from '../renderer-context';
 import { ReactPartSourceContext, type ReactPartSource } from '../part-source';
 import { FrameCatalogue, ReactIcon } from './ReactIcon';
-import { playFallbackBurst, type Burst } from './fallback-burst';
+import { playFallbackBurst, ZOOM_BIG_MS, ZOOM_BIG_PX, ZOOM_HOVER_MS, ZOOM_HOVER_SCALE, ZOOM_TAP_MS, type Burst } from './fallback-burst';
 
 type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
 
@@ -27,6 +27,9 @@ export interface ReactionLottieProps {
   onEffect?(): void;
   /** false: a part this play lacks is not reported or wanted (the panel's opening plays: its prefetch already queued them, low). */
   wantParts?: boolean;
+  /** true: a `hover` clip not on the device yet zooms the still a little instead of failing (the pointer is on the tile; not the panel's
+   * opening plays, which must fail so they play again once the part is saved). */
+  hoverFallback?: boolean;
 }
 
 /** CSS px of a long-press play: a square centred on the pill (spec §5.3 said ~240 px; 160, then 112 per review, 25 Nov). */
@@ -47,8 +50,9 @@ function logOnce(reason: string) {
   console.warn('reaction-lottie-failed', { reason });
 }
 
-/** One file of a play: where its player gets it, and the downloaded part's `localPath` when the page must read its JSON itself. */
-interface ClipFile { file: ReactionClipFile; src: string; localPath?: string }
+/** One file of a play: where its player gets it, the downloaded part's `localPath` when the page must read its JSON itself, and a
+ * bundled clip's JSON when the build carries it inside the JS (web), handed over as data so nothing is fetched. */
+interface ClipFile { file: ReactionClipFile; src: string; localPath?: string; text?: string }
 
 const partOf = (file: ReactionClipFile): ReactPartName => file.slice(0, -'.json'.length) as ReactPartName;
 
@@ -75,7 +79,9 @@ function filesOf(
       lacking.push(part);
       return null;
     }
-    return localPath !== undefined && !localPath.startsWith('bundled:') ? { file: name, src, localPath } : { file: name, src };
+    if (localPath !== undefined && !localPath.startsWith('bundled:')) return { file: name, src, localPath };
+    const text = bundledClipText(reactKey, part);
+    return text === null ? { file: name, src } : { file: name, src, text };
   };
   if (clip === 'tap') {
     // Without `around` the click still plays `center`, at the tap's size.
@@ -105,13 +111,15 @@ const outcomeOf = (results: PlayResult[]): PlayResult['outcome'] =>
  * Anything that stops a play (missing file, renderer refused, an exception) leaves the static icon; never throws. A tap or a long press
  * whose clip is not on the device yet plays a short code-drawn burst from the still instead (`fallback-burst.ts`; nothing under reduced motion).
  */
-export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onEffect, wantParts = true }: ReactionLottieProps) {
+export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onEffect, wantParts = true, hoverFallback = false }: ReactionLottieProps) {
   const renderer = useReactionRenderer();
   const host = useRef<HTMLSpanElement>(null);
   const wrap = useRef<HTMLSpanElement>(null);
   const [playing, setPlaying] = useState(false);
   // The play on the host is the code-drawn burst (no clip on the device yet), not the react's own clip: marked for the e2e play counter.
   const [fallback, setFallback] = useState(false);
+  // The play's first frame is on its canvas: only then does the still give way, so a worker still loading shows the still, not a blank.
+  const [drawn, setDrawn] = useState(false);
   const done = useRef(onDone);
   done.current = onDone;
   const effect = useRef(onEffect);
@@ -124,6 +132,9 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
   source.current = useContext(ReactPartSourceContext);
   const wants = useRef(wantParts);
   wants.current = wantParts;
+  // Read as the play starts, like `wantParts`: the pointer entering a tile mid-play must not restart it.
+  const hoverZoom = useRef(hoverFallback);
+  hoverZoom.current = hoverFallback;
 
   useEffect(() => {
     const el = host.current;
@@ -161,11 +172,15 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
     // Every part looked for and not on the device is reported, and wanted: a clip that plays without one (a tap with no `around`) asks for it too.
     if (wants.current) for (const part of lacking) source.current.missing(reactKey, part);
     if (!plan) {
-      // Nothing downloaded to play: no wait, no network. A tap or a long press draws a generic effect from the still meanwhile; else the still stays.
-      if (clip === 'tap' || clip === 'big') {
-        const box_ = clip === 'big' ? BIG_PX : TAP_AROUND_PX;
+      // Nothing downloaded to play: no wait, no network. A tap zooms the still to its `center` size, a long press past the big play's
+      // square (ZOOM_BIG_PX), a hover (when asked) a little, meanwhile; else the still stays.
+      const hover = clip === 'hover' && hoverZoom.current;
+      if (clip === 'tap' || clip === 'big' || hover) {
         burst = playFallbackBurst({
-          host: el, still: wrap.current?.querySelector('[data-react-key]') ?? null, size, radius: Math.round(box_ * 0.4),
+          host: el, still: wrap.current?.querySelector('[data-react-key]') ?? null, size,
+          zoomPx: clip === 'big' ? ZOOM_BIG_PX : hover ? Math.round(size * ZOOM_HOVER_SCALE) : tapCenterPx(size),
+          durationMs: clip === 'big' ? ZOOM_BIG_MS : hover ? ZOOM_HOVER_MS : ZOOM_TAP_MS,
+          ...(hover && { fade: false }),
           onEnd: () => {
             if (!live) return;
             setPlaying(false);
@@ -175,6 +190,7 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
         });
         if (burst) {
           setFallback(true);
+          setDrawn(true);
           setPlaying(true);
           return cleanup;
         }
@@ -205,7 +221,9 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
         fail('play threw');
         return;
       }
+      setDrawn(false);
       setPlaying(true);
+      void Promise.all(handles.map((h) => h.drawn ?? Promise.resolve())).then(() => { if (live) setDrawn(true); });
       // Every layer of the play was taken: the effect one (if the plan has it) is on a surface now.
       if (hasEffect) effect.current?.();
       void Promise.all(handles.map((h) => h.done))
@@ -222,10 +240,10 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
         });
     };
     if (clipFiles.every((f) => f.localPath === undefined)) {
-      start([]);
+      start(clipFiles.map((f) => f.text));
     } else {
       // A downloaded part: the worker may not fetch `media:` / `blob:` (CSP), so the page reads the JSON and hands it over as data.
-      Promise.all(clipFiles.map((f) => (f.localPath === undefined ? Promise.resolve(undefined) : source.current.text(f.localPath))))
+      Promise.all(clipFiles.map((f) => (f.localPath === undefined ? Promise.resolve(f.text) : source.current.text(f.localPath))))
         .then(start, () => {
           if (!live) return;
           // The saved file could not be read: the chat side checks it and downloads it again when it is gone.
@@ -272,7 +290,7 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
   // the worker's first frame, nor between `center` ending and `around` ending.
   return (
     <span ref={wrap} className="chat-react-lottie">
-      <span style={playing && !tap ? { visibility: 'hidden' } : undefined}><ReactIcon reactKey={reactKey} size={size} /></span>
+      <span style={playing && drawn && !tap ? { visibility: 'hidden' } : undefined}><ReactIcon reactKey={reactKey} size={size} /></span>
       {tap && surface ? createPortal(surface, document.body) : surface}
     </span>
   );

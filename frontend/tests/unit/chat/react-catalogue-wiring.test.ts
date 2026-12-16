@@ -12,6 +12,7 @@ function fakeCatalogue(): ReactCatalogue & { need: ReturnType<typeof vi.fn> } {
     sync: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),
     stop: vi.fn(),
+    online: vi.fn(),
     need: vi.fn((_key: string) => undefined),
     want: vi.fn(),
     prefetch: vi.fn(),

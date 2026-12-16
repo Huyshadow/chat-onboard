@@ -9,6 +9,7 @@ import { createAuthBridge, DEVICE_COOKIE, REFRESH_COOKIE, type AuthBridge, type 
 import { createDirectoryBridge } from './directory-bridge';
 import { createMediaBridge } from './media-bridge';
 import { addressKey, attachRelay } from './relay';
+import { createSvcProxy } from './svc-proxy';
 import { DEFAULT_REACTION_CONFIG, type ReactionConfig } from '@shared/reaction-config';
 
 const MIME: Record<string, string> = {
@@ -72,6 +73,10 @@ export async function startWebServer(options: {
   log?: (event: string, fields: object) => void;
   /** Test harness only: the observe collector's origin (CHAT_OBSERVE=1), added to connect-src so the page may post its events there. */
   observeOrigin?: string;
+  /** DESKFLOW_PUBLIC_URL: the origin a tunnel serves this page on (e.g. https://chat.example.com), accepted beside the loopback one. */
+  publicUrl?: string;
+  /** The desktop app's pass-through (see `createSvcProxy`): the account service and core's HTTP; unset serves no /svc route. */
+  svc?: { auth: string; core: string };
 }) {
   if (options.chatServers.length === 0) throw new Error('At least one chat server is required.');
   const chatServers = options.chatServers.map(addressKey);
@@ -90,8 +95,13 @@ export async function startWebServer(options: {
     }
     return out;
   };
+  const svc = options.svc ? createSvcProxy(options.svc) : null;
   let url = '';
   let closed = false;
+  const publicOrigin = options.publicUrl ? new URL(options.publicUrl).origin : undefined;
+  /** The origins this page is served on; a request's Host picks its own, and every check below compares against that one. */
+  const origins = () => publicOrigin ? [url, publicOrigin] : [url];
+  const originFor = (host: string | undefined) => origins().find((o) => new URL(o).host === host);
   function json(res: http.ServerResponse, status: number, data: unknown) {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(data));
@@ -102,7 +112,7 @@ export async function startWebServer(options: {
     const get = route === 'session';
     if (!get && route !== 'login' && route !== 'token' && route !== 'logout') throw new HttpError(404, 'Not found.');
     if (req.method !== (get ? 'GET' : 'POST')) throw new HttpError(405, get ? 'Use GET.' : 'Use POST.');
-    if (!get && req.headers.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
+    if (!get && req.headers.origin !== originFor(req.headers.host)) throw new HttpError(403, 'Local same-origin requests only.');
     const jar = cookiesOf(req.headers.cookie);
     const request: BridgeRequest = { refresh: jar.get(REFRESH_COOKIE) || null, device: jar.get(DEVICE_COOKIE) || null, body: route === 'login' ? await readJson(req) : undefined };
     const reply = await bridge[route](request);
@@ -116,7 +126,7 @@ export async function startWebServer(options: {
     const methods = route === 'conversations' ? ['GET', 'POST'] : ['GET'];
     if (!methods.includes(req.method ?? '')) throw new HttpError(405, route === 'conversations' ? 'Use GET or POST.' : 'Use GET.');
     const post = req.method === 'POST';
-    if (post && req.headers.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
+    if (post && req.headers.origin !== originFor(req.headers.host)) throw new HttpError(403, 'Local same-origin requests only.');
     const jar = cookiesOf(req.headers.cookie);
     const request: BridgeRequest = { refresh: jar.get(REFRESH_COOKIE) || null, device: jar.get(DEVICE_COOKIE) || null, body: post ? await readJson(req) : undefined };
     const reply = route === 'users'
@@ -129,7 +139,7 @@ export async function startWebServer(options: {
   }
   /** The page's media calls (see `createMediaBridge`); a write must come from this origin, as for the other API routes. */
   async function mediaRoute(req: http.IncomingMessage, res: http.ServerResponse, target: URL) {
-    if (req.method !== 'GET' && req.headers.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
+    if (req.method !== 'GET' && req.headers.origin !== originFor(req.headers.host)) throw new HttpError(403, 'Local same-origin requests only.');
     const jar = cookiesOf(req.headers.cookie);
     await media.handle(req, res, target, { refresh: jar.get(REFRESH_COOKIE) || null, device: jar.get(DEVICE_COOKIE) || null });
   }
@@ -137,11 +147,16 @@ export async function startWebServer(options: {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws://${new URL(url).host}${options.observeOrigin ? ` ${options.observeOrigin}` : ''}; worker-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
+    const origin = originFor(req.headers.host);
+    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ${(origin ?? url).replace(/^http/, 'ws')}${options.observeOrigin ? ` ${options.observeOrigin}` : ''}; worker-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
     try {
-      if (closed || req.headers.host !== new URL(url).host || req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'Local same-origin requests only.');
-      const target = new URL(req.url ?? '/', url);
-      if (target.origin !== url) throw new HttpError(403, 'Local same-origin requests only.');
+      if (closed || !origin) throw new HttpError(403, 'Local same-origin requests only.');
+      const target = new URL(req.url ?? '/', origin);
+      if (target.origin !== origin) throw new HttpError(403, 'Local same-origin requests only.');
+      /** A link on another site (Zalo web, Slack, Gmail) opens the page itself; every other cross-site request stays refused. */
+      const linkOpen = (req.method === 'GET' || req.method === 'HEAD') && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document' && (target.pathname === '/' || target.pathname === '/index.html');
+      if (req.headers['sec-fetch-site'] === 'cross-site' && !linkOpen) throw new HttpError(403, 'Local same-origin requests only.');
+      if (svc?.(req, res, target)) return;
       if (target.pathname.startsWith('/api/auth/')) { await authRoute(req, res, target.pathname); return; }
       if (target.pathname.startsWith('/api/directory/')) { await directoryRoute(req, res, target); return; }
       if (target.pathname === '/api/media' || target.pathname.startsWith('/api/media/')) { await mediaRoute(req, res, target); return; }
@@ -182,7 +197,7 @@ export async function startWebServer(options: {
     }
   }
   const server = http.createServer((req, res) => { void handle(req, res); });
-  const detachRelay = attachRelay(server, { url: () => url, servers: options.chatServers, log: options.log });
+  const detachRelay = attachRelay(server, { origins, servers: options.chatServers, log: options.log });
   server.requestTimeout = 10_000;
   server.headersTimeout = 10_000;
   await new Promise<void>((resolve, reject) => {

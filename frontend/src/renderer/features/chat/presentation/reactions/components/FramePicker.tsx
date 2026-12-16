@@ -403,7 +403,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
                       endIntro(r.id);
                       if (outcome === 'failed' && panelKeys && !hasHover(r.key)) missedIntro.current.add(r.id);
                     }}
-                    wantParts={!(panelKeys && intro.has(r.id) && playing !== r.id)} />}
+                    wantParts={!(panelKeys && intro.has(r.id) && playing !== r.id)} hoverFallback={playing === r.id} />}
               </button>
               {tab === 'mine' && custom?.onDelete && (
                 // Small round badges on the tile's top corners: Replace on the left, Delete on the right.
