@@ -39,6 +39,7 @@ import type { Handler, HandlerContext } from '@platform/router';
 import { ClientMsgId } from '@shared/ipc/primitives';
 import type { DesktopAuth } from '@main/application/desktop-auth';
 import type { DirectoryClient } from '@chat/adapters/directory/directory-client';
+import { parseServerField } from '@main/adapters/chat/remote-server';
 
 export interface DialogPrompt {
   title: string;
@@ -71,6 +72,8 @@ export interface ChatHandlerDeps {
   auth: Pick<DesktopAuth, 'restore' | 'login' | 'logout'>;
   /** The chat servers the worker dials, in failover order. */
   servers: ChatServerAddress[];
+  /** The remote server the app uses (null: this Mac's), and how to switch: save the choice and restart on it. */
+  server?: { current: string | null; choose(origin: string | null): Promise<void> };
   /** Search, create and list on the account service ("New chat"). */
   directory: DirectoryClient;
 }
@@ -158,11 +161,20 @@ export function makeChatHandlers(deps: ChatHandlerDeps) {
     log: deps.log,
   });
 
-  const currentStatus = (): ChatStatus => session.status();
+  const currentStatus = (): ChatStatus => (deps.server ? { ...session.status(), server: deps.server.current } : session.status());
   const status: Handler<typeof chatStatus> = async () => currentStatus();
 
   // Only the account service's refusals are answers; anything else (a settings write that failed) is the IPC error it is.
   const login: Handler<typeof chatLogin> = async (req) => {
+    if (deps.server && req.server !== undefined) {
+      const origin = parseServerField(req.server);
+      if (origin === undefined) return { ok: false, code: 'bad_request' };
+      // The servers are fixed for the app's lifetime: a new one means a restart, and the sign-in happens there.
+      if (origin !== deps.server.current) {
+        await deps.server.choose(origin);
+        return { ok: false, code: 'unavailable' };
+      }
+    }
     try {
       await session.login(req.login, req.password);
     } catch (err) {

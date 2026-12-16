@@ -14,6 +14,13 @@ vi.mock('../../src/renderer/lib/reaction-anim/assets/reaction-assets', () => ({
   reactionAsset: (key: string, file: string) => assets.urls.get(`${key}/${file}`) ?? null,
 }));
 
+// The web build's inlined files (bundled-inline.web.ts); the desktop's stub has none, so most tests leave this empty.
+const inline = vi.hoisted(() => ({ texts: new Map<string, string>() }));
+vi.mock('../../src/renderer/lib/reaction-anim/assets/bundled-inline', () => ({
+  bundledText: (key: string, file: string) => inline.texts.get(`${key}/${file}`) ?? null,
+  bundledImageUrl: () => null,
+}));
+
 const has = (...files: string[]) => { for (const f of files) assets.urls.set(`heart/${f}`, `/assets/heart/${f}`); };
 
 interface FakePlay { req: PlayRequest; stop: ReturnType<typeof vi.fn>; finish(outcome: PlayResult['outcome']): void }
@@ -23,6 +30,9 @@ class FakeRenderer implements ReactionRenderer {
   readonly kind = 'css';
   readonly plays: FakePlay[] = [];
   refuse = false;
+  /** Set: each play's `drawn` waits for the test to call `draw()` on it, like a worker still loading its wasm. */
+  withDrawn = false;
+  draws: Array<() => void> = [];
   play(req: PlayRequest): PlayHandle | null {
     if (this.refuse) return null;
     const surface = document.createElement('i');
@@ -33,7 +43,8 @@ class FakeRenderer implements ReactionRenderer {
     const finish = (outcome: PlayResult['outcome']) => { surface.remove(); resolve({ outcome, frames: 1, ms: 1 }); };
     const stop = vi.fn(() => finish('stopped'));
     this.plays.push({ req, stop, finish });
-    return { stop, done };
+    if (!this.withDrawn) return { stop, done };
+    return { stop, done, drawn: new Promise<void>((r) => { this.draws.push(r); }) };
   }
   stats() { return { small: 0, big: 0, refused: 0, failed: 0 }; }
   dispose() {}
@@ -55,6 +66,7 @@ const visible = (h: HTMLElement | null) => h !== null && !h.hidden;
 afterEach(() => {
   cleanup();
   assets.urls.clear();
+  inline.texts.clear();
   vi.restoreAllMocks();
 });
 
@@ -69,6 +81,28 @@ describe('ReactionLottie', () => {
     expect(icon(container).style.visibility).not.toBe('hidden');
   });
 
+  it('a bundled clip the build carries inside the JS (web) plays from that JSON, so the worker fetches nothing', () => {
+    has('idle.webp', 'hover.json');
+    inline.texts.set('heart/hover.json', '{"v":"5","inline":1}');
+    const fake = new FakeRenderer();
+    mount(fake, { clip: 'hover' });
+    expect(fake.plays).toHaveLength(1);
+    expect(fake.plays[0]!.req).toMatchObject({ file: 'hover.json', src: '/assets/heart/hover.json', data: '{"v":"5","inline":1}' });
+  });
+
+  it('keeps the still showing until the renderer has drawn the first frame (a cold worker loading its wasm shows no blank)', async () => {
+    has('idle.webp', 'hover.json');
+    const fake = new FakeRenderer();
+    fake.withDrawn = true;
+    const { container } = mount(fake, { clip: 'hover' });
+    expect(fake.plays).toHaveLength(1);
+    expect(visible(host())).toBe(true);
+    await act(async () => {});
+    expect(icon(container).style.visibility).not.toBe('hidden');
+    await act(async () => { fake.draws[0]!(); });
+    expect(icon(container).style.visibility).toBe('hidden');
+  });
+
   it('host shown while playing, hidden on ended', async () => {
     has('idle.webp', 'center.json');
     const fake = new FakeRenderer();
@@ -77,6 +111,8 @@ describe('ReactionLottie', () => {
     expect(fake.plays[0]!.req).toMatchObject({ reactKey: 'heart', file: 'center.json', src: '/assets/heart/center.json', width: 20, height: 20, size: 'small', loop: false });
     expect(fake.plays[0]!.req.host).toBe(host());
     expect(visible(host())).toBe(true);
+    // A renderer that cannot say when it drew (no `drawn`) covers the still as soon as its play is taken.
+    await act(async () => {});
     expect(icon(container).style.visibility).toBe('hidden');
     // The component never makes a drawing surface itself: only the renderer's marker is in the host.
     expect(container.querySelector('canvas')).toBeNull();
@@ -393,8 +429,10 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
   const original = Element.prototype.animate;
   const finishers: (() => void)[] = [];
   const cancels = vi.fn();
+  const zooms: Keyframe[][] = [];
   const stubAnimate = () => {
-    Element.prototype.animate = function () {
+    Element.prototype.animate = function (keyframes: Keyframe[]) {
+      zooms.push(keyframes);
       let resolve!: () => void;
       let reject!: (e: unknown) => void;
       const finished = new Promise<Animation>((res, rej) => { resolve = () => res(undefined as never); reject = rej; });
@@ -403,9 +441,9 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
       return { finished, cancel: () => { cancels(); reject(new DOMException('cancelled', 'AbortError')); } } as unknown as Animation;
     } as typeof original;
   };
-  afterEach(() => { Element.prototype.animate = original; finishers.length = 0; cancels.mockClear(); vi.unstubAllGlobals(); });
+  afterEach(() => { Element.prototype.animate = original; finishers.length = 0; zooms.length = 0; cancels.mockClear(); vi.unstubAllGlobals(); });
 
-  it('a tap with nothing downloaded plays the code-drawn burst from the still, asks for the parts, and ends with ended (not failed)', async () => {
+  it('a tap with nothing downloaded zooms the still to its center size, asks for the parts, and ends with ended (not failed)', async () => {
     stubAnimate();
     const fake = new FakeRenderer();
     const src = source();
@@ -414,7 +452,7 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     expect(src.missingCalls).toEqual([['heart', 'around'], ['heart', 'center']]);
     expect(visible(host())).toBe(true);
     expect(host()!.parentElement).toBe(document.body); // a tap's host is on the page body, as for a clip
-    expect(host()!.children.length).toBe(7); // the still's pop + 6 copies
+    expect(host()!.children.length).toBe(1); // one copy of the still, zoomed
     expect(host()!.hasAttribute('data-fallback')).toBe(true); // the e2e counter tells it from the react's own clip
     expect(onDone).not.toHaveBeenCalled();
     await act(async () => { for (const f of finishers) f(); });
@@ -425,14 +463,15 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     expect(host()!.children).toHaveLength(0);
   });
 
-  it('a long press with nothing downloaded plays the burst too', async () => {
+  it('a long press with nothing downloaded zooms the still past the big play size, to 160 px', async () => {
     stubAnimate();
     const fake = new FakeRenderer();
     const src = source();
     const { onDone } = mountWith(fake, src, [row({ idle: `r/${SHA}` })], { clip: 'big' });
     expect(fake.plays).toHaveLength(0);
     expect(src.missingCalls.map(([, p]) => p)).toEqual(['effect', 'activate', 'center']);
-    expect(host()!.children.length).toBe(7);
+    expect(host()!.children.length).toBe(1);
+    expect(zooms[0]![1]!.transform).toBe('scale(8)'); // 20 px icon → 160 px, past the big play's 112 px square
     await act(async () => { for (const f of finishers) f(); });
     expect(onDone).toHaveBeenCalledWith('ended');
   });
@@ -464,7 +503,21 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     expect(src.missingCalls).toEqual([['heart', 'activate']]);
   });
 
-  it('hover and center with nothing downloaded: no burst, the still stays, the part is asked for', () => {
+  it('a hover with nothing downloaded and hoverFallback zooms the still a little, no fade, and ends with ended', async () => {
+    stubAnimate();
+    const fake = new FakeRenderer();
+    const src = source();
+    const { onDone } = mountWith(fake, src, [row({ idle: `r/${SHA}` })], { clip: 'hover', hoverFallback: true });
+    expect(fake.plays).toHaveLength(0);
+    expect(src.missingCalls).toEqual([['heart', 'hover']]);
+    expect(host()!.children.length).toBe(1);
+    expect(zooms[0]![1]!.transform).toBe('scale(1.3)'); // 20 px icon → 26 px
+    expect(zooms[0]!.at(-1)!.opacity).toBe(1); // the still takes over at the same size
+    await act(async () => { for (const f of finishers) f(); });
+    expect(onDone).toHaveBeenCalledWith('ended');
+  });
+
+  it('hover (without hoverFallback) and center with nothing downloaded: no burst, the still stays, the part is asked for', () => {
     stubAnimate();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     for (const clip of ['hover', 'center'] as const) {
@@ -501,7 +554,7 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
   it('leaving mid-burst cancels it and reports nothing', async () => {
     stubAnimate();
     const { unmount, onDone } = mountWith(new FakeRenderer(), source(), [row({ idle: `r/${SHA}` })], { clip: 'tap' });
-    expect(finishers.length).toBe(7);
+    expect(finishers.length).toBe(1);
     unmount();
     expect(cancels).toHaveBeenCalled();
     await act(async () => { for (const f of finishers) f(); });
@@ -513,7 +566,7 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     stubAnimate();
     const fake = new FakeRenderer();
     const { rerender, onDone } = mountWith(fake, source(), [row({ idle: `r/${SHA}`, hover: 'bundled:heart/hover' })], { clip: 'tap' });
-    expect(finishers.length).toBe(7);
+    expect(finishers.length).toBe(1);
     has('hover.json');
     rerender({ clip: 'hover' });
     expect(cancels).toHaveBeenCalled();

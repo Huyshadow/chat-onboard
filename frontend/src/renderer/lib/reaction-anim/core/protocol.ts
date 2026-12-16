@@ -36,6 +36,8 @@ export const WorkerReply = z.discriminatedUnion('type', [
     // frame_times: when each frame was drawn (performance.now()), main-thread harness only.
     frame_times: z.optional(z.array(z.number())) }),
   z.object({ type: z.literal('failed'), id: z.number(), reason: z.string() }),
+  // The play's first frame is on its canvas: until then the page keeps the still icon showing (a cold worker may wait for its wasm).
+  z.object({ type: z.literal('drawn'), id: z.number() }),
   z.object({ type: z.literal('still'), id: z.number(), png: z.instanceof(Blob) }),
   // One rasterized frame of a `frames` request (cached-blit-shared); `total` frames in the clip at `fps`.
   z.object({ type: z.literal('frame'), id: z.number(), index: z.number(), total: z.number(), fps: z.number(), bitmap: z.custom<ImageBitmap>(isBitmap) }),

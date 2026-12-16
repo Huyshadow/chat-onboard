@@ -32,7 +32,7 @@ export interface PartQueueDeps {
   log: PartQueueLog;
   /** Where the same events go for the collector / live page / Loki (the log line carries the level; the event does not). Default: `noopObserver`. */
   observe?: ReactObserver;
-  /** Downloads at once (default 4). */
+  /** Downloads at once (default 8). */
   concurrency?: number;
   /** The longest wait before retry number `attempt` (1-based; default 1 s * 2^(attempt - 1), at most 60 s); the wait is a random share of it. */
   backoffMs?: (attempt: number) => number;
@@ -51,7 +51,8 @@ export interface PartQueue {
   stop(): void;
 }
 
-export const DEFAULT_PART_CONCURRENCY = 4;
+/** Over a tunnel each GET waits a few hundred ms for its first byte, so more of them in flight keep the line busy. */
+export const DEFAULT_PART_CONCURRENCY = 8;
 /** Failures of one part before it is dropped for PART_COOLDOWN_MS. */
 export const MAX_PART_TRIES = 5;
 /** How long a part that failed MAX_PART_TRIES times is not asked for (x 0.8 to 1.2). */

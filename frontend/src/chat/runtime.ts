@@ -2,6 +2,7 @@ import * as fsp from 'node:fs/promises';
 import type { Logger } from '../platform/logger';
 import type { ChatClient, ClientOptions } from './adapters/server/client';
 import { nodeConnect } from './adapters/server/node-socket';
+import { wsConnect } from './adapters/server/ws-socket';
 import { mediaBaseUrl } from './adapters/media/base-url';
 import { createMediaClient, type MediaClient, type MediaClientOptions } from './adapters/media/media-api';
 import { hashFile } from './adapters/media/read-chunks';
@@ -31,6 +32,8 @@ export type DalPortEnd = PortEnd & { onClose(listener: () => void): void };
 export interface ChatRuntimeDeps {
   post(message: FromChat): void;
   log: Logger;
+  /** CHAT_RELAY_URL: the chat servers through a remote web bridge's /relay WebSocket instead of TCP. */
+  relayUrl?: string;
   openStore?(dal: PortClient, sources: AttachmentSourceRegistry): Promise<SessionStore>;
   createClient?(opts: ClientOptions): ChatClient;
   /** Test seam: the getDifference client per connection (default: HELLO_OK.media with the device token). */
@@ -81,7 +84,7 @@ export function createChatRuntime(deps: ChatRuntimeDeps): ChatRuntime {
   const wiring = createSessionResources({
     // The desktop always supplies attachments, so the registry it is handed is its own AttachmentSourceRegistry.
     openStore: (sources) => openStore(dal!, sources as AttachmentSourceRegistry),
-    connect: nodeConnect,
+    connect: deps.relayUrl ? wsConnect(deps.relayUrl) : nodeConnect,
     getToken,
     ...(deps.createClient && { createClient: deps.createClient }),
     ...(deps.createDifference && { createDifference: deps.createDifference }),

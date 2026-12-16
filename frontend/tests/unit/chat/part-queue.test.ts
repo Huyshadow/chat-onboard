@@ -99,8 +99,21 @@ describe('part queue', () => {
     expect(t.started).toEqual(['m2', 'm4', 'm1', 'm3']);
   });
 
-  it('never more than 4 at once', async () => {
+  it('runs 8 at once by default', async () => {
     const t = setup({ holdFetch: true });
+    for (let n = 1; n <= 10; n++) {
+      const p = part(n);
+      t.bodies.set(p.ref.mediaId, p.body);
+      t.queue.enqueue(`k${n}`, 1, 'idle', p.ref, 'high');
+    }
+    await flush();
+    expect(t.started).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
+    for (let n = 1; n <= 10; n++) { t.release.get(`m${n}`)?.(); await flush(); }
+    await t.queue.settled();
+  });
+
+  it('never more than 4 at once with 4 slots', async () => {
+    const t = setup({ holdFetch: true, concurrency: 4 });
     for (let n = 1; n <= 7; n++) {
       const p = part(n);
       t.bodies.set(p.ref.mediaId, p.body);
@@ -119,7 +132,7 @@ describe('part queue', () => {
   });
 
   it('low jobs keep two slots free: with 4 slots and 5 low queued only 2 run, and a long press\'s two parts (high) start together', async () => {
-    const t = setup({ holdFetch: true });
+    const t = setup({ holdFetch: true, concurrency: 4 });
     for (let n = 1; n <= 7; n++) {
       const p = part(n);
       t.bodies.set(p.ref.mediaId, p.body);

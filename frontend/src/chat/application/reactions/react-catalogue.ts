@@ -76,6 +76,9 @@ export interface ReactCatalogueDeps {
   random?: () => number;
   /** How long after the session's first sync the builtins' stills and hovers are preloaded (default PRELOAD_DELAY_MS). */
   preloadDelayMs?: number;
+  /** The session's first preload also waits for `online()` (its getDifference has ended), so the catch-up has the link to itself;
+   * preloadDelayMs then counts from whichever of the two comes last. */
+  preloadAfterOnline?: boolean;
   /** How long after the last sync the catalogue syncs again on its own (default CATALOGUE_REFRESH_MS). */
   refreshMs?: number;
 }
@@ -131,6 +134,8 @@ export interface ReactCatalogue {
   rows(): ReactRecord[];
   /** Resolves when every lookup and download started so far has finished (tests, shutdown). */
   settled(): Promise<void>;
+  /** The connection's getDifference has ended (the engine went online): a first preload waiting for it (preloadAfterOnline) starts. */
+  online(): void;
   /** The session is over: no more downloads start. */
   stop(): void;
 }
@@ -323,7 +328,14 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
   // only the new or replaced builtins have parts left); a custom react is still downloaded when it is shown.
   let preloaded = false;
   let preloadTimer: ReturnType<typeof setTimeout> | null = null;
+  // preloadAfterOnline: until the first online(), a preload a sync asked for waits here (true: that sync changed rows).
+  let wentOnline = !deps.preloadAfterOnline;
+  let preloadOwed: boolean | null = null;
   function schedulePreload(changed: boolean): void {
+    if (!wentOnline) {
+      preloadOwed = (preloadOwed ?? false) || changed;
+      return;
+    }
     if ((preloaded && !changed) || preloadTimer !== null || stopped) return;
     preloaded = true;
     preloadTimer = setTimeout(() => {
@@ -490,6 +502,15 @@ export function createReactCatalogue(deps: ReactCatalogueDeps): ReactCatalogue {
         await queue?.settled();
         if (tasks.size === 0) return;
       }
+    },
+
+    online() {
+      if (wentOnline) return;
+      wentOnline = true;
+      if (preloadOwed === null) return;
+      const changed = preloadOwed;
+      preloadOwed = null;
+      schedulePreload(changed);
     },
 
     stop() {

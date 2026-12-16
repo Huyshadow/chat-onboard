@@ -16,6 +16,10 @@ test.describe.serial('browser ↔ Electron chat', () => {
     let app: ElectronApplication | undefined;
     try {
       const server = actualServer ?? `localhost:${await fixture!.listen()}`;
+      // On the live stack the app signs in with the real account service too: a fake one's token is refused by the real chat server.
+      const desktopServer = actualServer
+        ? { live: { chatServer: server.replace(/^localhost/, '127.0.0.1'), authUrl: process.env.CHAT_AUTH_URL! } }
+        : { chatPort: Number(server.split(':').pop()) };
       bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client'), fixture?.httpUrl));
       browser = await chromium.launch({ headless: true });
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -34,12 +38,12 @@ test.describe.serial('browser ↔ Electron chat', () => {
       await expect(web.getByTestId('web-status')).toHaveAttribute('data-state', 'online');
       await web.getByRole('button', { name: /^(Conversation 1|alice|bob)\b/i }).click();
 
-      const desktop = await launchApp({ chatPort: Number(server.split(':').pop()) });
+      const desktop = await launchApp(desktopServer);
       app = desktop.app;
       let page = desktop.page;
       await signInDesktop(page, 'bob');
       await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
-      await page.getByRole('button', { name: /Conversation 1\b/ }).click();
+      await page.getByRole('button', { name: /^(Conversation 1|alice)\b/i }).click();
 
       const suffix = crypto.randomUUID().slice(0, 8);
       const ping = `ping from web ${suffix} · Xin chào 👋`;
@@ -81,11 +85,11 @@ test.describe.serial('browser ↔ Electron chat', () => {
       // rather than depending on the still-mounted React state or renderer cache.
       await app.close();
       app = undefined;
-      const reopened = await launchApp({ userDataDir: desktop.userDataDir, chatPort: Number(server.split(':').pop()) });
+      const reopened = await launchApp({ userDataDir: desktop.userDataDir, ...desktopServer });
       app = reopened.app;
       page = reopened.page;
       await expect(page.getByTestId('chat-status')).toHaveAttribute('data-state', 'online');
-      await page.getByRole('button', { name: /Conversation 1\b/ }).click();
+      await page.getByRole('button', { name: /^(Conversation 1|alice)\b/i }).click();
       await expect(page.getByTestId('chat-message').filter({ hasText: ping })).toHaveCount(1);
       await expect(page.getByTestId('chat-message').filter({ hasText: pong })).toHaveCount(1);
       await web.getByRole('button', { name: 'Sign out', exact: true }).click();

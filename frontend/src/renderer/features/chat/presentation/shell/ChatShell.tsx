@@ -29,7 +29,9 @@ export interface ChatShellProps {
   error: string | null;
   busy: boolean;
   banner: { text: string; tone: Tone; action?: { label: string; onClick(): void } } | null;
-  onSignIn(login: string, password: string): void;
+  onSignIn(login: string, password: string, server?: string): void;
+  /** Desktop: the Server field's current value (see LoginForm). */
+  server?: string | null;
   onSignOut(): void;
   /** The theme choice and how to change it; without them the rail has no settings button. */
   theme?: ThemeChoice;
@@ -45,7 +47,7 @@ export interface ChatShellProps {
 /** The frame both clients share: the app rail (who and where), the login form / loading state / body, and the banner and error along the bottom edge. */
 export function ChatShell({
   platform, device, user, displayName, signedIn, loading, statusState, tone, statusText, statusTestId, pending, unread = 0,
-  notice, error, busy, banner, onSignIn, onSignOut, theme, onThemeChange, themeError = null, rail = false, alwaysHeader = false, children,
+  notice, error, busy, banner, onSignIn, server, onSignOut, theme, onThemeChange, themeError = null, rail = false, alwaysHeader = false, children,
 }: ChatShellProps) {
   const showRail = signedIn || alwaysHeader;
   const name = displayName ?? user ?? 'Chat Learning';
@@ -76,7 +78,7 @@ export function ChatShell({
       ) : loading !== null ? (
         <LoadingState label={loading} rows={3} />
       ) : (
-        <LoginForm platform={platform} device={device} busy={busy} error={error} notice={notice} onSubmit={onSignIn} />
+        <LoginForm platform={platform} device={device} {...(server !== undefined && { server })} busy={busy} error={error} notice={notice} onSubmit={onSignIn} />
       )}
       {signedIn && banner && (
         <div className="chat-banner" data-tone={banner.tone}>

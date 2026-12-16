@@ -70,7 +70,7 @@ function fakeServer() {
 
 type Entry = { level: string; event: string; [k: string]: unknown };
 
-function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number; preloadDelayMs?: number; refreshMs?: number; onEvent?: (event: string, fields: Record<string, unknown>) => void } = {}) {
+function setup(opts: { concurrency?: number; bundled?: Record<string, string>; random?: () => number; preloadDelayMs?: number; preloadAfterOnline?: boolean; refreshMs?: number; onEvent?: (event: string, fields: Record<string, unknown>) => void } = {}) {
   media.clear();
   const server = fakeServer();
   const store = sqliteStore();
@@ -86,7 +86,7 @@ function setup(opts: { concurrency?: number; bundled?: Record<string, string>; r
   let online = true;
   const onlineCbs = new Set<() => void>();
   const catalogue = createReactCatalogue({
-    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.preloadDelayMs !== undefined && { preloadDelayMs: opts.preloadDelayMs }), ...(opts.refreshMs !== undefined && { refreshMs: opts.refreshMs }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => { seen.push({ event, ...fields }); opts.onEvent?.(event, fields); } },
+    user: 'me', api: server.api, store, log: recorder, ...(opts.random && { random: opts.random }), ...(opts.preloadDelayMs !== undefined && { preloadDelayMs: opts.preloadDelayMs }), ...(opts.preloadAfterOnline && { preloadAfterOnline: true }), ...(opts.refreshMs !== undefined && { refreshMs: opts.refreshMs }), ...(opts.bundled && { bundled: (k: string, p: ReactPartName) => opts.bundled![`${k}/${p}`] ?? null }), observe: { emit: (event, fields) => { seen.push({ event, ...fields }); opts.onEvent?.(event, fields); } },
     parts: {
       fetch: async (mediaId) => {
         gets.push(mediaId);
@@ -713,6 +713,27 @@ describe('react catalogue', () => {
       await t.catalogue.settled();
       expect(t.gets).toEqual([mediaOf('b', 'idle'), mediaOf('b', 'hover'), mediaOf('b', 'center'), mediaOf('b', 'around')]);
       expect(t.events('react.prefetch')[1]).toMatchObject({ reason: 'preload', keys: 2, queued: 4 });
+    });
+
+    it('preloadAfterOnline: the first preload waits for online() (the getDifference ended), then starts at once', async () => {
+      const t = setup({ concurrency: 1, preloadDelayMs: 0, preloadAfterOnline: true });
+      t.server.put(full('a', 1));
+      await t.catalogue.sync();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(t.gets).toEqual([]);
+      expect(t.events('react.prefetch')).toEqual([]);
+      t.catalogue.online();
+      await vi.waitFor(() => expect(t.events('react.prefetch')).toHaveLength(1));
+      await t.catalogue.settled();
+      expect(t.gets).toEqual([mediaOf('a', 'idle'), mediaOf('a', 'hover'), mediaOf('a', 'center'), mediaOf('a', 'around')]);
+    });
+
+    it('preloadAfterOnline: online() before the first sync lets that sync preload at once', async () => {
+      const t = setup({ concurrency: 1, preloadDelayMs: 0, preloadAfterOnline: true });
+      t.server.put(full('a', 1));
+      t.catalogue.online();
+      await t.catalogue.sync();
+      await vi.waitFor(() => expect(t.events('react.prefetch')).toHaveLength(1));
     });
 
     it('the preload waits its delay after the first sync, and stop() before it queues nothing', async () => {

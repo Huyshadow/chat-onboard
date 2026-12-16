@@ -249,6 +249,7 @@ export function createLottiePlayer(deps: LottiePlayerDeps) {
       }
       p.drawMs += deps.now() - t;
       p.frames++;
+      if (p.frames === 1) deps.post({ type: 'drawn', id: p.id });
       p.frameTimes?.push(t);
       const next = p.firstAt + p.frames * FRAME_MS;
       if (atEnd) {

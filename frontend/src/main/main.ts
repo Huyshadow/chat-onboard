@@ -12,9 +12,14 @@ import { installQuitFlush } from './adapters/lifecycle/quit-flush';
 import { APP_ORIGIN } from './adapters/security/origins';
 import { createDialogs } from './adapters/shell/dialogs';
 import { parseServerList } from '@chat/adapters/server/server-list';
+import { useRemoteMediaBase } from '@chat/adapters/media/base-url';
+import { readServerChoice, remoteEndpoints, saveServerChoice } from './adapters/chat/remote-server';
 import { runPreReady } from './startup';
 import { observeFromEnv } from '@shared/observe/event';
 import { createWindowTracker } from './adapters/windows/window-tracker';
+
+/** Baked in by vite.main.config.ts: the remote server of a build made for one tunnel, or '' for this Mac's own servers. */
+declare const DESKFLOW_DEFAULT_SERVER: string;
 
 const devServerUrl = MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined;
 
@@ -48,7 +53,30 @@ async function bootstrap(): Promise<void> {
   const dialogs = createDialogs({ dialog, parent: () => windows.current(), downloadsDir: () => app.getPath('downloads') });
   // Settings load before the first window so its background and first paint already use the saved theme.
   const settings = await composeSettings({ log, broadcast: ipc.broadcast });
-  const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname, servers: parseServerList(process.env.CHAT_SERVER ?? '127.0.0.1:7001,127.0.0.1:7002'), authUrl: process.env.CHAT_AUTH_URL ?? 'http://127.0.0.1:8100' }));
+  // A remote server (CHAT_REMOTE_URL, else the login form's saved Server field, else the build's default) replaces the loopback addresses: the
+  // chat worker inherits CHAT_RELAY_URL and CHAT_CORE_URL, and the chat servers keep their names, which the bridge's relay knows.
+  const serverFile = path.join(app.getPath('userData'), 'server-url');
+  const remote = process.env.CHAT_REMOTE_URL || (await readServerChoice(serverFile)) || DESKFLOW_DEFAULT_SERVER || null;
+  const endpoints = remote ? remoteEndpoints(remote) : null;
+  if (endpoints) {
+    process.env.CHAT_RELAY_URL = endpoints.relay;
+    process.env.CHAT_CORE_URL = endpoints.core;
+    useRemoteMediaBase(endpoints.core);
+    log.info('chat.remote_server', { origin: remote });
+  } else {
+    // A restart from the Server field carries this process's environment: back on this Mac, none of it may stay.
+    delete process.env.CHAT_RELAY_URL;
+    delete process.env.CHAT_CORE_URL;
+  }
+  const server = {
+    current: remote || null,
+    async choose(origin: string | null) {
+      await saveServerChoice(serverFile, origin);
+      app.relaunch();
+      app.quit();
+    },
+  };
+  const chat = services.use(composeChat({ log, settings: settings.service, broadcast: ipc.broadcast, windows, dialogs, buildDir: __dirname, servers: parseServerList(process.env.CHAT_SERVER ?? '127.0.0.1:7001,127.0.0.1:7002'), authUrl: endpoints?.auth ?? process.env.CHAT_AUTH_URL ?? 'http://127.0.0.1:8100', server }));
   // Test harness only (CHAT_OBSERVE=1): CPU, memory and GPU of the app to the collector; the device is the signed-in one.
   services.use(composeObserve({ log, device: () => settings.service.view().settings.chat?.device }));
   const shown = composeWindows({

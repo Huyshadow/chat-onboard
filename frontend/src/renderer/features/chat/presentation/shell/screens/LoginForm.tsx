@@ -1,23 +1,28 @@
 import { useId, useState, type FormEvent } from 'react';
 import { PlatformTag, type Platform } from '../rail/PlatformTag';
 
-/** Account name and password. The caller owns the request: this form only gathers the two values and shows its outcome. */
-export function LoginForm({ platform, device = null, busy, error, notice, onSubmit }: {
+/** Account name and password, and on the desktop the server. The caller owns the request: this form only gathers the
+ * values and shows its outcome. */
+export function LoginForm({ platform, device = null, server, busy, error, notice, onSubmit }: {
   platform: Platform;
   device?: string | null;
+  /** Desktop: the remote server the app uses (null: this Mac's), shown as an editable Server field; undefined hides it. */
+  server?: string | null;
   busy: boolean;
   error: string | null;
   notice: string | null;
-  onSubmit(login: string, password: string): void;
+  onSubmit(login: string, password: string, server?: string): void;
 }) {
   const [login, setLogin] = useState('');
+  const [serverText, setServerText] = useState(server ?? '');
   const [password, setPassword] = useState('');
   const [revealed, setRevealed] = useState(false);
   const passwordId = useId();
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    onSubmit(login.trim(), password);
+    if (server === undefined) onSubmit(login.trim(), password);
+    else onSubmit(login.trim(), password, serverText.trim());
   }
 
   return (
@@ -46,6 +51,12 @@ export function LoginForm({ platform, device = null, busy, error, notice, onSubm
             <p>Use your account name and password.</p>
           </div>
           {notice && <p role="status">{notice}</p>}
+          {server !== undefined && (
+            <label>
+              Server
+              <input value={serverText} onChange={(e) => setServerText(e.target.value)} placeholder="This Mac (or https://…trycloudflare.com)" maxLength={256} disabled={busy} spellCheck={false} autoCapitalize="off" />
+            </label>
+          )}
           <label>
             Account name
             <input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" placeholder="alice" maxLength={64} disabled={busy} required />

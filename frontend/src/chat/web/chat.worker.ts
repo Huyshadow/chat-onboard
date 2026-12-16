@@ -1,4 +1,4 @@
-import { createLogger } from '../../platform/logger';
+import { createLogger, parseLogLevel } from '../../platform/logger';
 import { ToWorker, type FromWorker } from '../../shared/web-worker-protocol';
 import { wsConnect } from '../adapters/server/ws-socket';
 import { createBrowserRuntime, type BrowserRuntime } from '../browser-runtime';
@@ -6,7 +6,9 @@ import { chatServersOf, createWebDeviceSource, createWebTokenSource } from './we
 
 // The only file that touches the Worker global: parse, build deps, forward. The rest never needs WebWorker types.
 const post = (message: FromWorker) => self.postMessage(message);
-const log = createLogger([(line) => console.log(line)], { worker: 'chat' });
+/** Baked in by vite.browser.config.ts: the lowest level that reaches the console ('warn' unless the build asked for more). */
+declare const DESKFLOW_WEB_LOG_LEVEL: string;
+const log = createLogger([(line) => console.log(line)], { worker: 'chat' }, undefined, parseLogLevel(DESKFLOW_WEB_LOG_LEVEL));
 
 // React parts used to be an IndexedDB database of this name; they live in Cache Storage now. Dropping it frees the space
 // (a blocked delete finishes once the old tab closes).

@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseServerList } from '../../../scripts/web/relay';
@@ -218,6 +218,36 @@ describe('loopback web server', () => {
     expect((await fetch(server.url, { method: 'POST' })).status).toBe(405);
   });
 
+  it('passes /svc/auth and /svc/core through to the services with the Bearer token, and no cookie either way', async () => {
+    const seen: Array<{ method?: string; url?: string; auth?: string; cookie?: string; body: string }> = [];
+    const upstream = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, cookie: req.headers.cookie, body });
+        res.writeHead(201, { 'content-type': 'application/json', 'set-cookie': 'x=1' }).end('{"ok":true}');
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(upstream.address() as { port: number }).port}`;
+    const proxied = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList('localhost:7001'), authUrl: 'http://127.0.0.1:1', createAuth: () => fakeAuth, svc: { auth: base, core: `${base}/core` } });
+    try {
+      const login = await fetch(`${proxied.url}/svc/auth/auth/login?x=1`, { method: 'POST', headers: { authorization: 'Bearer t1', cookie: 'df_refresh=secret' }, body: '{"login":"a"}' });
+      expect(login.status).toBe(201);
+      expect(login.headers.get('set-cookie')).toBeNull();
+      expect(await login.json()).toEqual({ ok: true });
+      expect((await fetch(`${proxied.url}/svc/core/media/abc`, { headers: { authorization: 'Bearer t2' } })).status).toBe(201);
+      expect(seen).toEqual([
+        { method: 'POST', url: '/auth/login?x=1', auth: 'Bearer t1', cookie: undefined, body: '{"login":"a"}' },
+        { method: 'GET', url: '/core/media/abc', auth: 'Bearer t2', cookie: undefined, body: '' },
+      ]);
+      expect((await fetch(`${server.url}/svc/auth/auth/login`)).status).toBe(404);
+    } finally {
+      await proxied.close();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
   it('rejects cross-site and rebound Host requests', async () => {
     const rebound = await new Promise<number>((resolve, reject) => {
       const req = request(server.url, { headers: { Host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode!); });
@@ -226,6 +256,46 @@ describe('loopback web server', () => {
     });
     expect(rebound).toBe(403);
     expect((await fetch(server.url, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(403);
+  });
+
+  it('opens the page from a link on another site, but nothing else cross-site', async () => {
+    // fetch() forces its own Sec-Fetch-Mode, so send raw requests.
+    const send = (headers: Record<string, string>, path = '/', method = 'GET') => new Promise<number>((resolve, reject) => {
+      const req = request(`${server.url}${path}`, { method, headers }, (res) => { res.resume(); resolve(res.statusCode!); });
+      req.on('error', reject);
+      req.end();
+    });
+    const link = { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+    expect(await send(link)).toBe(200);
+    expect(await send(link, '/index.html')).toBe(200);
+    expect(await send(link, '/api/config')).toBe(403);
+    expect(await send(link, '/theme-init.js')).toBe(403);
+    expect(await send(link, '/', 'POST')).toBe(403);
+    expect(await send({ ...link, 'Sec-Fetch-Dest': 'iframe' })).toBe(403);
+  });
+
+  it('serves the tunnel origin from DESKFLOW_PUBLIC_URL beside the loopback one, with wss in connect-src', async () => {
+    const tunneled = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList('localhost:7001'), authUrl: 'http://127.0.0.1:1', createAuth: () => fakeAuth, publicUrl: 'https://chat.example.com' });
+    const send = (headers: Record<string, string>, method = 'GET', path = '/') => new Promise<{ status: number; csp: string }>((resolve, reject) => {
+      const req = request(`${tunneled.url}${path}`, { method, headers }, (res) => { res.resume(); resolve({ status: res.statusCode!, csp: String(res.headers['content-security-policy'] ?? '') }); });
+      req.on('error', reject);
+      req.end(method === 'POST' ? JSON.stringify({ login: 'alice', password: 'pw' }) : undefined);
+    });
+    try {
+      const page = await send({ Host: 'chat.example.com' });
+      expect(page.status).toBe(200);
+      expect(page.csp).toContain("connect-src 'self' wss://chat.example.com;");
+      const json = { Host: 'chat.example.com', 'Content-Type': 'application/json' };
+      expect((await send({ ...json, Origin: 'https://chat.example.com' }, 'POST', '/api/auth/login')).status).toBe(200);
+      expect((await send({ ...json, Origin: tunneled.url }, 'POST', '/api/auth/login')).status).toBe(403);
+      // A new direct chat from the tunnel page: past the origin check (no session here, so not 200), and still refused from another origin.
+      expect((await send({ ...json, Origin: 'https://chat.example.com' }, 'POST', '/api/directory/conversations')).status).not.toBe(403);
+      expect((await send({ ...json, Origin: tunneled.url }, 'POST', '/api/directory/conversations')).status).toBe(403);
+      expect((await send({ Host: 'evil.example' })).status).toBe(403);
+      expect((await fetch(tunneled.url)).status).toBe(200);
+    } finally {
+      await tunneled.close();
+    }
   });
 
   describe('asset delivery', () => {
