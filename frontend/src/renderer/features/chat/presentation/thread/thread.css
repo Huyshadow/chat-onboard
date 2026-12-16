@@ -476,11 +476,14 @@
 }
 
 /* The summary pill: half outside the bubble's bottom-right edge, on theirs and mine alike. The bubble makes room below
-   its text and the row below it, so the pill covers neither. */
-.chat-frame { position: absolute; right: 26px; bottom: -14px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.chat-bubble:has(> .chat-frame) { padding-bottom: 12px; margin-bottom: 16px; }
-/* Mine: the react button is on the left corner, so the pill keeps the right one. */
-.chat-message[data-mine='true'] .chat-frame { right: 12px; }
+   its text and the row below it, so the pill covers neither. It sits in the bubble's flow (a float on its own line, the
+   negative bottom margin hangs its lower half out), so a short bubble widens to hold it instead of the pill sliding over
+   the avatar or under the react button. The 26px chip: -1px = 12px of room minus half the chip, -19px = half the chip
+   plus the bubble's 6px padding. */
+.chat-frame { position: relative; z-index: 1; float: right; clear: both; display: inline-flex; align-items: center; gap: 4px; margin: -1px 14px -19px 0; white-space: nowrap; }
+.chat-bubble:has(> .chat-frame) { display: flow-root; margin-bottom: 16px; }
+/* Mine: the react button is on the left corner, so the pill keeps the right one and stays clear of the button. */
+.chat-message[data-mine='true'] .chat-frame { margin-right: 0; margin-left: 10px; }
 /* A tap in flight is not dimmed (Zalo, Telegram): it is best effort, and dimming blinked the pill on every tap. */
 /* The react button sits just outside the bubble's bottom corner (the far side from the status column on mine), seen
    while the message is hovered or focused, or its menu is open; a touch screen has no hover, so it always shows. The
@@ -495,6 +498,12 @@
 .chat-frame-picker[data-open] { opacity: 1; }
 @media (hover: none) {
   .chat-frame-picker { opacity: 1; }
+  /* Always shown, the button needs the room a pill gets, or it covers the next bubble. The row's content-visibility
+     clips paint to its box and no hover lifts it here: the padding (taken back by the margin) keeps the button and its
+     shadow, kept short, inside the row. */
+  .chat-bubble:has(> .chat-frame-picker) { margin-bottom: 16px; }
+  .chat-message { padding-bottom: 10px; margin-bottom: -10px; }
+  .chat-frame-picker > .chat-frame-trigger { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.12); }
 }
 .chat-frame-trigger {
   position: absolute;

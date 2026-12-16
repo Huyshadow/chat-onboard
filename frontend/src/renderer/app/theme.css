@@ -547,6 +547,15 @@ input::placeholder,
 textarea::placeholder {
   color: var(--text-tertiary);
 }
+/* iOS zooms the page into any field under 16px when it takes focus and stays zoomed after: the composer, the thread's
+   edges and the header end up off screen. On a touch screen every field is 16px, whatever its own rule says. */
+@media (hover: none) and (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
 
 mark {
   background: var(--mark-bg);
