@@ -41,15 +41,18 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
   const title = open?.title ?? null;
 
   // Like the desktop: the open conversation is read while the person can see it. A count that grows while it is open
-  // (a new message) is read again; one that grew while the tab was hidden is read once the tab shows.
-  const openUnread = rows?.find((r) => r.convId === selected)?.unread ?? 0;
+  // (a new message) is read again; one that grew while the tab was hidden is read once the tab shows. A new newest
+  // message reads again too: messages landing right after a READ can leave the count where it was (2 read, 2 new).
+  const openRow = rows?.find((r) => r.convId === selected);
+  const openUnread = openRow?.unread ?? 0;
+  const openLastTs = openRow?.lastTs ?? null;
   useEffect(() => {
     if (selected === undefined || openUnread === 0 || !markRead) return;
     const read = () => { if (document.visibilityState === 'visible') markRead(selected); };
     read();
     document.addEventListener('visibilitychange', read);
     return () => document.removeEventListener('visibilitychange', read);
-  }, [selected, openUnread, markRead]);
+  }, [selected, openUnread, openLastTs, markRead]);
 
   // Spec §6.3: the app back in front is a getDifference trigger, like window focus on the desktop.
   useEffect(() => {
