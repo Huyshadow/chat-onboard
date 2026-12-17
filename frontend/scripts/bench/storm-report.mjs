@@ -40,16 +40,16 @@ const METRICS = [
   ['measures.shortStops', 'Plays cut short', '', 'down', 'FPS'],
   ['measures.longTasks', 'Long tasks (> 50 ms)', '', 'down', 'FPS'],
   ['measures.droppedPct', 'Dropped frames', '%', 'down', 'FPS'],
-  ['cpu.totalMsPerS', 'CPU, main + workers', 'ms/s', 'down', 'CPU'],
-  ['cpu.totalCores', 'CPU in cores (1 = one core full)', 'cores', 'down', 'CPU'],
-  ['cpu.mainPct', 'Main thread, % of one core', '%', 'down', 'CPU'],
-  ['cpu.perWorkerMsPerS', 'CPU per animation worker', 'ms/s', 'down', 'CPU'],
-  ['cpu.perWorkerPct', 'Each worker, % of one core', '%', 'down', 'CPU'],
-  ['measures.mainMsPerS', 'CPU, main thread', 'ms/s', 'down', 'CPU'],
-  ['measures.workerMsPerS', 'CPU, animation workers', 'ms/s', 'down', 'CPU'],
-  ['measures.cpuDropMsPerS', 'CPU saved by a tap stop', 'ms/s', 'up', 'CPU'],
-  ['measures.gpuMsPerS', 'GPU time', 'ms/s', 'down', 'GPU'],
-  ['measures.gpuPct', 'GPU busy', '%', 'down', 'GPU'],
+  ['cpu.totalMsPerS', 'Main + worker trace', 'ms/s', 'down', 'Thread traces'],
+  ['cpu.totalCores', 'Combined thread coverage', 's/s', 'down', 'Thread traces'],
+  ['cpu.mainPct', 'Main trace coverage', '%', 'down', 'Thread traces'],
+  ['cpu.perWorkerMsPerS', 'Average trace per worker', 'ms/s', 'down', 'Thread traces'],
+  ['cpu.perWorkerPct', 'Estimated coverage per worker', '%', 'down', 'Thread traces'],
+  ['measures.mainMsPerS', 'Main thread trace', 'ms/s', 'down', 'Thread traces'],
+  ['measures.workerMsPerS', 'Dedicated worker trace', 'ms/s', 'down', 'Thread traces'],
+  ['measures.cpuDropMsPerS', 'Trace time drop after tap', 'ms/s', 'up', 'Thread traces'],
+  ['measures.gpuMsPerS', 'Viz + GPU main trace', 'ms/s', 'down', 'Thread traces'],
+  ['measures.gpuPct', 'Device GPU load (Mac)', '%', 'down', 'GPU'],
   ['measures.footprintPeakMb', 'Memory, real (footprint) peak', 'MB', 'down', 'Memory'],
   ['measures.footprintMb', 'Memory, real (footprint) at end', 'MB', 'down', 'Memory'],
   ['measures.rendererFootprintMb', 'Memory, renderer process at end', 'MB', 'down', 'Memory'],
@@ -90,7 +90,7 @@ const METRICS = [
   ['scenarioRun.reactions', 'Reactions sent by the storm', '', null, 'Receive'],
   ['storm.targetsOnScreen', 'Flooded messages on screen', '', null, 'Receive'],
 ];
-const SECTIONS = ['FPS', 'CPU', 'GPU', 'Memory', 'Interaction', 'Scroll', 'Receive'];
+const SECTIONS = ['FPS', 'Thread traces', 'GPU', 'Memory', 'Interaction', 'Scroll', 'Receive'];
 // The targets in the task: page FPS min 59 today, burst FPS must not drop below ~55.
 const LINES = { 'measures.pageFpsMin': { at: 59, label: 'baseline 59' }, 'measures.playFpsP10': { at: 55, label: 'floor 55' }, 'measures.playFpsMin': { at: 55, label: 'floor 55' } };
 
@@ -112,7 +112,7 @@ function loadRuns() {
       if (!side) continue;
       const m = r.measures ?? {};
       const cpu = m.mainMsPerS == null && m.workerMsPerS == null ? null : (m.mainMsPerS ?? 0) + (m.workerMsPerS ?? 0);
-      // Worker time is the sum over the pool: per worker it is split over the most workers that ran (one core = 1000 ms/s).
+      // Worker time is the sum over the pool: per worker it is split over the most workers that ran.
       const pool = r.renderer?.peakWorkers || r.workers || null;
       const perWorker = m.workerMsPerS != null && pool ? m.workerMsPerS / pool : null;
       runs.push({
@@ -273,26 +273,26 @@ function insightsOf(g) {
       'The plays held back during a fling all start 100 ms after it ends, so many pills animate at the same moment. Staggering the starts would spread them.');
   }
 
-  // CPU and GPU: totals, and what one thread carries.
+  // Trace coverage: totals, and what one thread carries.
   const [wB, wA] = both('measures.workerMsPerS');
   const [mB, mA] = both('measures.mainMsPerS');
   const [pwB, pwA] = both('cpu.perWorkerPct');
   const workers = g.sides.after.values['renderer.peakWorkers']?.median;
   if (wA != null && wB != null) {
     const c = pctChange(wB, wA);
-    add(c <= 5 ? 'good' : 'neutral', `Animation workers ${c > 0 ? '+' : ''}${c}% (${r1(wB)} → ${r1(wA)} ms/s in total)`,
-      `Shared by ${workers ?? '?'} workers: each one is ${r1(pwB)}% → ${r1(pwA)}% of a core, far from full, so the frames stay smooth. `
-      + (c > 5 ? 'The extra is CPU time (battery, heat), not lag.' : ''));
+    add(c <= 5 ? 'good' : 'neutral', `Worker traces ${c > 0 ? '+' : ''}${c}% (${r1(wB)} → ${r1(wA)} ms/s in total)`,
+      `Shared by ${workers ?? '?'} workers: estimated coverage is ${r1(pwB)}% → ${r1(pwA)}% of the trace window on average. `
+      + (c > 5 ? 'Check frame timing separately.' : ''));
   }
   if (mA != null && mB != null) {
     const d = mA - mB;
-    add(d <= 10 ? 'good' : 'neutral', `Main thread ${r1(mB / 10)}% → ${r1(mA / 10)}% of a core`,
-      `${d > 0 ? '+' : ''}${r1(d)} ms/s. The main thread also scrolls and handles typing, so this is the CPU number to watch; under 20% leaves plenty of room.`);
+    add(d <= 10 ? 'good' : 'neutral', `Main thread ${r1(mB / 10)}% → ${r1(mA / 10)}% trace coverage`,
+      `${d > 0 ? '+' : ''}${r1(d)} ms/s. The main thread also scrolls and handles typing, so check input delays alongside this trace.`);
   }
   const [gB, gA] = both('measures.gpuMsPerS');
   if (gA != null && gB != null) {
     const c = pctChange(gB, gA);
-    add(c <= 5 ? 'good' : 'neutral', `GPU time ${c > 0 ? '+' : ''}${c}% (${r1(gB)} → ${r1(gA)} ms/s)`, 'Drawing and compositing the animations.');
+    add(c <= 5 ? 'good' : 'neutral', `Viz + GPU main trace ${c > 0 ? '+' : ''}${c}% (${r1(gB)} → ${r1(gA)} ms/s)`, 'Elapsed slices on CrGpuMain and VizCompositorThread, including waits.');
   }
   if (g.scenario === 'idle' && wA != null && wB != null && wA > wB * 1.05) {
     add('neutral', 'Why idle costs more',
@@ -652,7 +652,7 @@ function conditions(groups) {
   const c = groups[0]?.conditions ?? {};
   return '<details><summary>Conditions and how to read this</summary><div class="card"><p>GPU: ' + esc(c.gpu ?? '?') + ' · CPU throttle ' + esc(c.cpuThrottle ?? '?') + ' · measured window ' + esc(c.seconds ?? '?') + ' s per run.</p>'
     + '<p><b>Page FPS</b> is the whole page’s frame rate; <b>burst FPS</b> is the frame rate of the reaction plays themselves (min and p10 over the plays). '
-    + 'The dashed lines are the targets: page FPS min 59 today, burst FPS must stay at or above ~55. <b>CPU</b> is main-thread plus animation-worker time per second. '
+    + 'The dashed lines are the targets: page FPS min 59 today, burst FPS must stay at or above ~55. <b>Thread traces</b> count elapsed slices per thread, including waits. Concurrent threads can exceed 1000 ms/s in total. CPU utilization and hardware GPU execution time cannot be inferred. Device GPU load covers all apps. '
     + '<b>Interaction</b> numbers exist only in the <i>interaction</i> scenario (typing in the composer and 600 px wheel scrolls during the storm); '
     + '<b>Scroll</b> numbers only in the <i>scroll</i> scenario: cycles of a 3000 px/s fling that takes the flooded messages off screen, 500 ms off, a fling back, '
     + 'a 400 px/s reading scroll, a 120 px bounce and a rest, with the FPS of each kind of phase and the plays that started in it; '

@@ -128,7 +128,7 @@ const spread = (xs) => {
   return v.length ? { min: Math.min(...v), max: Math.max(...v) } : null;
 };
 
-/** Per worker kind × target: rank sizes by play fps min (higher), then main + worker CPU (lower), then heap (lower), on medians;
+/** Per worker kind × target: rank sizes by play fps min (higher), then main + worker trace duration (lower), then heap (lower), on medians;
  *  the pick = the smallest size within 5 % of the best one's fps, or whose fps spread overlaps the best one's. */
 export function pickWorkers(results) {
   const groups = new Map();
@@ -171,10 +171,10 @@ export const COLUMNS = [
   ['playFpsP10', 'play fps p10', 'plays of 500 ms or more'],
   ['shortStops', 'plays cut short', 'stopped under 500 ms'],
   ['droppedPct', 'dropped %', 'trace PipelineReporter'],
-  ['mainMsPerS', 'main ms/s', 'trace CrRendererMain'],
-  ['workerMsPerS', 'worker ms/s', 'trace DedicatedWorker'],
-  ['gpuMsPerS', 'GPU ms/s', 'trace Viz/GPU'],
-  ['gpuPct', 'GPU %', 'ioreg (desktop)'],
+  ['mainMsPerS', 'main trace ms/s', 'trace CrRendererMain'],
+  ['workerMsPerS', 'worker trace ms/s', 'trace DedicatedWorker'],
+  ['gpuMsPerS', 'Viz + GPU main trace ms/s', 'CrGpuMain + VizCompositorThread'],
+  ['gpuPct', 'device GPU %', 'ioreg (desktop)'],
   ['heapPeakMb', 'page heap MB', 'CDP JSHeapUsedSize (no workers)'],
   ['footprintMb', 'footprint MB', 'memory dump, all processes'],
   ['v8WorkersMb', 'worker heap MB', 'memory dump, worker isolates'],
@@ -185,7 +185,7 @@ export const COLUMNS = [
   ['longTasks', 'long tasks', 'Long Tasks'],
   ['maxFreezeMs', 'max freeze ms', 'frame times × inputs'],
   ['abortLatencyMs', 'abort ms', 'interact.stop'],
-  ['cpuDropMsPerS', 'CPU drop ms/s', 'trace ± 1 s of stop'],
+  ['cpuDropMsPerS', 'trace time drop ms/s', 'trace ± 1 s of stop'],
 ];
 
 const fmt = (n) => (Math.round(n * 10) / 10).toString();
@@ -247,7 +247,7 @@ export function renderReport(results, { run }) {
   const picks = pickWorkers(results.filter((r) => r.runId?.startsWith('sweep-') || r.scenario === 'load'));
   if (results.some((r) => r.runId?.startsWith('sweep-'))) {
     lines.push('## Worker count pick', '', `Smallest pool size within 5 % of the best play fps min (or whose spread overlaps it). Sizes over ${CORES} run past this Mac's ${CORES} cores.`, '');
-    lines.push('| kind · target | picked | its fps | best size | best fps | curve (size: fps / CPU ms/s / heap MB) |', '| --- | --- | --- | --- | --- | --- |');
+    lines.push('| kind · target | picked | its fps | best size | best fps | curve (size: fps / main + worker trace ms/s / heap MB) |', '| --- | --- | --- | --- | --- | --- |');
     for (const p of picks) {
       const curve = p.curve.map((c) => `${c.workers}${c.workers > CORES ? '*' : ''}: ${c.fps ?? '–'} / ${c.cpu === null ? '–' : fmt(c.cpu)} / ${c.mem ?? '–'}`).join('; ');
       lines.push(`| ${p.kind} · ${p.target} | ${p.picked ?? '–'} | ${p.pickedScore ?? '–'} | ${p.topSize ?? '–'} | ${p.topScore ?? '–'} | ${curve} |`);
@@ -272,10 +272,10 @@ export function renderReport(results, { run }) {
   lines.push('', 'KR2–KR5 (spam, sync, 1:1, DAL) do not depend on the renderer: run once with the default (`pnpm test:okr`).', '');
   lines.push('## How far to trust it', '');
   lines.push('- One machine (8-core Apple Silicon); the ranking is the result, not the absolute numbers.');
-  lines.push('- Web runs are headless Chromium: GPU numbers there are indicative; desktop runs in a real Electron window.');
+  lines.push('- Trace ms/s counts elapsed slices per thread, including waits. Viz + GPU main measures host threads. Device GPU % comes from macOS ioreg across apps.');
   lines.push('- Dropped frames read missing where the trace has no PipelineReporter frames.');
   lines.push('- A worker renderer counts frames it drew, not frames presented; tlottie counts none (play fps missing).');
   lines.push('- Freeze numbers exist only for main-thread renderers; in abort-on they include the time the policy paused plays on purpose.');
-  lines.push('- The CPU drop after a tap includes the tap\'s own work (a reaction sent, a new play started).');
+  lines.push('- The trace time drop after a tap includes the tap\'s own work (a reaction sent, a new play started).');
   return `${lines.join('\n')}\n`;
 }

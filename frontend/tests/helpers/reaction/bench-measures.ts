@@ -44,7 +44,8 @@ export function sliceTimesByThread(events: TraceEvent[]): Record<string, [string
 }
 
 /**
- * Busy time of the renderer main thread, all dedicated workers and the GPU/compositor threads, in ms per second of `w`: the
+ * Elapsed trace coverage (including waits) on renderer main, dedicated workers and CrGpuMain + VizCompositorThread, in ms per second of `w`: the
+ * This measures neither scheduled CPU time nor hardware GPU execution. Compute the per-thread
  * union of every complete slice on the thread (minus `benchmark` markers). Not only the scheduler's RunTask: a worker's requestAnimationFrame callbacks run
  * under a top-level FireAnimationFrame (and the canvas flush after it), outside any RunTask (desktop trace, 8 Dec).
  */
@@ -381,7 +382,7 @@ export function summarizeRun(raw: RawRun): { measures: Measures; missing: Record
   set('abortLatencyMs', latencies.length ? r1(latencies.length % 2 ? latencies[Math.floor(mid)]! : (latencies[mid - 1]! + latencies[mid]!) / 2) : null,
     'no tap stopped a play (policy off, or no tap on a playing reaction)');
 
-  // Abort by interaction: how much main + worker CPU falls in the second after the first tap stop vs the second before.
+  // Abort by interaction: how much main + worker trace coverage falls in the second after the first tap stop vs the second before.
   const firstStop = raw.interact.find((e) => e.event === 'interact.stop' && e.reason === 'tap');
   if (firstStop && raw.trace && raw.markUs) {
     const t = raw.markUs.trace + (Number(firstStop.at) - raw.markUs.page) * 1000;
