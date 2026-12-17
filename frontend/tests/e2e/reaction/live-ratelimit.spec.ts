@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import {
-  KEY_OF, LIVE_SKIP, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, everyMs, liveEnv, messageRows, nonZero,
+  KEY_OF, LIVE_SKIP, barSettledAfterFirstTap, barStill, REACT_LABELS, WireDevice, accountName, addUsers, createGroup, everyMs, liveEnv, messageRows, nonZero,
   openBar, openLiveDevice, pause, pullTruth, readCounts, runId, startCsProxy, startLiveWeb,
 } from './live';
 
@@ -52,6 +52,7 @@ test.describe('live KR2: reaction rate limit', () => {
 
       const ledger: Record<string, number> = {};
       await openBar(page, msg);
+      await barStill(page);
       const keys = Array.from({ length: TAPS }, () => KEY_OF[REACT_LABELS[Math.floor(Math.random() * REACT_LABELS.length)]!]!);
       const began = Date.now();
       let clicks = 0;
@@ -63,6 +64,7 @@ test.describe('live KR2: reaction rate limit', () => {
         const box = await page.getByRole('menuitem', { name: label, exact: true }).boundingBox();
         if (!box) throw new Error(`the open bar has no ${label}`);
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        if (i === 0) await barSettledAfterFirstTap(page);
         ledger[key] = (ledger[key] ?? 0) + 1;
         clicks += 1;
       });
