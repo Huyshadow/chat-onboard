@@ -524,6 +524,24 @@ export async function openBar(page: Page, msg: Locator): Promise<void> {
   await expect(menu).toBeVisible();
 }
 
+/** The open bar's reacts stand still: the same boxes two frames apart. The bar moves twice on its own: while it unrolls (the reacts
+ * pop in one after another), and after my first tap, when the "Remove my reactions" ✕ joins its end and, the bar being anchored on
+ * that side, every react slides about 29 px. Timed clicks read a react's box and click it a moment later, so they wait for both. */
+export async function barStill(page: Page): Promise<void> {
+  await page.waitForFunction(() => new Promise<boolean>((resolve) => {
+    const boxes = () => Array.from(document.querySelectorAll('[role="menu"][aria-label="Pick a reaction"] [role="menuitem"]'))
+      .map((e) => { const r = e.getBoundingClientRect(); return `${r.x},${r.y},${r.width}`; }).join('|');
+    const before = boxes();
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(before !== '' && before === boxes())));
+  }));
+}
+
+/** After my first tap: the ✕ has joined the bar and the reacts have slid into their place. */
+export async function barSettledAfterFirstTap(page: Page): Promise<void> {
+  await expect(page.getByRole('menu', { name: 'Pick a reaction' }).getByRole('menuitem', { name: 'Remove my reactions' })).toBeVisible();
+  await barStill(page);
+}
+
 /** One react of a message's open bar. */
 export const barItem = (msg: Locator, label: string) => msg.getByRole('menuitem', { name: label, exact: true });
 

@@ -3,7 +3,7 @@ import { recordCheck } from '../../helpers/reaction/report';
 import { recordSeries } from '../../helpers/reaction/series';
 import { maxInRollingWindow } from '../../helpers/reaction/stats';
 import {
-  KEY_OF, LIVE_SKIP, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, chipOf, createGroup, everyMs, liveEnv, messageRows, nonZero,
+  KEY_OF, LIVE_SKIP, barSettledAfterFirstTap, barStill, LONG_TASK_MS, REACT_LABELS, WireDevice, accountName, addUsers, chipOf, createGroup, everyMs, liveEnv, messageRows, nonZero,
   openBar, openLiveDevice, clientMode, statusOf, pageNow, pause, probeControl, pullTruth, readCounts, readPlays, readWindow, readTotals, runId, saveLiveSeries, startCsProxy, startLiveWeb, watchTotals,
 } from './live';
 
@@ -53,6 +53,7 @@ test.describe('live OKR 2: reaction spam', () => {
 
       // Open the bar and learn where the six reacts are; the pointer is then moved from react to react by the taps themselves.
       await openBar(page, msg);
+      await barStill(page);
       const first = Array.from({ length: BAR_TAPS }, () => REACT_LABELS[Math.floor(Math.random() * REACT_LABELS.length)]!);
 
       const start = await pageNow(page);
@@ -65,6 +66,7 @@ test.describe('live OKR 2: reaction spam', () => {
         const box = await page.getByRole('menuitem', { name: first[i]!, exact: true }).boundingBox();
         if (!box) throw new Error(`the open bar has no ${first[i]}`);
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        if (i === 0) await barSettledAfterFirstTap(page);
         tapped(key);
         clicks += 1;
       });
