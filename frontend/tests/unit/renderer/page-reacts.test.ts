@@ -300,9 +300,30 @@ describe('the lane on the Page: REACT batches, ACK order, connection', () => {
     expect(t.sent).toHaveLength(1);
     t.reacts.connection('syncing');
     await tick();
+    // getDifference is still running: no reaction pull and no resend yet.
+    expect(t.pulls).toHaveLength(1);
+    expect(t.sent).toHaveLength(1);
+    t.reacts.event({ type: 'caughtUp' });
+    await tick();
     expect(t.pulls).toHaveLength(2);
     expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1'], ['r1']]);
     expect(t.sent[1]).toEqual(t.sent[0]);
+  });
+
+  it('the reaction lane waits while messages are syncing (getDifference first)', async () => {
+    const t = setup();
+    t.reacts.identity({ user: 'bob', device: 'dev-1' });
+    t.reacts.tap(theirs(3), heart);
+    t.reacts.connection('syncing');
+    await tick();
+    t.clock.advance(500);
+    expect(t.pulls).toEqual([]);
+    expect(t.sent).toEqual([]);
+    t.reacts.event({ type: 'caughtUp' });
+    await tick();
+    t.clock.advance(500);
+    expect(t.pulls).toEqual(['pull']);
+    expect(t.sent.map((s) => s.ops.map((o) => o.client_react_id))).toEqual([['r1']]);
   });
 
   it('a repeated online status does not pull or resend again', async () => {
@@ -354,6 +375,11 @@ describe('restart and logout', () => {
     const view = again.reacts.view(theirs(3), db(['alice', 'heart', 1]), 4);
     expect(rowsOf(view)).toEqual(['alice heart 1']);
     expect(view).toMatchObject({ pending: false, sending: true });
+    await tick();
+    // getDifference first: the lane waits for the engine to go online.
+    expect(again.pulls).toEqual([]);
+    expect(again.sent).toEqual([]);
+    again.reacts.connection('online');
     await tick();
     expect(again.pulls).toEqual(['pull']);
     expect(again.sent).toEqual([{ convId: 1, ops: first.sent[0]!.ops }]);
