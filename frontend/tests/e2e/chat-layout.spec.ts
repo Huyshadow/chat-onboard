@@ -5,6 +5,34 @@ import { fakeServer } from '../helpers/fake-cs';
 import { launchApp, signInDesktop } from './helpers';
 import { signInWeb, webOptions } from '../helpers/web-accounts';
 
+test('web: a long word in the composer wraps inside the field instead of widening it', async () => {
+  const fixture = fakeServer('layout-long-word-test', new Map([[1, [{ seq: 1, sender: 'bob', body: 'hi' }]]]), { http: true });
+  let bridge: Awaited<ReturnType<typeof startWebServer>> | undefined;
+  let browser: Browser | undefined;
+  try {
+    const server = `localhost:${await fixture.listen()}`;
+    bridge = await startWebServer(webOptions(server, path.resolve('.run/web-chat/client'), fixture.httpUrl));
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 801 } });
+    await page.goto(bridge.url);
+    await signInWeb(page, 'alice');
+    await page.getByRole('button', { name: /^Conversation 1\b/ }).click();
+    const field = page.getByLabel('Message', { exact: true });
+    await field.fill('haha'.repeat(80));
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 801 });
+      const [fieldBox, formBox] = await Promise.all([field.boundingBox(), page.locator('.chat-composer').boundingBox()]);
+      expect(fieldBox!.x + fieldBox!.width).toBeLessThanOrEqual(formBox!.x + formBox!.width + 0.5);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport();
+    }
+  } finally {
+    await browser?.close();
+    await bridge?.close();
+    await fixture.close();
+  }
+});
+
 test('web: long sent history scrolls inside the thread without scrolling the document', async () => {
   const fixture = fakeServer('layout-overflow-test', new Map([[1, Array.from({ length: 60 }, (_, i) => ({
     seq: i + 1, sender: 'alice', body: `Sent message ${i + 1}`,
