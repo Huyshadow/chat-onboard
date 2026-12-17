@@ -463,7 +463,7 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     expect(host()!.children).toHaveLength(0);
   });
 
-  it('a long press with nothing downloaded zooms the still past the big play size, to 160 px', async () => {
+  it('a long press with nothing downloaded zooms the still to the big play canvas, 112 px', async () => {
     stubAnimate();
     const fake = new FakeRenderer();
     const src = source();
@@ -471,7 +471,7 @@ describe('ReactionLottie, a clip that is not downloaded (react asset sync)', () 
     expect(fake.plays).toHaveLength(0);
     expect(src.missingCalls.map(([, p]) => p)).toEqual(['effect', 'activate', 'center']);
     expect(host()!.children.length).toBe(1);
-    expect(zooms[0]![1]!.transform).toBe('scale(8)'); // 20 px icon → 160 px, past the big play's 112 px square
+    expect(zooms[0]![1]!.transform).toBe('scale(5.6)'); // 20 px icon → 112 px, the big play's canvas square
     await act(async () => { for (const f of finishers) f(); });
     expect(onDone).toHaveBeenCalledWith('ended');
   });
