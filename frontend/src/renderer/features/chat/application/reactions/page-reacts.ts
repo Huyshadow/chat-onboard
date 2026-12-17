@@ -75,7 +75,8 @@ export interface PageReacts {
   dispose(): void;
 }
 
-const UP = new Set(['syncing', 'online']);
+// The lane starts once the engine is online, i.e. after getDifference has caught up: the messages are stored before their reactions are pulled.
+const UP = new Set(['online']);
 const revKey = (convId: number, serverId: number) => `${convId}:${serverId}`;
 const sortRows = (a: { userId: string; reactKey: string }, b: { userId: string; reactKey: string }) =>
   a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : a.reactKey < b.reactKey ? -1 : a.reactKey > b.reactKey ? 1 : 0;
