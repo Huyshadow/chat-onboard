@@ -7,7 +7,7 @@ import { bundledClipText, partUrl } from '@renderer/lib/reaction-anim/assets/par
 import { useReactionRenderer } from '../renderer-context';
 import { ReactPartSourceContext, type ReactPartSource } from '../part-source';
 import { FrameCatalogue, ReactIcon } from './ReactIcon';
-import { playFallbackBurst, ZOOM_BIG_MS, ZOOM_BIG_PX, ZOOM_HOVER_MS, ZOOM_HOVER_SCALE, ZOOM_TAP_MS, type Burst } from './fallback-burst';
+import { playFallbackBurst, ZOOM_BIG_MS, ZOOM_HOVER_MS, ZOOM_HOVER_SCALE, ZOOM_TAP_MS, type Burst } from './fallback-burst';
 
 type ReactionClip = 'hover' | 'center' | 'tap' | 'big';
 
@@ -172,13 +172,13 @@ export function ReactionLottie({ reactKey, size, clip, loop = false, onDone, onE
     // Every part looked for and not on the device is reported, and wanted: a clip that plays without one (a tap with no `around`) asks for it too.
     if (wants.current) for (const part of lacking) source.current.missing(reactKey, part);
     if (!plan) {
-      // Nothing downloaded to play: no wait, no network. A tap zooms the still to its `center` size, a long press past the big play's
-      // square (ZOOM_BIG_PX), a hover (when asked) a little, meanwhile; else the still stays.
+      // Nothing downloaded to play: no wait, no network. A tap zooms the still to its `center` size, a long press to the big play's
+      // canvas square (BIG_PX), a hover (when asked) a little, meanwhile; else the still stays.
       const hover = clip === 'hover' && hoverZoom.current;
       if (clip === 'tap' || clip === 'big' || hover) {
         burst = playFallbackBurst({
           host: el, still: wrap.current?.querySelector('[data-react-key]') ?? null, size,
-          zoomPx: clip === 'big' ? ZOOM_BIG_PX : hover ? Math.round(size * ZOOM_HOVER_SCALE) : tapCenterPx(size),
+          zoomPx: clip === 'big' ? BIG_PX : hover ? Math.round(size * ZOOM_HOVER_SCALE) : tapCenterPx(size),
           durationMs: clip === 'big' ? ZOOM_BIG_MS : hover ? ZOOM_HOVER_MS : ZOOM_TAP_MS,
           ...(hover && { fade: false }),
           onEnd: () => {
