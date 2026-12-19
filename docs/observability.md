@@ -302,3 +302,37 @@ The collector counts what it refuses, by reason, and logs one line per reason pe
 | Metric | Labels | Meaning |
 | --- | --- | --- |
 | `chat_collector_refused_total` | `reason`: `too_large` (a POST body over 4 MB, the request got 413), `bad_json` (a line that is not JSON), `bad_event` (JSON that is not an event), `error` (the request failed another way) | Events or bodies the collector did not take. A bad line is dropped alone and the request still answers 204 |
+
+---
+
+## 9. Health: red means look here next
+
+The logs answer "why"; they do not say "is it healthy". The top row of the Grafana dashboard *Reactions* does: one
+cell per question, green or red against a fixed line, and the *Firing now* table lists the alert rules
+(`backend/deploy/observe/rules/reactions.rules.yml`, group `reaction-health`) that are red now. Every rule's
+`description` is the next step, so a red cell tells you where to go; the table below is the same in one place.
+Where an OKR test already gates the number, the line is the same (FPS 50 = `FPS_MIN` of the live specs).
+The others are proposals: the 500 ms bounds leave room under KR3's 1 s p95 convergence, and 100 ms is the usual
+"feels instant" line. Change a line in the rule, the dashboard cell and this table together.
+
+| Question | Cell / alert | Healthy | Red: look at | Then |
+| --- | --- | --- | --- | --- |
+| Does a tap feel instant? | Tap to paint p95 / `ClientTapToPaintSlow` | p95 ≤ 100 ms | Live page: the slow tap row, its stages | Long with high CPU / low FPS: main thread busy (animations, a big render). Long only at the ACK stage: next row |
+| Is the server fast? | Ack p99 / `ReactAckSlow` | p99 ≤ 500 ms | Loki `{job="chat-backend"} \|= "msg=react.batch" \| logfmt \| total_ms > 500` → a `trace_id` | Oldest open transaction high: `PgOldestXactHigh`. Else the core's apply time for that batch |
+| Is the server failing? | Failed acks + pulls / `ReactAckErrors`, `ReactPullErrors` | 0 | The INFO `react.batch` / `react.pull` lines (OK lines are debug) | `RETRY`/`error`: the core call failed or timed out. pull `retry`: Postgres error. `bad_request`: a client build sends a bad pull |
+| Is catching up fast? | Pull p99 / `ReactPullSlow` | p99 ≤ 500 ms | Oldest open transaction first, then `react.pull` rows / more | A stuck horizon holds every pull. A long backlog paged by one device is slow but correct |
+| Is the screen smooth? | Lowest FPS / `ClientFpsLow` | ≥ 50 fps | CPU panel of that device; plays started on the live page | A hidden or background window is throttled by the browser: not a bug. A reaction storm: the power ladder level |
+| Does every tap reach the server? | Stuck reactions / `ClientReactStuck` | 0 (inflight drains within 2 min) | Live page: that device's taps with no `react.acked`; grep the `op_id` in the backend logs | No server line: it never arrived (socket). A line but no ACK: the "server failing" row |
+| Is every device right? | Diverged (Loki, time range) | 0 | Explore `{job="chat-client", event="react.diverged"}`: `conv_id`, `msg_id`, `local_rev` vs `server_rev` | Data is wrong on a screen: top priority. Reproduce with that conv in `scripts/okr/kr3-sync.sh` |
+| Does every device hear about it? | Signals dropped / `ReactSignalsDropped` (info) | 0 | Signals sent / merged / dropped panel | Not a loss: the next pull repairs it. Many on one chat: the big-group throttle should merge more |
+
+Rate limited is not a health signal: under spam it is the design working (KR2). It turns into one only when a user
+who is not spamming gets it, which a count cannot tell; look at the `react.batch` lines with `status=RATE_LIMITED`.
+
+Test the rules after a change, from `backend/deploy/observe`:
+
+```bash
+docker run --rm -v "$PWD:/w" -w /w/rules --entrypoint promtool prom/prometheus:v2.55.1 test rules reactions.rules.test.yml
+```
+
+Prometheus reads the rule files at start: `scripts/demo.sh observe down && scripts/demo.sh observe up` to load a change.

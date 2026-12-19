@@ -23,3 +23,85 @@ groups:
           severity: warning
         annotations:
           summary: "pg_oldest_xact_ms cannot be read (-1); PgOldestXactHigh cannot fire"
+
+  # Health of a reaction, one rule per question (docs/observability.md section 9). Each threshold is the
+  # line between "healthy" and "look now"; the description is the next step, so a red cell says where to
+  # go. Where an OKR test already gates the number, the rule uses the same line (named per rule).
+  - name: reaction-health
+    rules:
+      # Is the server fast? REACT read → ACK queued. Bucket bounds are 200/500/1000 ms (histogram.go), so
+      # 500 is a bound, and it leaves room under KR3's 1 s p95 convergence for the pull that follows.
+      - alert: ReactAckSlow
+        expr: histogram_quantile(0.99, sum by (stack, le) (rate(react_ack_ms_bucket{job="cs"}[5m]))) > 500
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "REACT ack p99 is {{ $value | humanize }} ms (> 500 ms)"
+          description: "Loki: {job=\"chat-backend\"} |= \"msg=react.batch\" | logfmt | total_ms > 500, take a trace_id, then check pg_oldest_xact_ms (PgOldestXactHigh) and the core's react apply time."
+      # Is the server failing? RETRY or an ERROR frame: the client must send the batch again.
+      - alert: ReactAckErrors
+        expr: sum by (stack) (rate(react_acks{job="cs",key=~"RETRY|error"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }}/s REACT batches answered RETRY or ERROR"
+          description: "Loki: {job=\"chat-backend\", level=\"INFO\"} |= \"msg=react.batch\" != \"status=OK\" and the core's ERROR lines at the same time: the core call failed or timed out."
+      # Is catching up fast? GET /reacts/log on the core, same bound as the ack.
+      - alert: ReactPullSlow
+        expr: histogram_quantile(0.99, sum by (stack, le) (rate(react_pull_ms_bucket{job="core"}[5m]))) > 500
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reaction pull p99 is {{ $value | humanize }} ms (> 500 ms)"
+          description: "Check PgOldestXactHigh first (a stuck horizon holds every pull), then the react.pull lines' rows/more: a device paging a long backlog is slow but correct."
+      # Is catching up failing? retry = the log read failed; bad_request = a client sends a malformed pull.
+      # OK, RESYNC_REQUIRED and forbidden are answers, not failures.
+      - alert: ReactPullErrors
+        expr: sum by (stack, key) (rate(react_pulls{job="core",key=~"retry|bad_request"}[5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }}/s reaction pulls answered {{ $labels.key }}"
+          description: "Loki: {job=\"chat-backend\", level=\"INFO\"} |= \"msg=react.pull\" |= \"{{ $labels.key }}\". retry: Postgres error on the core. bad_request: client build sends a bad conv/since/limit."
+      # Does every device hear about it? A dropped SIGNAL is repaired by the next pull, so this is a
+      # hint (outboxes full: slow sockets or a flood), not loss.
+      - alert: ReactSignalsDropped
+        expr: sum by (stack) (increase(react_signals_dropped{job="cs"}[5m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $value | humanize }} REACT signals dropped in 5 m (socket outbox full)"
+          description: "Receivers show the change only at their next pull. Look at react_signals_sent vs merged: a flood on one chat means the big-group throttle should merge more."
+      # Does a tap feel instant? Tap to next paint on the tapping device. No OKR gate exists for it;
+      # 100 ms is the usual "instant" line and a TAP_BUCKETS bound (collector.mjs).
+      - alert: ClientTapToPaintSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(chat_client_tap_to_paint_ms_bucket{job="collector"}[5m]))) > 100
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tap to paint p95 is {{ $value | humanize }} ms (> 100 ms)"
+          description: "Live page http://127.0.0.1:7090/: open a slow tap row, see which stage is long. Same time high CPU / low FPS = the main thread is busy (animations, a long list render)."
+      # Is the screen smooth? Same line as KR1/KR2 (FPS_MIN = 50 in the live specs). A device that stops
+      # posting drops out after 30 s (collector DEVICE_STALE_MS), so a closed window does not fire.
+      - alert: ClientFpsLow
+        expr: chat_client_fps{job="collector"} < 50
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Device {{ $labels.device }} draws {{ $value }} fps (< 50)"
+          description: "Check the CPU panel of the same device: a hidden/background window is throttled by the browser and is not a bug. Otherwise count plays started on the live page (reaction storm) and the power ladder level."
+      # Does every tap reach the server? A tap sent and never ACKed keeps inflight above 0. Under spam it
+      # comes and goes; never 0 for 2 minutes means the ACK is lost and the outbox is stuck.
+      - alert: ClientReactStuck
+        expr: min_over_time(chat_client_react_queue{job="collector",state="inflight"}[2m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Device {{ $labels.device }} has {{ $value }} reaction ops sent and not ACKed for 2 m"
+          description: "Live page: its taps with no react.acked. Loki: the op_id in {job=\"chat-backend\"} |= \"<op_id>\". No server line = never arrived (socket); a line with no ACK = check ReactAckErrors."
