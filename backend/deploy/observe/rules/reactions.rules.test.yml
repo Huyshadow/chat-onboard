@@ -32,3 +32,134 @@ tests:
           - exp_labels: {severity: warning, stack: demo}
             exp_annotations:
               summary: "pg_oldest_xact_ms cannot be read (-1); PgOldestXactHigh cannot fire"
+  # reaction-health. Healthy stack "demo" next to a sick stack "live": only "live" fires.
+  - interval: 15s
+    input_series:
+      # demo: every ack <= 100 ms. live: every ack in 500-1000 ms.
+      - series: 'react_ack_ms_bucket{job="cs",stack="demo",instance="a",le="100"}'
+        values: '0+10x20'
+      - series: 'react_ack_ms_bucket{job="cs",stack="demo",instance="a",le="500"}'
+        values: '0+10x20'
+      - series: 'react_ack_ms_bucket{job="cs",stack="demo",instance="a",le="1000"}'
+        values: '0+10x20'
+      - series: 'react_ack_ms_bucket{job="cs",stack="demo",instance="a",le="+Inf"}'
+        values: '0+10x20'
+      - series: 'react_ack_ms_bucket{job="cs",stack="live",instance="b",le="100"}'
+        values: '0x20'
+      - series: 'react_ack_ms_bucket{job="cs",stack="live",instance="b",le="500"}'
+        values: '0x20'
+      - series: 'react_ack_ms_bucket{job="cs",stack="live",instance="b",le="1000"}'
+        values: '0+10x20'
+      - series: 'react_ack_ms_bucket{job="cs",stack="live",instance="b",le="+Inf"}'
+        values: '0+10x20'
+      # The same shapes for the pull histogram on the core.
+      - series: 'react_pull_ms_bucket{job="core",stack="demo",instance="a",le="100"}'
+        values: '0+10x20'
+      - series: 'react_pull_ms_bucket{job="core",stack="demo",instance="a",le="+Inf"}'
+        values: '0+10x20'
+      - series: 'react_pull_ms_bucket{job="core",stack="live",instance="b",le="500"}'
+        values: '0x20'
+      - series: 'react_pull_ms_bucket{job="core",stack="live",instance="b",le="1000"}'
+        values: '0+10x20'
+      - series: 'react_pull_ms_bucket{job="core",stack="live",instance="b",le="+Inf"}'
+        values: '0+10x20'
+      # Acks: demo only OK and RATE_LIMITED (answers, not failures); live has RETRY.
+      - series: 'react_acks{job="cs",stack="demo",instance="a",key="OK"}'
+        values: '0+10x20'
+      - series: 'react_acks{job="cs",stack="demo",instance="a",key="RATE_LIMITED"}'
+        values: '0+5x20'
+      - series: 'react_acks{job="cs",stack="live",instance="b",key="RETRY"}'
+        values: '0+1x20'
+      # Pulls: demo RESYNC_REQUIRED and forbidden only; live retry.
+      - series: 'react_pulls{job="core",stack="demo",instance="a",key="RESYNC_REQUIRED"}'
+        values: '0+1x20'
+      - series: 'react_pulls{job="core",stack="demo",instance="a",key="forbidden"}'
+        values: '0+1x20'
+      - series: 'react_pulls{job="core",stack="live",instance="b",key="retry"}'
+        values: '0+1x20'
+      # Signals: demo flat, live drops 3.
+      - series: 'react_signals_dropped{job="cs",stack="demo",instance="a"}'
+        values: '0x20'
+      - series: 'react_signals_dropped{job="cs",stack="live",instance="b"}'
+        values: '0 0 0 0 0 0 0 0 0 0 3x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ReactAckSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, stack: live}
+            exp_annotations:
+              summary: "REACT ack p99 is 995 ms (> 500 ms)"
+              description: "Loki: {job=\"chat-backend\"} |= \"msg=react.batch\" | logfmt | total_ms > 500, take a trace_id, then check pg_oldest_xact_ms (PgOldestXactHigh) and the core's react apply time."
+      - eval_time: 5m
+        alertname: ReactAckErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, stack: live}
+            exp_annotations:
+              summary: "66.67m/s REACT batches answered RETRY or ERROR"
+              description: "Loki: {job=\"chat-backend\", level=\"INFO\"} |= \"msg=react.batch\" != \"status=OK\" and the core's ERROR lines at the same time: the core call failed or timed out."
+      - eval_time: 5m
+        alertname: ReactPullSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, stack: live}
+            exp_annotations:
+              summary: "Reaction pull p99 is 995 ms (> 500 ms)"
+              description: "Check PgOldestXactHigh first (a stuck horizon holds every pull), then the react.pull lines' rows/more: a device paging a long backlog is slow but correct."
+      - eval_time: 5m
+        alertname: ReactPullErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, stack: live, key: retry}
+            exp_annotations:
+              summary: "66.67m/s reaction pulls answered retry"
+              description: "Loki: {job=\"chat-backend\", level=\"INFO\"} |= \"msg=react.pull\" |= \"retry\". retry: Postgres error on the core. bad_request: client build sends a bad conv/since/limit."
+      - eval_time: 4m
+        alertname: ReactSignalsDropped
+        exp_alerts:
+          - exp_labels: {severity: info, stack: live}
+            exp_annotations:
+              summary: "3 REACT signals dropped in 5 m (socket outbox full)"
+              description: "Receivers show the change only at their next pull. Look at react_signals_sent vs merged: a flood on one chat means the big-group throttle should merge more."
+  # Client side (the collector). Device d1 healthy, d2 slow and stuck.
+  - interval: 15s
+    input_series:
+      # Taps: all in 100-200 ms.
+      - series: 'chat_client_tap_to_paint_ms_bucket{job="collector",instance="c",le="100"}'
+        values: '0x20'
+      - series: 'chat_client_tap_to_paint_ms_bucket{job="collector",instance="c",le="200"}'
+        values: '0+4x20'
+      - series: 'chat_client_tap_to_paint_ms_bucket{job="collector",instance="c",le="+Inf"}'
+        values: '0+4x20'
+      - series: 'chat_client_fps{job="collector",instance="c",device="d1"}'
+        values: '60x20'
+      # d2: one 1 s dip (one sample) then low from t=1m.
+      - series: 'chat_client_fps{job="collector",instance="c",device="d2"}'
+        values: '60 40 60 60 30x16'
+      # d1 inflight comes and goes under spam; d2 is stuck at 2.
+      - series: 'chat_client_react_queue{job="collector",instance="c",device="d1",state="inflight"}'
+        values: '3 0 5 0 2 0 4 0 1 0 6 0 2 0 3 0 1 0 2 0 1'
+      - series: 'chat_client_react_queue{job="collector",instance="c",device="d2",state="inflight"}'
+        values: '2x20'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ClientFpsLow
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ClientTapToPaintSlow
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Tap to paint p95 is 195 ms (> 100 ms)"
+              description: "Live page http://127.0.0.1:7090/: open a slow tap row, see which stage is long. Same time high CPU / low FPS = the main thread is busy (animations, a long list render)."
+      - eval_time: 5m
+        alertname: ClientFpsLow
+        exp_alerts:
+          - exp_labels: {severity: warning, job: collector, instance: c, device: d2}
+            exp_annotations:
+              summary: "Device d2 draws 30 fps (< 50)"
+              description: "Check the CPU panel of the same device: a hidden/background window is throttled by the browser and is not a bug. Otherwise count plays started on the live page (reaction storm) and the power ladder level."
+      - eval_time: 5m
+        alertname: ClientReactStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, job: collector, instance: c, device: d2, state: inflight}
+            exp_annotations:
+              summary: "Device d2 has 2 reaction ops sent and not ACKed for 2 m"
+              description: "Live page: its taps with no react.acked. Loki: the op_id in {job=\"chat-backend\"} |= \"<op_id>\". No server line = never arrived (socket); a line with no ACK = check ReactAckErrors."
