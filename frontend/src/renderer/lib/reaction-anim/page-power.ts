@@ -69,6 +69,8 @@ export function startPagePower(factory: ReactionRendererFactory, deps: PagePower
   let machine: PowerSignals = deps.initial ?? {};
   // The page's own readings (CPU pressure, jank), each once it held (see `held`).
   const page: Pick<PowerSignals, 'cpu' | 'jank'> = {};
+  // The level's solo (power-ladder.ts) can change while the level stays: minimal from the battery, then the CPU reads critical.
+  let solo = false;
   let timer: unknown = null;
   let stopped = false;
 
@@ -78,9 +80,11 @@ export function startPagePower(factory: ReactionRendererFactory, deps: PagePower
     const target = targetLevel(signals, c);
     const from = ladder.level();
     const level = ladder.update(target);
-    if (level !== from) {
-      setPagePowerLimits(factory, powerLimits(level, c));
-      deps.observer?.()?.emit('anim.power', { level, from, target, ...signals });
+    const limits = powerLimits(level, c, signals);
+    if (level !== from || limits.solo !== solo) {
+      solo = limits.solo;
+      setPagePowerLimits(factory, limits);
+      deps.observer?.()?.emit('anim.power', { level, from, target, solo, ...signals });
       deps.onLevel?.(level, signals);
     }
     watch(level, target);

@@ -76,13 +76,21 @@ describe('createPowerLadder: down at once, up one step per REACTION_POWER_UP_MS'
 
 describe('powerLimits', () => {
   it('full = the configured limits', () => {
-    expect(powerLimits('full', c)).toEqual({ receive: { small: 32, big: 1 }, smallCap: 40, maxLoaded: 24, addWorkers: true });
+    expect(powerLimits('full', c)).toEqual({ receive: { small: 32, big: 1 }, smallCap: 40, maxLoaded: 24, addWorkers: true, hover: true, solo: false });
   });
   it('reduced = the REACTION_POWER_REDUCED_* keys', () => {
-    expect(powerLimits('reduced', c)).toEqual({ receive: { small: 12, big: 1 }, smallCap: 20, maxLoaded: 12, addWorkers: true });
+    expect(powerLimits('reduced', c)).toEqual({ receive: { small: 12, big: 1 }, smallCap: 20, maxLoaded: 12, addWorkers: true, hover: false, solo: false });
   });
   it('minimal = no received plays, my own under a small cap, the fixed pool only', () => {
-    expect(powerLimits('minimal', c)).toEqual({ receive: { small: 0, big: 0 }, smallCap: 8, maxLoaded: 6, addWorkers: false });
+    expect(powerLimits('minimal', c)).toEqual({ receive: { small: 0, big: 0 }, smallCap: 8, maxLoaded: 6, addWorkers: false, hover: false, solo: false });
+  });
+  it('minimal from a critical CPU or jank is solo; from anything else it is not', () => {
+    expect(powerLimits('minimal', c, { cpu: 'critical' }).solo).toBe(true);
+    expect(powerLimits('minimal', c, { jank: 'critical', onBattery: true }).solo).toBe(true);
+    expect(powerLimits('minimal', c, { lowPowerMode: true, jank: 'serious' }).solo).toBe(false);
+    // Still climbing from a critical CPU that has eased: no longer solo.
+    expect(powerLimits('minimal', c, { cpu: 'nominal' }).solo).toBe(false);
+    expect(powerLimits('reduced', c, { cpu: 'critical' }).solo).toBe(false);
   });
   it('REACTION_RECEIVE_LIMIT=0 has no share until minimal', () => {
     const off = { ...c, receiveLimit: false };

@@ -6,9 +6,10 @@ import { MAX_LOADED } from '../workers/lottie-player';
 
 // How hard the reaction animations may work (REACTION_POWER_LADDER=1; off by default). Three levels:
 //   full     everything as configured
-//   reduced  fewer received plays at once, a lower small cap, fewer clips kept loaded per worker
+//   reduced  fewer received plays at once, a lower small cap, fewer clips kept loaded per worker, picker hover clips still
 //   minimal  received taps show the still (their count still grows), my own taps play under a small cap, the workers added
-//            under load are stopped as soon as they are idle (only stopping a worker gives its wasm heap back)
+//            under load are stopped as soon as they are idle (only stopping a worker gives its wasm heap back); when the CPU or
+//            the page's jank is what reads critical, only one of my plays at a time (a tap or a long press, the newest wins)
 // The level drops at once to the worst any signal asks for and climbs one step at a time after REACTION_POWER_UP_MS of
 // better signals. A change only touches plays that start after it; a play already running ends as it would.
 
@@ -75,23 +76,35 @@ export function createPowerLadder(opts: { upMs: number; now: () => number }): Po
   };
 }
 
-/** What one level allows: the page's received share, the renderer's small cap, clips kept loaded per worker, and whether the pool may grow. */
+/**
+ * What one level allows: the page's received share, the renderer's small cap, clips kept loaded per worker, whether the pool may grow,
+ * whether picker hover clips play, and `solo` (one animation at a time: decorators/power-limit-renderer.ts).
+ */
 export interface PowerLimits {
   receive: { small: number; big: number };
   smallCap: number;
   maxLoaded: number;
   addWorkers: boolean;
+  hover: boolean;
+  solo: boolean;
 }
 
 type LimitKeys = Pick<ReactionConfig, 'receiveLimit' | 'powerReducedShare' | 'powerReducedSmallCap' | 'powerReducedLoaded' | 'powerMinimalSmallCap' | 'powerMinimalLoaded'>;
 
-export function powerLimits(level: PowerLevel, c: LimitKeys): PowerLimits {
+/** `signals`: the ones that set the level; minimal from a critical CPU or jank is also solo. */
+export function powerLimits(level: PowerLevel, c: LimitKeys, signals: PowerSignals = {}): PowerLimits {
   // REACTION_RECEIVE_LIMIT=0 (no share) stays without one until minimal, which shows received taps as stills either way.
   const small = c.receiveLimit ? RECEIVE_PLAYS_SMALL : Infinity;
   const big = c.receiveLimit ? RECEIVE_PLAYS_BIG : Infinity;
-  if (level === 'minimal') return { receive: { small: 0, big: 0 }, smallCap: c.powerMinimalSmallCap, maxLoaded: c.powerMinimalLoaded, addWorkers: false };
-  if (level === 'reduced') {
-    return { receive: { small: Math.min(small, c.powerReducedShare), big }, smallCap: c.powerReducedSmallCap, maxLoaded: c.powerReducedLoaded, addWorkers: true };
+  if (level === 'minimal') {
+    const solo = signals.cpu === 'critical' || signals.jank === 'critical';
+    return { receive: { small: 0, big: 0 }, smallCap: c.powerMinimalSmallCap, maxLoaded: c.powerMinimalLoaded, addWorkers: false, hover: false, solo };
   }
-  return { receive: { small, big }, smallCap: SMALL_CAP, maxLoaded: MAX_LOADED, addWorkers: true };
+  if (level === 'reduced') {
+    return {
+      receive: { small: Math.min(small, c.powerReducedShare), big }, smallCap: c.powerReducedSmallCap, maxLoaded: c.powerReducedLoaded, addWorkers: true,
+      hover: false, solo: false,
+    };
+  }
+  return { receive: { small, big }, smallCap: SMALL_CAP, maxLoaded: MAX_LOADED, addWorkers: true, hover: true, solo: false };
 }
