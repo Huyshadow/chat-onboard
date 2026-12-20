@@ -357,7 +357,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
             // --i, --col and --row time each react's pop-in: along the bar as it unrolls, diagonally down the panel's grid (thread.css).
             <span key={r.id} className="chat-frame-cell" data-label={r.label}
               style={{ '--i': i, '--col': i % PANEL_COLUMNS, '--row': Math.floor(i / PANEL_COLUMNS) } as CSSProperties}>
-              <button type="button" role="menuitem" aria-label={r.label}
+              <button type="button" role="menuitem" aria-label={r.label} data-testid="reaction-btn"
                 data-playing={playing === r.id || undefined}
                 data-holding={holding === r.id || undefined}
                 data-launch={launch === r.id || undefined}

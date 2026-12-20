@@ -84,14 +84,15 @@ export function busyByThread(events: TraceEvent[], w: Window): { mainMsPerS: num
   return { mainMsPerS: rate('main'), workerMsPerS: rate('worker'), gpuMsPerS: rate('gpu') };
 }
 
-/** Frames the compositor presented vs dropped in `w`, from PipelineReporter; null when the trace has none. */
+/** Frames the compositor presented vs dropped in `w`, from PipelineReporter; null when the trace has none. Its args field is
+ * frame_reporter in Chrome 159 and chrome_frame_reporter in older Chromium (Electron's). */
 export function presentedFrames(events: TraceEvent[], w: Window): { presented: number; dropped: number } | null {
   let presented = 0;
   let dropped = 0;
   let any = false;
   for (const e of events) {
     if (e.name !== 'PipelineReporter' || e.ts === undefined || e.ts < w.from || e.ts >= w.to) continue;
-    const state = (e.args?.chrome_frame_reporter as { state?: string } | undefined)?.state;
+    const state = ((e.args?.frame_reporter ?? e.args?.chrome_frame_reporter) as { state?: string } | undefined)?.state;
     if (!state) continue;
     any = true;
     if (state === 'STATE_PRESENTED_ALL' || state === 'STATE_PRESENTED_PARTIAL') presented++;
@@ -170,7 +171,7 @@ export function clickImpact(events: TraceEvent[], w: Window): Record<string, num
   const frames = { near: [0, 0], far: [0, 0] };
   for (const e of events) {
     if (e.name !== 'PipelineReporter' || !inW(e)) continue;
-    const state = (e.args?.chrome_frame_reporter as { state?: string } | undefined)?.state;
+    const state = ((e.args?.frame_reporter ?? e.args?.chrome_frame_reporter) as { state?: string } | undefined)?.state;
     const dropped = state === 'STATE_DROPPED' ? 1 : state?.startsWith('STATE_PRESENTED') ? 0 : null;
     if (dropped === null) continue;
     const side = near(e.ts!) ? frames.near : far(e.ts!) ? frames.far : null;

@@ -1,4 +1,5 @@
 import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
+import { benchWorkerOptions } from '../bench/bench-api';
 import type { WorkerClock } from '@shared/reaction-config';
 import { MAX_REACT_STILL_BYTES } from '@shared/limits';
 import { reactPartSha } from '@shared/react-part-path';
@@ -9,7 +10,8 @@ import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type Rea
 // through the Trusted Types policy before `new Worker()`.
 import animationWorkerUrl from '../workers/reaction-lottie.worker.ts?worker&url';
 
-const startAnimationWorker = () => new Worker(trustedWorkerUrl(animationWorkerUrl), { type: 'module' });
+// A ?bench page names it, so its wasm probe answers the perf bench (bench-api.ts); otherwise a plain module worker.
+const startAnimationWorker = () => new Worker(trustedWorkerUrl(animationWorkerUrl), benchWorkerOptions());
 
 export async function renderLottieStill(file: File, signal: AbortSignal): Promise<File> {
   const data = await file.text();

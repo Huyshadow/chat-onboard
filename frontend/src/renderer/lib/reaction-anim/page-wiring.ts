@@ -9,6 +9,7 @@ import { withPowerLimit, type PowerLimitRenderer } from './decorators/power-limi
 import { withObservation } from './decorators/observed-renderer';
 import type { ReactObserver } from '@shared/observe/event';
 import { benchObserver, benchReceive, withBenchLog } from './bench/bench-hooks';
+import { withBenchFeedback } from './bench/bench-api';
 
 const pageRenderers = new WeakMap<ReactionRendererFactory, ReactionRenderer>();
 // The renderer under the decorators, which the power ladder limits; and the page's current power limits, for what is made later.
@@ -47,6 +48,8 @@ export function pageRenderer(factory: ReactionRendererFactory, observer: ReactOb
     pageRules.set(factory, rules);
     renderer = rules;
   }
+  // The perf bench's ?bench page marks a tap's first frame (bench-api.ts); off it, the renderer itself.
+  renderer = withBenchFeedback(renderer);
   const observe = benchObserver(observer);
   const policy = withInteractStop(renderer, factory.config.interactStop, observe ? { observe } : {});
   const page = withObservation(policy, observer);

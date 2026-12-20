@@ -52,9 +52,10 @@ export const accountName = (run: string, role: string) => `${role}-${run}`;
 export const runId = () => randomUUID().slice(0, 6);
 
 /** Adds accounts with the shared password (the runner's `chat` binary, same as web-parity-live.spec.ts). */
-export function addUsers(live: LiveEnv, names: string[]): void {
+export function addUsers(live: LiveEnv, names: string[], display: Readonly<Record<string, string>> = {}): void {
   for (const name of names) {
-    execFileSync(path.resolve('.run/live/chat'), ['user', 'add', name, '--password-stdin'], { input: `${live.password}\n`, env: process.env, stdio: ['pipe', 'ignore', 'inherit'] });
+    const shown = display[name] ? ['--display', display[name]] : [];
+    execFileSync(path.resolve('.run/live/chat'), ['user', 'add', name, ...shown, '--password-stdin'], { input: `${live.password}\n`, env: process.env, stdio: ['pipe', 'ignore', 'inherit'] });
   }
 }
 
@@ -189,7 +190,7 @@ export interface TruthMsg { rev: number; counts: Record<string, number>; mine: s
 interface WireLogPage { status: string; rows?: LogRow[] | null; last_seq?: number; log_start_seq?: number; more?: boolean }
 
 /** GET /reacts/log as `user`: every row of the chat's log, page after page from the start of what the server keeps. */
-async function readLog(live: LiveEnv, user: string, conv: number): Promise<LogRow[]> {
+export async function readLog(live: LiveEnv, user: string, conv: number): Promise<LogRow[]> {
   const token = await login(live, user, 'truth');
   const rows: LogRow[] = [];
   for (let since = 0; ;) {

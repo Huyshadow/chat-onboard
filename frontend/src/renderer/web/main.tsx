@@ -15,6 +15,8 @@ import { ReactionRendererFactory } from '../lib/reaction-anim/core/renderer-fact
 import { browserPower } from '../lib/reaction-anim/browser-power';
 import { startPagePower } from '../lib/reaction-anim/page-power';
 import { loadBenchRenderers } from '../lib/reaction-anim/bench/register-renderers';
+import { installPageBench } from '../lib/reaction-anim/bench/bench-api';
+import { pageRenderer } from '../lib/reaction-anim/page-wiring';
 import { ReactionFactoryContext } from '../features/chat/presentation/reactions/renderer-context';
 import { DEFAULT_REACTION_CONFIG, reactionConfigOf } from '@shared/reaction-config';
 
@@ -55,6 +57,8 @@ async function start(): Promise<void> {
       document.documentElement.dataset.reactionPowerWhy = JSON.stringify(signals);
     },
   });
+  // The perf bench's window.__bench (bench/bench.mjs): only on a ?bench page, with the same page renderer the chat uses.
+  installPageBench(() => pageRenderer(reactions, probe.observer()));
   const services = createPageServices(probe, createWebPartSource({ ...(isSecureContext && { caches }), probe, want: (key, part, missingFile) => (missingFile ? api.wantReactPart(key, part, true) : api.wantReactPart(key, part)), prefetch: (keys) => api.prefetchReactParts(keys) }));
   root.render(<ReactionFactoryContext.Provider value={reactions}><PageServicesProvider services={services}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api, probe)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate></PageServicesProvider></ReactionFactoryContext.Provider>);
 }
