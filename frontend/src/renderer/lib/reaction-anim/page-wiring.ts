@@ -5,6 +5,7 @@ import type { PowerLimits } from './core/power-ladder';
 import type { ReactionRendererFactory } from './core/renderer-factory';
 import { createReceiveBudget, unlimitedReceiveBudget, type ReceiveBudget } from './core/receive-budget';
 import { withInteractStop } from './decorators/interact-stop-renderer';
+import { withPowerLimit, type PowerLimitRenderer } from './decorators/power-limit-renderer';
 import { withObservation } from './decorators/observed-renderer';
 import type { ReactObserver } from '@shared/observe/event';
 import { benchObserver, benchReceive, withBenchLog } from './bench/bench-hooks';
@@ -13,6 +14,8 @@ const pageRenderers = new WeakMap<ReactionRendererFactory, ReactionRenderer>();
 // The renderer under the decorators, which the power ladder limits; and the page's current power limits, for what is made later.
 const pageRaw = new WeakMap<ReactionRendererFactory, ReactionRenderer>();
 const pageLimits = new WeakMap<ReactionRendererFactory, PowerLimits>();
+// REACTION_POWER_LADDER=1: the play rules the renderers do not know (hover off, solo), above the bench log.
+const pageRules = new WeakMap<ReactionRendererFactory, PowerLimitRenderer>();
 
 const applyRenderLimits = (renderer: ReactionRenderer, l: PowerLimits) => renderer.limit?.({ smallCap: l.smallCap, maxLoaded: l.maxLoaded, addWorkers: l.addWorkers });
 
@@ -21,6 +24,7 @@ export function setPagePowerLimits(factory: ReactionRendererFactory, limits: Pow
   pageLimits.set(factory, limits);
   const renderer = pageRaw.get(factory);
   if (renderer) applyRenderLimits(renderer, limits);
+  pageRules.get(factory)?.setRules({ hover: limits.hover, solo: limits.solo });
   pageBudgets.get(factory)?.setLimits(limits.receive);
 }
 
@@ -36,7 +40,13 @@ export function pageRenderer(factory: ReactionRendererFactory, observer: ReactOb
   const limits = pageLimits.get(factory);
   if (limits) applyRenderLimits(raw, limits);
   // The renderer benchmark's harness logs every play and the policy's stops (bench-hooks.ts); off the harness these are no-ops.
-  const renderer = withBenchLog(raw);
+  let renderer: ReactionRenderer = withBenchLog(raw);
+  if (factory.config.powerLadder) {
+    const rules = withPowerLimit(renderer);
+    if (limits) rules.setRules({ hover: limits.hover, solo: limits.solo });
+    pageRules.set(factory, rules);
+    renderer = rules;
+  }
   const observe = benchObserver(observer);
   const policy = withInteractStop(renderer, factory.config.interactStop, observe ? { observe } : {});
   const page = withObservation(policy, observer);
