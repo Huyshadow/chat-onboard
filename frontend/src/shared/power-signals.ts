@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 // What the machine says about power, heat and memory, for the reaction power ladder (REACTION_POWER_LADDER, power-ladder.ts).
 // Desktop: the main process reads powerMonitor, `pmset -g` (macOS Low Power Mode) and the system memory, and sends the page this
-// whenever a field changes (event `power:signals`). The page adds its own CPU pressure (PressureObserver); the web build has only
-// that and navigator.getBattery(). A field left out is unknown and never lowers the level.
+// whenever a field changes (event `power:signals`). The page adds its own CPU pressure (PressureObserver) and jank (long animation
+// frames); the web build has only those and navigator.getBattery(). A field left out is unknown and never lowers the level.
 
 export const PRESSURE_STATES = ['nominal', 'fair', 'serious', 'critical'] as const;
 export type PressureState = (typeof PRESSURE_STATES)[number];
@@ -22,5 +22,7 @@ export const PowerSignalsWire = z.object({
   recentOoms: z.number().int().min(0).max(1_000).optional(),
   /** Compute Pressure ('cpu'), read in the page. */
   cpu: z.enum(PRESSURE_STATES).optional(),
+  /** The page's own jank: time in long animation frames per 5 s window, read in the page (sees DevTools CPU throttling; `cpu` does not). */
+  jank: z.enum(PRESSURE_STATES).optional(),
 }).strict();
 export type PowerSignals = z.infer<typeof PowerSignalsWire>;

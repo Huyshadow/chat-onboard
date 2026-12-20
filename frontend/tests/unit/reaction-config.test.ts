@@ -7,7 +7,7 @@ describe('parseReactionConfig', () => {
       renderer: 'thorvg-worker', workers: 2, maxWorkers: 4, interactStop: false, receiveLimit: true, receiveLatest: true, receivePlay: 'trailing', receiveCooldownMs: 2000, receiveBigWaitMs: 2000,
       scrollRules: true, scrollSpeedLimitPxS: 800, scrollSettleMs: 100, dwellMs: 100, offscreenStopMs: 100, startStaggerMs: 80,
       adaptiveRest: true, receiveRestMinMs: 300, restBusyThreshold: 0.7, restBudgetThreshold: 0.75, countBump: true, myReacts: false, workerClock: 'raf',
-      powerLadder: false, powerOnBattery: 'reduced', powerMemReducedPct: 10, powerMemMinimalPct: 5, powerUpMs: 60_000, powerCpuHoldMs: 10_000, powerOomMs: 300_000,
+      powerLadder: false, powerOnBattery: 'reduced', powerMemReducedPct: 10, powerMemMinimalPct: 5, powerUpMs: 60_000, powerCpuHoldMs: 10_000, powerJankSeriousPct: 30, powerJankCriticalPct: 60, powerOomMs: 300_000,
       powerReducedShare: 12, powerReducedSmallCap: 20, powerReducedLoaded: 12, powerMinimalSmallCap: 8, powerMinimalLoaded: 6,
     });
   });
@@ -16,16 +16,16 @@ describe('parseReactionConfig', () => {
     const warn = vi.fn();
     expect(parseReactionConfig({
       REACTION_POWER_LADDER: '1', REACTION_POWER_ON_BATTERY: 'full', REACTION_POWER_MEM_REDUCED_PCT: '15', REACTION_POWER_MEM_MINIMAL_PCT: '3',
-      REACTION_POWER_UP_MS: '0', REACTION_POWER_CPU_HOLD_MS: '3000', REACTION_POWER_OOM_MS: '60000', REACTION_POWER_REDUCED_SHARE: '0', REACTION_POWER_REDUCED_SMALL_CAP: '10',
+      REACTION_POWER_UP_MS: '0', REACTION_POWER_CPU_HOLD_MS: '3000', REACTION_POWER_JANK_SERIOUS_PCT: '40', REACTION_POWER_JANK_CRITICAL_PCT: '70', REACTION_POWER_OOM_MS: '60000', REACTION_POWER_REDUCED_SHARE: '0', REACTION_POWER_REDUCED_SMALL_CAP: '10',
       REACTION_POWER_REDUCED_LOADED: '8', REACTION_POWER_MINIMAL_SMALL_CAP: '4', REACTION_POWER_MINIMAL_LOADED: '2',
     }, warn)).toEqual({
-      ...DEFAULT_REACTION_CONFIG, powerLadder: true, powerOnBattery: 'full', powerMemReducedPct: 15, powerMemMinimalPct: 3, powerUpMs: 0, powerCpuHoldMs: 3_000, powerOomMs: 60_000,
+      ...DEFAULT_REACTION_CONFIG, powerLadder: true, powerOnBattery: 'full', powerMemReducedPct: 15, powerMemMinimalPct: 3, powerUpMs: 0, powerCpuHoldMs: 3_000, powerJankSeriousPct: 40, powerJankCriticalPct: 70, powerOomMs: 60_000,
       powerReducedShare: 0, powerReducedSmallCap: 10, powerReducedLoaded: 8, powerMinimalSmallCap: 4, powerMinimalLoaded: 2,
     });
     expect(warn).not.toHaveBeenCalled();
-    expect(parseReactionConfig({ REACTION_POWER_ON_BATTERY: 'minimal', REACTION_POWER_MEM_REDUCED_PCT: '60', REACTION_POWER_MINIMAL_SMALL_CAP: '0', REACTION_POWER_REDUCED_LOADED: '25' }, warn))
+    expect(parseReactionConfig({ REACTION_POWER_ON_BATTERY: 'minimal', REACTION_POWER_MEM_REDUCED_PCT: '60', REACTION_POWER_MINIMAL_SMALL_CAP: '0', REACTION_POWER_REDUCED_LOADED: '25', REACTION_POWER_JANK_SERIOUS_PCT: '101' }, warn))
       .toEqual(DEFAULT_REACTION_CONFIG);
-    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn).toHaveBeenCalledTimes(5);
   });
 
   it('reads REACTION_WORKER_CLOCK; anything but timeout or raf is the default with a warning', () => {

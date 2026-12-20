@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ReactionRendererFactory } from '../../src/renderer/lib/reaction-anim/core/renderer-factory';
 import type { ReactionRenderer, RenderLimits } from '../../src/renderer/lib/reaction-anim/core/renderer';
 import { pageReceiveBudget, pageRenderer } from '../../src/renderer/lib/reaction-anim/page-wiring';
-import { POWER_CHECK_MS, startPagePower, type PagePowerDeps } from '../../src/renderer/lib/reaction-anim/page-power';
+import { JANK_WINDOW_MS, jankState, POWER_CHECK_MS, startPagePower, type PagePowerDeps } from '../../src/renderer/lib/reaction-anim/page-power';
 import type { PowerSignals } from '../../src/shared/power-signals';
 import { DEFAULT_REACTION_CONFIG } from '../../src/shared/reaction-config';
 
@@ -117,6 +117,97 @@ describe('page power ladder', () => {
     const p = withPressure({ powerCpuHoldMs: 0 });
     p.cpu('critical');
     expect(p.events.map(([, f]) => f.level)).toEqual(['minimal']);
+  });
+
+  it('jankState: the percent of the window in long frames against REACTION_POWER_JANK_*_PCT', () => {
+    const t = { powerJankSeriousPct: 30, powerJankCriticalPct: 60 };
+    expect(jankState(1499, 5000, t)).toBe('nominal');
+    expect(jankState(1500, 5000, t)).toBe('serious');
+    expect(jankState(3000, 5000, t)).toBe('critical');
+  });
+
+  /** A page with a long-animation-frame observer the test feeds, and hand-run window and hold timers. */
+  function withJank(over: Partial<typeof DEFAULT_REACTION_CONFIG> = {}) {
+    let feed!: (list: { getEntries(): { duration: number }[] }) => void;
+    const observed: unknown[] = [];
+    let disconnected = false;
+    class FakeFrames {
+      constructor(cb: typeof feed) { feed = cb; }
+      observe(o: unknown) { observed.push(o); }
+      disconnect() { disconnected = true; }
+    }
+    const intervals = new Map<number, { fn: () => void; ms: number }>();
+    let id = 0;
+    let t = 0;
+    let hold: { fn: () => void; at: number } | null = null;
+    const events: Record<string, unknown>[] = [];
+    const factory = new ReactionRendererFactory({ ...DEFAULT_REACTION_CONFIG, powerLadder: true, ...over });
+    const stop = startPagePower(factory, {
+      PerformanceObserver: FakeFrames,
+      observer: () => ({ emit: (_e, f) => events.push(f) }),
+      now: () => t,
+      setInterval: (fn, ms) => { intervals.set(++id, { fn, ms }); return id; },
+      clearInterval: (h) => { intervals.delete(h as number); },
+      setTimeout: (fn, ms) => { hold = { fn, at: t + ms }; return 1; },
+      clearTimeout: () => { hold = null; },
+    });
+    // The jank window and the climb check are both 5 s: one tick runs every timer.
+    const windowTick = () => { for (const i of [...intervals.values()]) i.fn(); };
+    /** One 5 s window with long frames of these durations. */
+    const window = (...durations: number[]) => {
+      feed({ getEntries: () => durations.map((duration) => ({ duration })) });
+      t += JANK_WINDOW_MS;
+      if (hold && t >= hold.at) { const fn = hold.fn; hold = null; fn(); }
+      windowTick();
+    };
+    return { factory, events, stop, observed, window, disconnected: () => disconnected, intervals, levels: () => events.map((f) => f.level) };
+  }
+
+  it('jank held REACTION_POWER_CPU_HOLD_MS drops the level; the signals carry jank', () => {
+    const p = withJank();
+    expect(p.observed).toEqual([{ type: 'long-animation-frame', buffered: false }]);
+    p.window(1200, 800);
+    p.window(2000);
+    expect(p.levels()).toEqual([]);
+    p.window(2000);
+    expect(p.events.at(-1)).toMatchObject({ level: 'reduced', jank: 'serious' });
+    p.window(4000);
+    p.window(4000);
+    p.window(4000);
+    expect(p.levels()).toEqual(['reduced', 'minimal']);
+  });
+
+  it('a single long block shorter than the hold never drops the level', () => {
+    const p = withJank();
+    p.window(3000);
+    for (let i = 0; i < 6; i++) p.window();
+    expect(p.levels()).toEqual([]);
+  });
+
+  it('relief counts at once: the climb starts with the first calm window', () => {
+    const p = withJank({ powerUpMs: 10_000 });
+    p.window(2000);
+    p.window(2000);
+    p.window(2000);
+    expect(p.levels()).toEqual(['reduced']);
+    p.window();
+    p.window();
+    p.window();
+    expect(p.levels()).toEqual(['reduced', 'full']);
+    expect(p.events.at(-1)).toMatchObject({ jank: 'nominal' });
+  });
+
+  it('stop disconnects the observer and clears the window timer', () => {
+    const p = withJank();
+    p.stop();
+    expect(p.disconnected()).toBe(true);
+    expect(p.intervals.size).toBe(0);
+  });
+
+  it('no PerformanceObserver: no jank field, the other signals still work', () => {
+    const p = setup();
+    p.push({ lowPowerMode: true });
+    expect(p.events[0]?.[1]).not.toHaveProperty('jank');
   });
 
   it('web: the battery when there is no desktop source', async () => {

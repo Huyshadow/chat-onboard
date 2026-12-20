@@ -40,6 +40,8 @@ export function targetLevel(s: PowerSignals, t: Thresholds): PowerLevel {
   at((s.recentOoms ?? 0) >= 2, 'minimal');
   at(s.cpu === 'serious', 'reduced');
   at(s.cpu === 'critical', 'minimal');
+  at(s.jank === 'serious', 'reduced');
+  at(s.jank === 'critical', 'minimal');
   return level;
 }
 

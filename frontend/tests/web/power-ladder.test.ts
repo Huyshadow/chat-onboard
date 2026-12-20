@@ -24,6 +24,9 @@ describe('targetLevel: the worst level any signal asks for', () => {
     [{ recentOoms: 2 }, 'minimal'],
     [{ cpu: 'serious' as const }, 'reduced'],
     [{ cpu: 'critical' as const }, 'minimal'],
+    [{ jank: 'nominal' as const }, 'full'],
+    [{ jank: 'serious' as const }, 'reduced'],
+    [{ jank: 'critical' as const }, 'minimal'],
   ])('%o → %s', (signals, level) => {
     expect(targetLevel(signals, c)).toBe(level);
   });
