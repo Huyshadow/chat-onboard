@@ -34,12 +34,13 @@ export interface PowerSignalsDeps {
   setTimeout(fn: () => void, ms: number): { unref?(): unknown };
 }
 
-export const MEMORY_POLL_MS = 10_000;
-export const LOW_POWER_POLL_MS = 30_000;
+// The design's poll: battery, heat and the CPU speed limit come as events, memory and Low Power Mode are read every 60 s (and at start).
+export const MEMORY_POLL_MS = 60_000;
+export const LOW_POWER_POLL_MS = 60_000;
 
 const THERMAL: readonly string[] = ['unknown', 'nominal', 'fair', 'serious', 'critical'];
 
-/** Memory the OS can hand out now, percent of the total, whole numbers (a 10 s poll does not need more). Not for macOS (memoryLevel). */
+/** Memory the OS can hand out now, percent of the total, whole numbers (a 60 s poll does not need more). Not for macOS (memoryLevel). */
 export function freeMemPct(m: SystemMemory): number | undefined {
   if (!(m.total > 0)) return undefined;
   return Math.max(0, Math.min(100, Math.round((m.free / m.total) * 100)));

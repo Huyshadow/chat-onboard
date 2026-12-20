@@ -56,10 +56,11 @@ describe('createPowerSignals', () => {
     expect(p.source.current()).toEqual(p.sent.at(-1));
   });
 
-  it('polls the memory every 10 s', () => {
+  it('polls the memory every 60 s', () => {
     const p = setup();
     const [poll, ms] = p.intervals[0]!;
     expect(ms).toBe(MEMORY_POLL_MS);
+    expect(MEMORY_POLL_MS).toBe(60_000);
     p.setMem({ total: 1000, free: 40 });
     poll();
     expect(p.sent.at(-1)).toMatchObject({ freeMemPct: 4 });
@@ -81,13 +82,13 @@ describe('createPowerSignals', () => {
     expect(p.source.current().freeMemPct).toBe(7);
   });
 
-  it('macOS Low Power Mode from pmset, every 30 s', async () => {
+  it('macOS Low Power Mode from pmset, every 60 s', async () => {
     const lowPowerMode = vi.fn(async () => true);
     const p = setup({ lowPowerMode });
     await Promise.resolve();
     await Promise.resolve();
     expect(p.sent.at(-1)).toMatchObject({ lowPowerMode: true });
-    expect(p.intervals.map(([, ms]) => ms)).toEqual([MEMORY_POLL_MS, LOW_POWER_POLL_MS]);
+    expect(p.intervals.map(([, ms]) => ms)).toEqual([60_000, 60_000]);
   });
 
   it('each OOM crash counts in recentOoms for REACTION_POWER_OOM_MS', () => {
