@@ -1,0 +1,153 @@
+{
+  "url": "web bridge per device, started by frontend/tests/e2e/reaction/perf-matrix.spec.ts on the live stack; page opened with ?bench=1",
+  "rendererParam": "env:REACTION_RENDERER",
+  "channel": "chrome",
+  "headless": false,
+  "primaryRenderer": "thorvg-worker",
+  "renderers": [
+    {
+      "id": "lottie-svg",
+      "label": "lottie-web SVG"
+    },
+    {
+      "id": "lottie-canvas",
+      "label": "lottie-web Canvas2D"
+    },
+    {
+      "id": "thorvg-main",
+      "label": "ThorVG Canvas2D (main)"
+    },
+    {
+      "id": "lottie-worker",
+      "label": "lottie-web Canvas2D in Worker (thay Skottie WebGL)"
+    },
+    {
+      "id": "thorvg-worker",
+      "label": "ThorVG Worker"
+    }
+  ],
+  "profiles": [
+    {
+      "id": "desktop",
+      "label": "desktop ×1",
+      "cpu": 1
+    },
+    {
+      "id": "mid-mobile",
+      "label": "mid-mobile ×4",
+      "cpu": 4
+    },
+    {
+      "id": "throttle-20",
+      "label": "DevTools ×20",
+      "cpu": 20
+    }
+  ],
+  "runs": 3,
+  "scenario": {
+    "idleSec": 10,
+    "smoothN": 10,
+    "smoothSec": 10,
+    "scaleN": [
+      1,
+      5,
+      10,
+      12,
+      20,
+      40,
+      50
+    ],
+    "scaleSec": 5,
+    "leakPlays": 200,
+    "tapSamples": 30,
+    "syncCount": 200,
+    "syncHz": 20,
+    "offlineSec": 8,
+    "offlineCount": 40,
+    "labN": [
+      12,
+      40
+    ],
+    "labSec": 5,
+    "labPx": 64,
+    "labKey": "heart",
+    "labFile": "effect.json",
+    "labDpr": 2,
+    "stormSec": 10,
+    "stormTargets": 24,
+    "stormDevices": 12,
+    "stormHz": 15
+  },
+  "targets": {
+    "tapP95Ms": {
+      "op": "<",
+      "value": 200,
+      "source": "slide 30 · Ngoài KR · ngưỡng INP"
+    },
+    "e2eP95Ms": {
+      "op": "<=",
+      "value": 1000,
+      "source": "slide 30 · KR hội tụ p95"
+    },
+    "smoothFps": {
+      "op": ">=",
+      "value": 50,
+      "source": "slide 29 · Mục tiêu 50"
+    },
+    "droppedPct": {
+      "op": "<=",
+      "value": 5,
+      "source": "target tạm"
+    },
+    "p99IntervalMs": {
+      "op": "<=",
+      "value": 33.4,
+      "source": "target tạm · slide 28: ≤ 2 vsync ở 60 Hz"
+    },
+    "longTasks": {
+      "op": "<=",
+      "value": 0,
+      "source": "target tạm · slide 27/29: main bị chặn > 50 ms"
+    },
+    "mainMsPerFrame": {
+      "op": "<=",
+      "value": 4,
+      "source": "target tạm"
+    },
+    "integrity": {
+      "op": "==",
+      "value": 0,
+      "source": "slide 30 · KR thiếu / trùng (lost + dup + order)"
+    },
+    "offlineRecoveryMs": {
+      "op": "<=",
+      "value": 5000,
+      "source": "slide 30 · KR không có số · target tạm"
+    },
+    "multiDevicePct": {
+      "op": ">=",
+      "value": 100,
+      "source": "slide 30 · suy ra từ KR"
+    },
+    "reqPerS": {
+      "op": "<=",
+      "value": 2,
+      "source": "slide 30 · KR spam: 20 taps/s ≤ 2 req/s"
+    },
+    "idleCpuPct": {
+      "op": "<",
+      "value": 5,
+      "source": "target tạm · prompt sanity: idle CPU < 5%"
+    },
+    "leakGrowthPct": {
+      "op": "<=",
+      "value": 5,
+      "source": "target tạm · slide 31: play/destroy → về baseline"
+    },
+    "scaleBreakN": {
+      "op": ">=",
+      "value": 40,
+      "source": "target tạm · slide 31: 40 reaction"
+    }
+  }
+}

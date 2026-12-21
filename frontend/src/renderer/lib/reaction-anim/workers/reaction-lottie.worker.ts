@@ -1,3 +1,5 @@
+// First: on a bench page's worker (named BENCH_WORKER_NAME) the wasm probe must wrap WebAssembly before DotLottie loads its wasm.
+import './bench-wasm-probe';
 import { DotLottie } from '@lottiefiles/dotlottie-web';
 // The ThorVG wasm ships as our own same-origin asset: the CSP (connect-src 'self') would block the CDN that
 // dotlottie-web falls back to. `no-inline` keeps it a file even if the inline limit ever grows.

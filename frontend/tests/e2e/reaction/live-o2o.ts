@@ -144,6 +144,8 @@ export interface Gate {
   reacts(): SentFrame[];
   /** The REACT_ACK_BATCH frames that were lost on the way back to the device. */
   readonly lostAcks: number;
+  /** Bytes through the gate since it started: device to server (`up`) and server to device (`down`). */
+  readonly bytes: { up: number; down: number };
   /** The link is down: open sockets are destroyed and new ones are closed on arrival. */
   cut(): void;
   restore(): void;
@@ -162,6 +164,7 @@ export async function startGate(server: string, media?: string): Promise<Gate> {
   let down = false;
   let toLose = 0;
   let lost = 0;
+  const bytes = { up: 0, down: 0 };
   const listener = net.createServer((client) => {
     if (down) { client.destroy(); return; }
     const upstream = net.connect({ host, port: Number(port) });
@@ -172,6 +175,7 @@ export async function startGate(server: string, media?: string): Promise<Gate> {
     const decoder = new FrameDecoder();
     client.on('data', (chunk) => {
       if (down) return;
+      bytes.up += chunk.length;
       upstream.write(chunk);
       let seen: Frame[];
       try { seen = decoder.push(chunk); } catch { return; }
@@ -186,6 +190,7 @@ export async function startGate(server: string, media?: string): Promise<Gate> {
     let pending = Buffer.alloc(0);
     upstream.on('data', (chunk) => {
       if (down) return;
+      bytes.down += chunk.length;
       pending = Buffer.concat([pending, chunk]);
       for (;;) {
         if (pending.length < 5) break;
@@ -211,6 +216,7 @@ export async function startGate(server: string, media?: string): Promise<Gate> {
     frames,
     reacts: () => frames.filter((f) => f.type === FrameType.React),
     get lostAcks() { return lost; },
+    get bytes() { return { ...bytes }; },
     cut() { down = true; for (const s of sockets) s.destroy(); },
     restore() { down = false; },
     loseNextAcks(n) { toLose = n; },

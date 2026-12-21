@@ -65,6 +65,7 @@
     "assets:lottie": "node scripts/import-reaction-assets.mjs --format lottie && rm -rf .vite out .run/web-chat",
     "test:live:clear": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-clear.spec.ts",
     "demo:chat": "bash scripts/demo-chat.sh",
+    "demo:video": "bash scripts/demo-video.sh",
     "test:live:power": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-power.spec.ts",
     "test:live:jank": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-jank.spec.ts"
   },

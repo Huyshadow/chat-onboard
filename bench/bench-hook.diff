@@ -1,0 +1,525 @@
+diff --git a/frontend/package.json b/frontend/package.json
+index 66a99a2a..844f2399 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -64,6 +64,7 @@
+     "assets:lottie": "node scripts/import-reaction-assets.mjs --format lottie && rm -rf .vite out .run/web-chat",
+     "test:live:clear": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-clear.spec.ts",
+     "demo:chat": "bash scripts/demo-chat.sh",
++    "demo:video": "bash scripts/demo-video.sh",
+     "test:live:power": "pnpm assets:lottie && OKR_CLIENT=desktop bash scripts/test-live.sh ui tests/e2e/reaction/live-power.spec.ts"
+   },
+   "pnpm": {
+diff --git a/frontend/scripts/test-live.sh b/frontend/scripts/test-live.sh
+index 1c30c2c5..5d9b477d 100644
+--- a/frontend/scripts/test-live.sh
++++ b/frontend/scripts/test-live.sh
+@@ -29,8 +29,8 @@ case ${1:-all} in
+     go test -tags e2e -p 1 -count=1 -json -timeout 90m ./e2e/ > "$APP/.run/live/backend-e2e.jsonl"
+     ;;
+   # bench: the same backend and builds as ui, started once, then the renderer benchmark's runner (scripts/bench/renderers.mjs)
+-  # runs every bench spec against it, one at a time.
+-  ui|bench)
++  # runs every bench spec against it, one at a time. perf: the same, then the perf matrix runner (bench/bench.mjs at the repo root).
++  ui|bench|perf)
+     # Ports are overridable so a second runner (or a lab run) holding the defaults does not block this one.
+     ui_core_port=${UI_CORE_PORT:-18001} ui_cs_port=${UI_CS_PORT:-17001} ui_admin_port=${UI_ADMIN_PORT:-19101} ui_auth_port=${UI_AUTH_PORT:-18100}
+     go build -o "$APP/.run/live/chat" ./cmd/chat
+@@ -94,6 +94,8 @@ case ${1:-all} in
+     export CHAT_SERVER=127.0.0.1:$ui_cs_port CHAT_AUTH_URL=http://127.0.0.1:$ui_auth_port DESKFLOW_MEDIA_SERVER=http://127.0.0.1:$ui_core_port DESKFLOW_WEB_E2E_SERVER=localhost:$ui_cs_port
+     if [[ $1 == bench ]]; then
+       node scripts/bench/renderers.mjs "${@:2}"
++    elif [[ $1 == perf ]]; then
++      node "$APP/../bench/bench.mjs" "${@:2}"
+     else
+       pnpm exec playwright test "${@:2}" > ".run/live/electron-direct-e2e.log" 2>&1
+     fi
+@@ -105,5 +107,5 @@ case ${1:-all} in
+     bash "$APP/scripts/test-live.sh" ui
+     ;;
+   down) docker compose stop ;;
+-  *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui [playwright args]|bench [--only sweep|kinds|kr1|gate] [--resume <run>] [--repeats n]|all|down]' >&2; exit 2 ;;
++  *) echo 'Usage: bash scripts/test-live.sh [up|gate|backend|ui [playwright args]|bench [--only sweep|kinds|kr1|gate] [--resume <run>] [--repeats n]|perf [--runs=n] [--profiles=..] [--only=..] [--renderers=..] [--resume=<raw>]|all|down]' >&2; exit 2 ;;
+ esac
+diff --git a/frontend/src/renderer/features/chat/adapters/web/chat-access.ts b/frontend/src/renderer/features/chat/adapters/web/chat-access.ts
+index b6bc18be..01e46a8d 100644
+--- a/frontend/src/renderer/features/chat/adapters/web/chat-access.ts
++++ b/frontend/src/renderer/features/chat/adapters/web/chat-access.ts
+@@ -4,6 +4,7 @@ import type { WebChatApi } from '@renderer/features/chat/ports/web-chat-api';
+ import { createPageObserver, withObserverIdentity } from '../page-observer';
+ import { createPageProbe } from '@renderer/observe/probe';
+ import type { PageProbe } from '@renderer/features/chat/ports/page-probe';
++import { benchReceived } from '@renderer/lib/reaction-anim/bench/bench-api';
+ 
+ /** The page's localStorage, or null when the browser blocks it (pending_reacts then lives in memory). */
+ function pageStorage(): Storage | null {
+@@ -30,7 +31,11 @@ export function createBrowserChatAccess(api: WebChatApi, probe: PageProbe = crea
+     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
+     now: () => Date.now(),
+   }), observer);
+-  api.onReact?.((event) => reacts.event(event));
++  api.onReact?.((event) => {
++    // The perf bench's ?bench page records what each pull drew, as it reaches the page (bench-api.ts); a no-op otherwise.
++    if (event.type === 'reactsPulled') for (const m of event.msgs) benchReceived(event.conv, m.msg, m.rev, m.rows);
++    reacts.event(event);
++  });
+   observer.queues.react = () => reacts.queue();
+   return {
+     reacts,
+diff --git a/frontend/src/renderer/features/chat/presentation/reactions/components/FramePicker.tsx b/frontend/src/renderer/features/chat/presentation/reactions/components/FramePicker.tsx
+index d14bb8ab..5c01ed54 100644
+--- a/frontend/src/renderer/features/chat/presentation/reactions/components/FramePicker.tsx
++++ b/frontend/src/renderer/features/chat/presentation/reactions/components/FramePicker.tsx
+@@ -357,7 +357,7 @@ export function FramePicker({ disabled, mine, myKey, onTap, onClear, onPlayed, o
+             // --i, --col and --row time each react's pop-in: along the bar as it unrolls, diagonally down the panel's grid (thread.css).
+             <span key={r.id} className="chat-frame-cell" data-label={r.label}
+               style={{ '--i': i, '--col': i % PANEL_COLUMNS, '--row': Math.floor(i / PANEL_COLUMNS) } as CSSProperties}>
+-              <button type="button" role="menuitem" aria-label={r.label}
++              <button type="button" role="menuitem" aria-label={r.label} data-testid="reaction-btn"
+                 data-playing={playing === r.id || undefined}
+                 data-holding={holding === r.id || undefined}
+                 data-launch={launch === r.id || undefined}
+diff --git a/frontend/src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer.ts b/frontend/src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer.ts
+index 85fd9019..8681a34d 100644
+--- a/frontend/src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer.ts
++++ b/frontend/src/renderer/lib/reaction-anim/engines/thorvg-worker-renderer.ts
+@@ -1,4 +1,5 @@
+ import { trustedWorkerUrl } from '@renderer/lib/trusted-worker';
++import { benchWorkerOptions } from '../bench/bench-api';
+ import type { WorkerClock } from '@shared/reaction-config';
+ import { MAX_REACT_STILL_BYTES } from '@shared/limits';
+ import { reactPartSha } from '@shared/react-part-path';
+@@ -9,7 +10,8 @@ import { SMALL_CAP, type PlayHandle, type PlayRequest, type PlayResult, type Rea
+ // through the Trusted Types policy before `new Worker()`.
+ import animationWorkerUrl from '../workers/reaction-lottie.worker.ts?worker&url';
+ 
+-const startAnimationWorker = () => new Worker(trustedWorkerUrl(animationWorkerUrl), { type: 'module' });
++// A ?bench page names it, so its wasm probe answers the perf bench (bench-api.ts); otherwise a plain module worker.
++const startAnimationWorker = () => new Worker(trustedWorkerUrl(animationWorkerUrl), benchWorkerOptions());
+ 
+ export async function renderLottieStill(file: File, signal: AbortSignal): Promise<File> {
+   const data = await file.text();
+diff --git a/frontend/src/renderer/lib/reaction-anim/page-wiring.ts b/frontend/src/renderer/lib/reaction-anim/page-wiring.ts
+index f33b3551..240e8150 100644
+--- a/frontend/src/renderer/lib/reaction-anim/page-wiring.ts
++++ b/frontend/src/renderer/lib/reaction-anim/page-wiring.ts
+@@ -8,6 +8,7 @@ import { withInteractStop } from './decorators/interact-stop-renderer';
+ import { withObservation } from './decorators/observed-renderer';
+ import type { ReactObserver } from '@shared/observe/event';
+ import { benchObserver, benchReceive, withBenchLog } from './bench/bench-hooks';
++import { withBenchFeedback } from './bench/bench-api';
+ 
+ const pageRenderers = new WeakMap<ReactionRendererFactory, ReactionRenderer>();
+ // The renderer under the decorators, which the power ladder limits; and the page's current power limits, for what is made later.
+@@ -36,7 +37,8 @@ export function pageRenderer(factory: ReactionRendererFactory, observer: ReactOb
+   const limits = pageLimits.get(factory);
+   if (limits) applyRenderLimits(raw, limits);
+   // The renderer benchmark's harness logs every play and the policy's stops (bench-hooks.ts); off the harness these are no-ops.
+-  const renderer = withBenchLog(raw);
++  // The perf bench's ?bench page marks a tap's first frame (bench-api.ts); off it, the renderer itself.
++  const renderer = withBenchFeedback(withBenchLog(raw));
+   const observe = benchObserver(observer);
+   const policy = withInteractStop(renderer, factory.config.interactStop, observe ? { observe } : {});
+   const page = withObservation(policy, observer);
+diff --git a/frontend/src/renderer/lib/reaction-anim/workers/reaction-lottie.worker.ts b/frontend/src/renderer/lib/reaction-anim/workers/reaction-lottie.worker.ts
+index 4a4cd538..67088ee6 100644
+--- a/frontend/src/renderer/lib/reaction-anim/workers/reaction-lottie.worker.ts
++++ b/frontend/src/renderer/lib/reaction-anim/workers/reaction-lottie.worker.ts
+@@ -1,3 +1,5 @@
++// First: on a bench page's worker (named BENCH_WORKER_NAME) the wasm probe must wrap WebAssembly before DotLottie loads its wasm.
++import './bench-wasm-probe';
+ import { DotLottie } from '@lottiefiles/dotlottie-web';
+ // The ThorVG wasm ships as our own same-origin asset: the CSP (connect-src 'self') would block the CDN that
+ // dotlottie-web falls back to. `no-inline` keeps it a file even if the inline limit ever grows.
+diff --git a/frontend/src/renderer/web/main.tsx b/frontend/src/renderer/web/main.tsx
+index 454662c1..416b78cd 100644
+--- a/frontend/src/renderer/web/main.tsx
++++ b/frontend/src/renderer/web/main.tsx
+@@ -15,6 +15,8 @@ import { ReactionRendererFactory } from '../lib/reaction-anim/core/renderer-fact
+ import { browserPower } from '../lib/reaction-anim/browser-power';
+ import { startPagePower } from '../lib/reaction-anim/page-power';
+ import { loadBenchRenderers } from '../lib/reaction-anim/bench/register-renderers';
++import { installPageBench } from '../lib/reaction-anim/bench/bench-api';
++import { pageRenderer } from '../lib/reaction-anim/page-wiring';
+ import { ReactionFactoryContext } from '../features/chat/presentation/reactions/renderer-context';
+ import { DEFAULT_REACTION_CONFIG, reactionConfigOf } from '@shared/reaction-config';
+ 
+@@ -55,6 +57,8 @@ async function start(): Promise<void> {
+       document.documentElement.dataset.reactionPowerWhy = JSON.stringify(signals);
+     },
+   });
++  // The perf bench's window.__bench (bench/bench.mjs): only on a ?bench page, with the same page renderer the chat uses.
++  installPageBench(() => pageRenderer(reactions, probe.observer()));
+   const services = createPageServices(probe, createWebPartSource({ ...(isSecureContext && { caches }), probe, want: (key, part, missingFile) => (missingFile ? api.wantReactPart(key, part, true) : api.wantReactPart(key, part)), prefetch: (keys) => api.prefetchReactParts(keys) }));
+   root.render(<ReactionFactoryContext.Provider value={reactions}><PageServicesProvider services={services}><WorkerGate api={api}><WebChat access={createBrowserChatAccess(api, probe)} auth={createWebAuthApi()} createDirectory={(onSessionEnded) => withOfflineTitles(createWebDirectory({ onSessionEnded }), api.titleCache())} /></WorkerGate></PageServicesProvider></ReactionFactoryContext.Provider>);
+ }
+diff --git a/frontend/tests/e2e/reaction/live-o2o.ts b/frontend/tests/e2e/reaction/live-o2o.ts
+index 4636437e..5f2d1569 100644
+--- a/frontend/tests/e2e/reaction/live-o2o.ts
++++ b/frontend/tests/e2e/reaction/live-o2o.ts
+@@ -144,6 +144,8 @@ export interface Gate {
+   reacts(): SentFrame[];
+   /** The REACT_ACK_BATCH frames that were lost on the way back to the device. */
+   readonly lostAcks: number;
++  /** Bytes through the gate since it started: device to server (`up`) and server to device (`down`). */
++  readonly bytes: { up: number; down: number };
+   /** The link is down: open sockets are destroyed and new ones are closed on arrival. */
+   cut(): void;
+   restore(): void;
+@@ -162,6 +164,7 @@ export async function startGate(server: string, media?: string): Promise<Gate> {
+   let down = false;
+   let toLose = 0;
+   let lost = 0;
++  const bytes = { up: 0, down: 0 };
+   const listener = net.createServer((client) => {
+     if (down) { client.destroy(); return; }
+     const upstream = net.connect({ host, port: Number(port) });
+@@ -172,6 +175,7 @@ export async function startGate(server: string, media?: string): Promise<Gate> {
+     const decoder = new FrameDecoder();
+     client.on('data', (chunk) => {
+       if (down) return;
++      bytes.up += chunk.length;
+       upstream.write(chunk);
+       let seen: Frame[];
+       try { seen = decoder.push(chunk); } catch { return; }
+@@ -186,6 +190,7 @@ export async function startGate(server: string, media?: string): Promise<Gate> {
+     let pending = Buffer.alloc(0);
+     upstream.on('data', (chunk) => {
+       if (down) return;
++      bytes.down += chunk.length;
+       pending = Buffer.concat([pending, chunk]);
+       for (;;) {
+         if (pending.length < 5) break;
+@@ -211,6 +216,7 @@ export async function startGate(server: string, media?: string): Promise<Gate> {
+     frames,
+     reacts: () => frames.filter((f) => f.type === FrameType.React),
+     get lostAcks() { return lost; },
++    get bytes() { return { ...bytes }; },
+     cut() { down = true; for (const s of sockets) s.destroy(); },
+     restore() { down = false; },
+     loseNextAcks(n) { toLose = n; },
+diff --git a/frontend/tests/e2e/reaction/live.ts b/frontend/tests/e2e/reaction/live.ts
+index 0ec556be..38511d45 100644
+--- a/frontend/tests/e2e/reaction/live.ts
++++ b/frontend/tests/e2e/reaction/live.ts
+@@ -189,7 +189,7 @@ export interface TruthMsg { rev: number; counts: Record<string, number>; mine: s
+ interface WireLogPage { status: string; rows?: LogRow[] | null; last_seq?: number; log_start_seq?: number; more?: boolean }
+ 
+ /** GET /reacts/log as `user`: every row of the chat's log, page after page from the start of what the server keeps. */
+-async function readLog(live: LiveEnv, user: string, conv: number): Promise<LogRow[]> {
++export async function readLog(live: LiveEnv, user: string, conv: number): Promise<LogRow[]> {
+   const token = await login(live, user, 'truth');
+   const rows: LogRow[] = [];
+   for (let since = 0; ;) {
+diff --git a/frontend/tests/helpers/reaction/bench-measures.ts b/frontend/tests/helpers/reaction/bench-measures.ts
+index a7cde330..35604aae 100644
+--- a/frontend/tests/helpers/reaction/bench-measures.ts
++++ b/frontend/tests/helpers/reaction/bench-measures.ts
+@@ -84,14 +84,15 @@ export function busyByThread(events: TraceEvent[], w: Window): { mainMsPerS: num
+   return { mainMsPerS: rate('main'), workerMsPerS: rate('worker'), gpuMsPerS: rate('gpu') };
+ }
+ 
+-/** Frames the compositor presented vs dropped in `w`, from PipelineReporter; null when the trace has none. */
++/** Frames the compositor presented vs dropped in `w`, from PipelineReporter; null when the trace has none. Its args field is
++ * frame_reporter in Chrome 159 and chrome_frame_reporter in older Chromium (Electron's). */
+ export function presentedFrames(events: TraceEvent[], w: Window): { presented: number; dropped: number } | null {
+   let presented = 0;
+   let dropped = 0;
+   let any = false;
+   for (const e of events) {
+     if (e.name !== 'PipelineReporter' || e.ts === undefined || e.ts < w.from || e.ts >= w.to) continue;
+-    const state = (e.args?.chrome_frame_reporter as { state?: string } | undefined)?.state;
++    const state = ((e.args?.frame_reporter ?? e.args?.chrome_frame_reporter) as { state?: string } | undefined)?.state;
+     if (!state) continue;
+     any = true;
+     if (state === 'STATE_PRESENTED_ALL' || state === 'STATE_PRESENTED_PARTIAL') presented++;
+@@ -170,7 +171,7 @@ export function clickImpact(events: TraceEvent[], w: Window): Record<string, num
+   const frames = { near: [0, 0], far: [0, 0] };
+   for (const e of events) {
+     if (e.name !== 'PipelineReporter' || !inW(e)) continue;
+-    const state = (e.args?.chrome_frame_reporter as { state?: string } | undefined)?.state;
++    const state = ((e.args?.frame_reporter ?? e.args?.chrome_frame_reporter) as { state?: string } | undefined)?.state;
+     const dropped = state === 'STATE_DROPPED' ? 1 : state?.startsWith('STATE_PRESENTED') ? 0 : null;
+     if (dropped === null) continue;
+     const side = near(e.ts!) ? frames.near : far(e.ts!) ? frames.far : null;
+diff --git a/frontend/src/renderer/lib/reaction-anim/bench/bench-api.ts b/frontend/src/renderer/lib/reaction-anim/bench/bench-api.ts
+new file mode 100644
+index 00000000..ec9638d7
+--- /dev/null
++++ b/frontend/src/renderer/lib/reaction-anim/bench/bench-api.ts
+@@ -0,0 +1,219 @@
++// The perf bench's page hook (bench/bench.mjs at the repo root): window.__bench, made only when the page URL has `?bench` (?bench=1).
++// It drives the page's own reaction renderer and the real picker buttons, and records what the bench reads. Without the flag
++// nothing here runs: no global, no wrapper, no patched WebAssembly.
++//
++//   ready            resolves once the chat is online and a message row is on screen
++//   trigger({id})    one tap of a picker button through its own click handler (the code path of a person's tap: overlay, outbox,
++//                    REACT on the wire); `id` is kept with the tap's time in `triggers`. The wire carries no bench id: the bench
++//                    matches a tap to its log seq by order (one sender, one message, FIFO outbox) and the CS proxy's ACK seqs
++//   received         every reacts-pulled message this page drew: wall-clock `t` (Date.now(), comparable across pages of one
++//                    machine), the message's rev (its newest log seq) and its counts per user
++//   usesFeedbackMark performance.mark('bench:feedback') at the first frame of the first play after a pointerdown on a picker
++//                    button; for a worker renderer that is when the page gets the worker's "drawn" message
++//   setOffline(off)  the device's network, through window.__benchNet (exposed by the bench: it cuts the device's own TCP gate
++//                    and routes its HTTP calls to failure, since Chromium's offline mode does not touch an open WebSocket)
++//   wasmBytes()      WebAssembly memory of this page and of its animation workers (they answer on a BroadcastChannel)
++//   playAndDestroy() one small play on a fresh host, its first frame awaited, then stopped and its host removed
++//   playMany(n, ms, o) n small looping plays at once for ms, then stopped: what the smooth and scale scenarios measure; `o.px` and
++//                    `o.key` + `o.file` (one clip for every play) are the lab scenario's: the older renderer bench's clip and size
++import type { ReactCount } from '@shared/domain/chat-domain';
++import type { PlayHandle, PlayRequest, PlayResult, ReactionClipFile, ReactionRenderer, RendererStats } from '../core/renderer';
++import { reactionAsset } from '../assets/reaction-assets';
++import { BENCH_WORKER_NAME, MEM_CHANNEL, installWasmProbe } from './wasm-probe';
++
++export interface BenchReceived { id: string; t: number; conv: number; msg: number; rev: number; counts: Record<string, number> }
++export interface BenchPlayOptions { px?: number; key?: string; file?: ReactionClipFile }
++export interface BenchPlayMany { asked: number; started: number; refused: number; start: number; end: number; results: PlayResult[]; stats: RendererStats }
++
++export interface PageBench {
++  ready: Promise<void>;
++  trigger(opts: { id: string; label?: string }): Promise<number>;
++  triggers: { id: string; t: number }[];
++  received: BenchReceived[];
++  usesFeedbackMark: true;
++  setOffline(off: boolean): Promise<void>;
++  wasmBytes(): Promise<number>;
++  playAndDestroy(): Promise<boolean>;
++  playMany(n: number, ms: number, o?: BenchPlayOptions): Promise<BenchPlayMany>;
++  /** Plays started since the page loaded, by clip file (a hover is not a tap's feedback). */
++  plays: { at: number; file: string; size: string }[];
++  /** Each pointerdown on a picker button (event.timeStamp) and its feedback mark's time, both performance.now(). */
++  taps: { down: number; feedback: number | null }[];
++}
++
++declare global {
++  interface Window {
++    __bench?: PageBench;
++    __benchNet?: (off: boolean) => Promise<void>;
++  }
++}
++
++export const benchOn = (): boolean => {
++  try {
++    return typeof location !== 'undefined' && new URLSearchParams(location.search).has('bench');
++  } catch {
++    return false;
++  }
++};
++
++/** Worker options for an animation worker: named for the probe on a bench page, plain otherwise. */
++export const benchWorkerOptions = (): WorkerOptions => (benchOn() ? { type: 'module', name: BENCH_WORKER_NAME } : { type: 'module' });
++
++let pageWasm: (() => number) | null = null;
++let feedbackArmed = false;
++const playLog: PageBench['plays'] = [];
++const tapLog: PageBench['taps'] = [];
++
++/** Bench page only: the page renderer marks a tap's first frame and logs its plays. Otherwise the renderer itself. */
++export function withBenchFeedback(renderer: ReactionRenderer): ReactionRenderer {
++  if (!benchOn()) return renderer;
++  const mark = () => {
++    if (!feedbackArmed) return;
++    feedbackArmed = false;
++    const at = performance.now();
++    performance.mark('bench:feedback');
++    const tap = tapLog.at(-1);
++    if (tap && tap.feedback === null) tap.feedback = at;
++  };
++  return {
++    get kind() { return renderer.kind; },
++    get readsParts() { return renderer.readsParts; },
++    play(r: PlayRequest): PlayHandle | null {
++      playLog.push({ at: performance.now(), file: r.file, size: r.size });
++      const handle = renderer.play(r);
++      // The hover pop is not a tap's feedback; the first other play after the tap's pointerdown is.
++      if (handle && feedbackArmed && r.file !== 'hover.json') {
++        if (handle.drawn) void handle.drawn.then(mark);
++        else requestAnimationFrame(mark);
++      }
++      return handle;
++    },
++    stats: () => renderer.stats(),
++    dispose: () => renderer.dispose(),
++    ...(renderer.limit && { limit: (l: Parameters<NonNullable<ReactionRenderer['limit']>>[0]) => renderer.limit!(l) }),
++    ...(renderer.warm && { warm: () => renderer.warm!() }),
++  } as ReactionRenderer;
++}
++
++/** Bench page only: a reacts-pulled event as this page drew it. */
++export function benchReceived(conv: number, msg: number, rev: number, rows: ReactCount[]): void {
++  const b = window.__bench;
++  if (!b) return;
++  const counts: Record<string, number> = {};
++  for (const r of rows) counts[r.userId] = (counts[r.userId] ?? 0) + r.count;
++  b.received.push({ id: `${conv}:${msg}:${rev}`, t: Date.now(), conv, msg, rev, counts });
++}
++
++const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
++const KEYS = ['like', 'heart', 'haha', 'wow', 'sad', 'angry'];
++
++/** Installs window.__bench on a ?bench page. `renderer` is the page's renderer (made on first use, as the chat makes it). */
++export function installPageBench(renderer: () => ReactionRenderer): void {
++  if (!benchOn()) return;
++  pageWasm = installWasmProbe(globalThis);
++  // A tap on a picker button arms the feedback mark (capture phase: before the button's own handlers start the play).
++  document.addEventListener('pointerdown', (e) => {
++    if (!(e.target as Element | null)?.closest?.('[data-testid="reaction-btn"]')) return;
++    feedbackArmed = true;
++    tapLog.push({ down: e.timeStamp, feedback: null });
++  }, true);
++
++  const layer = (): HTMLElement => {
++    let el = document.querySelector<HTMLElement>('[data-bench-layer]');
++    if (el) return el;
++    el = document.createElement('div');
++    el.dataset.benchLayer = '';
++    el.dataset.testid = 'reaction-layer';
++    el.style.cssText = 'position:fixed;left:8px;top:8px;width:440px;z-index:2147483647;pointer-events:none;display:flex;flex-wrap:wrap;gap:4px';
++    document.body.append(el);
++    return el;
++  };
++  const host = (px: number) => {
++    const el = document.createElement('span');
++    el.style.cssText = `display:inline-block;width:${px}px;height:${px}px`;
++    layer().append(el);
++    return el;
++  };
++  const request = (i: number, el: HTMLElement, o: BenchPlayOptions = {}): PlayRequest | null => {
++    const file = o.file ?? 'center.json';
++    const keys = o.key ? [o.key] : KEYS.filter((k) => reactionAsset(k, file) !== null);
++    const key = keys[i % keys.length];
++    const src = key ? reactionAsset(key, file) : null;
++    if (!key || !src) return null;
++    const px = o.px ?? 40;
++    return { host: el, reactKey: key, file, src, width: px, height: px, loop: true, size: 'small' };
++  };
++
++  const ready = new Promise<void>((resolve) => {
++    const check = () => {
++      const online = document.querySelector('[data-testid="web-status"][data-state="online"]');
++      const row = document.querySelector('[data-testid="chat-message"]');
++      if (online && row) resolve();
++      else setTimeout(check, 100);
++    };
++    check();
++  });
++
++  let asked = 0;
++  window.__bench = {
++    ready,
++    triggers: [],
++    received: [],
++    usesFeedbackMark: true,
++    plays: playLog,
++    taps: tapLog,
++    async trigger({ id, label = 'Like' }) {
++      const btn = document.querySelector<HTMLButtonElement>(`[data-testid="reaction-btn"][aria-label="${label}"]`);
++      if (!btn) throw new Error(`__bench.trigger: no picker button ${label} on screen (open the bar first)`);
++      const t = Date.now();
++      btn.click();
++      window.__bench!.triggers.push({ id, t });
++      return t;
++    },
++    async setOffline(off) {
++      if (!window.__benchNet) throw new Error('__bench.setOffline: the bench exposed no __benchNet');
++      await window.__benchNet(off);
++    },
++    async wasmBytes() {
++      const ask = `m${++asked}`;
++      const channel = new BroadcastChannel(MEM_CHANNEL);
++      let workers = 0;
++      channel.onmessage = (e: MessageEvent<{ answer?: string; bytes?: number }>) => {
++        if (e.data?.answer === ask) workers += e.data.bytes ?? 0;
++      };
++      channel.postMessage({ ask });
++      await pause(200);
++      channel.close();
++      return (pageWasm?.() ?? 0) + workers;
++    },
++    async playAndDestroy() {
++      const el = host(40);
++      const r = request(0, el);
++      const handle = r ? renderer().play(r) : null;
++      if (!handle) { el.remove(); return false; }
++      await Promise.race([handle.drawn ?? new Promise<void>((resolve) => requestAnimationFrame(() => resolve())), pause(2_000)]);
++      handle.stop();
++      await handle.done;
++      el.remove();
++      return true;
++    },
++    async playMany(n, ms, o = {}) {
++      const r = renderer();
++      const started: { el: HTMLElement; handle: PlayHandle | null }[] = [];
++      const start = performance.now();
++      for (let i = 0; i < n; i++) {
++        const el = host(o.px ?? 40);
++        const req = request(i, el, o);
++        started.push({ el, handle: req ? r.play(req) : null });
++      }
++      await pause(ms);
++      for (const s of started) s.handle?.stop();
++      const end = performance.now();
++      const results = (await Promise.all(started.map((s) => s.handle?.done ?? Promise.resolve(null)))).filter((x): x is PlayResult => x !== null);
++      const stats = r.stats();
++      for (const s of started) s.el.remove();
++      const ok = started.filter((s) => s.handle !== null).length;
++      return { asked: n, started: ok, refused: n - ok, start, end, results, stats };
++    },
++  };
++}
+diff --git a/frontend/src/renderer/lib/reaction-anim/bench/wasm-probe.ts b/frontend/src/renderer/lib/reaction-anim/bench/wasm-probe.ts
+new file mode 100644
+index 00000000..f4f1fb44
+--- /dev/null
++++ b/frontend/src/renderer/lib/reaction-anim/bench/wasm-probe.ts
+@@ -0,0 +1,39 @@
++// The perf bench's wasm probe (bench-api.ts): the WebAssembly memories of a realm (the page, or an animation worker started with
++// BENCH_WORKER_NAME), so window.__bench.wasmBytes() can add them up. Kept apart from bench-api.ts so a worker imports nothing else.
++
++export const BENCH_WORKER_NAME = 'reaction-bench';
++export const MEM_CHANNEL = 'reaction-bench-mem';
++
++/** Every WebAssembly.Memory an instance of this realm exported, so its size can be read later. Installed once, bench only. */
++export function installWasmProbe(scope: typeof globalThis): () => number {
++  const memories = new Set<WebAssembly.Memory>();
++  const keep = (instance: WebAssembly.Instance) => {
++    for (const v of Object.values(instance.exports)) if (v instanceof WebAssembly.Memory) memories.add(v);
++  };
++  const wa = scope.WebAssembly;
++  const instantiate = wa.instantiate.bind(wa);
++  wa.instantiate = (async (...args: Parameters<typeof WebAssembly.instantiate>) => {
++    const made = await (instantiate as (...a: unknown[]) => Promise<WebAssembly.WebAssemblyInstantiatedSource | WebAssembly.Instance>)(...args);
++    keep('instance' in made ? made.instance : made);
++    return made;
++  }) as typeof WebAssembly.instantiate;
++  if (wa.instantiateStreaming) {
++    const streaming = wa.instantiateStreaming.bind(wa);
++    wa.instantiateStreaming = async (...args) => {
++      const made = await streaming(...args);
++      keep(made.instance);
++      return made;
++    };
++  }
++  return () => [...memories].reduce((sum, m) => sum + m.buffer.byteLength, 0);
++}
++
++/** Inside an animation worker started with BENCH_WORKER_NAME: keeps its wasm memories and answers the page's size question. */
++export function startWorkerWasmProbe(): void {
++  if ((self as unknown as { name?: string }).name !== BENCH_WORKER_NAME) return;
++  const bytes = installWasmProbe(self);
++  const channel = new BroadcastChannel(MEM_CHANNEL);
++  channel.onmessage = (e: MessageEvent<{ ask?: string }>) => {
++    if (typeof e.data?.ask === 'string') channel.postMessage({ answer: e.data.ask, bytes: bytes() });
++  };
++}
+diff --git a/frontend/src/renderer/lib/reaction-anim/workers/bench-wasm-probe.ts b/frontend/src/renderer/lib/reaction-anim/workers/bench-wasm-probe.ts
+new file mode 100644
+index 00000000..45ab8a16
+--- /dev/null
++++ b/frontend/src/renderer/lib/reaction-anim/workers/bench-wasm-probe.ts
+@@ -0,0 +1,5 @@
++// Side-effect module, imported first by the animation worker: starts the perf bench's wasm probe when this worker is a bench
++// page's (bench/wasm-probe.ts). ES modules run in import order, so this runs before DotLottie.preload().
++import { startWorkerWasmProbe } from '../bench/wasm-probe';
++
++startWorkerWasmProbe();

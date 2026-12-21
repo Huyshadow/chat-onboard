@@ -4,6 +4,7 @@ import type { WebChatApi } from '@renderer/features/chat/ports/web-chat-api';
 import { createPageObserver, withObserverIdentity } from '../page-observer';
 import { createPageProbe } from '@renderer/observe/probe';
 import type { PageProbe } from '@renderer/features/chat/ports/page-probe';
+import { benchReceived } from '@renderer/lib/reaction-anim/bench/bench-api';
 
 /** The page's localStorage, or null when the browser blocks it (pending_reacts then lives in memory). */
 function pageStorage(): Storage | null {
@@ -30,7 +31,11 @@ export function createBrowserChatAccess(api: WebChatApi, probe: PageProbe = crea
     schedule: (fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
     now: () => Date.now(),
   }), observer);
-  api.onReact?.((event) => reacts.event(event));
+  api.onReact?.((event) => {
+    // The perf bench's ?bench page records what each pull drew, as it reaches the page (bench-api.ts); a no-op otherwise.
+    if (event.type === 'reactsPulled') for (const m of event.msgs) benchReceived(event.conv, m.msg, m.rev, m.rows);
+    reacts.event(event);
+  });
   observer.queues.react = () => reacts.queue();
   return {
     reacts,
