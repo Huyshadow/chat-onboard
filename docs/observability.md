@@ -81,6 +81,9 @@ CS admin 19101). The stack that is not running shows **down** in Targets; that i
    - client events of one run: `{job="chat-client", run_id="<run>", event="react.acked"}`
 4. Files, without Grafana: `grep <trace_id> frontend/.run/live/*.log` and
    `grep <op_id> frontend/.run/observe/runs/<run>.ndjson`.
+5. In plain words: `cd frontend && pnpm logs` reads the latest run back (did every reaction arrive, how fast, what
+   went wrong, was it smooth, the last taps with their `op_id`); `pnpm logs <op_id>` tells one tap's story on both
+   devices; `pnpm logs --html` writes the same as `.run/observe/<run>.html`, every tap one click away, and opens it.
 
 ### E. SVG version of the OKR run
 
