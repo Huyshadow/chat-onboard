@@ -5,10 +5,10 @@
 //   node scripts/import-reaction-assets.mjs [--format lottie|svg|sprite] [--src <dir>] [--dest <dir>]
 //   node scripts/import-reaction-assets.mjs --manifest <out.json> [--src <dir>]
 //
-// The app bundles only the six bar reacts (like heart haha wow sad angry); the other twenty-seven come from the server. So the
+// The app bundles only the six bar reacts (like heart haha wow sad angry); the other thirty-two come from the server. So the
 // default run copies just those six and writes `<dest>/bundled.json` = { "<key>": { "<part>": "<sha256>" } }, which the
 // client compares with the catalogue's hashes (a match counts as downloaded). `--manifest` is the server side: it writes
-// the `chat reacts load` manifest for all 33 keys next to <out.json> (<key>/<part> files beside it), keeps each react's
+// the `chat reacts load` manifest for all 38 keys next to <out.json> (<key>/<part> files beside it), keeps each react's
 // seeded id, and raises `version` by one only when a part's bytes changed since the manifest already at <out.json>.
 //
 // Two formats (default lottie), and the folder always holds exactly one of them, so a run is never a mix:
