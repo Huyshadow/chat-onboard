@@ -117,13 +117,40 @@ case "${1:-up}" in
     # them under another password (an older run) gets them reset, because these two are demo-only.
     for demo_user in alice bob carol; do add_demo_user "$demo_user"; done
     echo 'Sign in as alice, bob or carol; the password is CHAT_DEMO_PASSWORD in backend/.env'
+    # Observing (test harness): on when the collector (cd frontend && pnpm observe) already answers, or with OBSERVE=1,
+    # which starts it. The desktop app reads CHAT_OBSERVE from this environment; the web page also needs ?observe=1.
+    observe_url=${CHAT_OBSERVE_URL:-http://127.0.0.1:${CHAT_OBSERVE_PORT:-7090}}
+    observe_page=
+    if [[ ${OBSERVE:-} == 1 ]] && ! curl -fsS --max-time 1 "$observe_url/metrics" >/dev/null 2>&1; then
+      mkdir -p frontend/.run/observe
+      (cd frontend && exec node scripts/observe/collector.mjs >.run/observe/collector.log 2>&1) &
+      for ((attempt=0; attempt<40; attempt++)); do
+        curl -fsS --max-time 1 "$observe_url/metrics" >/dev/null 2>&1 && break
+        sleep 0.1
+      done
+    fi
+    if [[ ${OBSERVE:-} != 0 ]] && curl -fsS --max-time 1 "$observe_url/metrics" >/dev/null 2>&1; then
+      export CHAT_OBSERVE=1 CHAT_OBSERVE_URL=$observe_url OKR_RUN_ID=${OKR_RUN_ID:-run-sh-$(date +%Y%m%d-%H%M%S)}
+      observe_page="?observe=1&run_id=$OKR_RUN_ID"
+      echo "Observing on: events go to $observe_url under run $OKR_RUN_ID (pnpm logs --run $OKR_RUN_ID)."
+      # The live page (one row per tap, tap → paint on the other device) and Grafana (dashboard Reactions), each in a
+      # browser tab. OBSERVE_OPEN=0 opens nothing; a Grafana stack that fails to start (no Docker) does not stop the run.
+      if [[ ${OBSERVE_OPEN:-1} == 1 ]] && command -v open >/dev/null; then
+        open "$observe_url/"
+        if curl -fsS --max-time 2 http://127.0.0.1:3000/api/health >/dev/null 2>&1 || bash backend/scripts/demo.sh observe up; then
+          open 'http://127.0.0.1:3000/?from=now-15m&to=now&refresh=5s'
+        else
+          echo 'The Grafana stack did not start (see above); the run goes on without it.' >&2
+        fi
+      fi
+    fi
     # A stale browser server from an earlier run still holds the frontend port.
     free_port 4173
     # The browser's /api/media routes forward to core-1's media service; the web server's own default (18801) is the Docker layout.
     export DESKFLOW_MEDIA_SERVER=${DESKFLOW_MEDIA_SERVER:-http://127.0.0.1:8001}
     cd frontend
     if [[ ! -d node_modules ]]; then pnpm install --frozen-lockfile; fi
-    echo 'Frontend: http://127.0.0.1:4173 · chat servers: 127.0.0.1:7001,127.0.0.1:7002 · accounts: 127.0.0.1:8100'
+    echo "Frontend: http://127.0.0.1:4173$observe_page · chat servers: 127.0.0.1:7001,127.0.0.1:7002 · accounts: 127.0.0.1:8100"
     if [[ ${NO_DESKTOP:-} == 1 || ${2:-} == --no-desktop ]]; then exec pnpm web; fi
     # Browser server and the Electron app together; each in its own process group so Ctrl-C stops both.
     set -m
@@ -135,9 +162,25 @@ case "${1:-up}" in
       kill -0 "$web_pid" 2>/dev/null || { echo 'Frontend server exited before it was ready.' >&2; exit 1; }
       sleep 1
     done
-    echo 'Starting the Electron app (skip it with NO_DESKTOP=1 ./run.sh)'
+    # A desktop app left from an earlier run holds the single-instance lock: the new one would quit at once, silently.
+    electron_bin="$ROOT/frontend/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+    stale=$(pgrep -f "$electron_bin" || true)
+    if [[ -n $stale ]]; then
+      echo "Stopping the desktop app left from an earlier run (pid ${stale//$'\n'/ })."
+      # shellcheck disable=SC2086
+      kill $stale 2>/dev/null || true
+      for ((attempt=0; attempt<50; attempt++)); do
+        pgrep -f "$electron_bin" >/dev/null || break
+        sleep 0.1
+      done
+      # shellcheck disable=SC2086
+      kill -9 $stale 2>/dev/null || true
+    fi
+    mkdir -p .run/live
+    echo 'Starting the Electron app (skip it with NO_DESKTOP=1 ./run.sh); its output is also in frontend/.run/live/desktop.log'
     # </dev/null: electron-forge reads the terminal, and a background process group that does is stopped (SIGTTIN).
-    pnpm start </dev/null & desktop_pid=$!
+    # tee through a process substitution so $! stays pnpm's pid (the group Ctrl-C kills).
+    pnpm start </dev/null > >(tee .run/live/desktop.log) 2>&1 & desktop_pid=$!
     wait "$web_pid"
     ;;
   down)
