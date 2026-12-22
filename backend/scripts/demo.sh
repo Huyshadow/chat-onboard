@@ -7,7 +7,7 @@
 #                                      (plus `auth` on :8100 when CHAT_AUTH_SECRET is set)
 #   scripts/demo.sh kill <node>        kill -9 a node (crash: no cleanup, leases expire by TTL)
 #   scripts/demo.sh stop <node>        SIGTERM a node (graceful: leases released immediately)
-#   scripts/demo.sh start <node>       start one node again; `start core-3` adds a third core
+#   scripts/demo.sh start <node>       start one node again; `start core-3` runs a third core (the CSs do not call it)
 #   scripts/demo.sh freeze <node>      SIGSTOP (a "GC pause"); thaw with `thaw <node>` (drill 5)
 #   scripts/demo.sh chaos <core>       restart a core with --chaos-skip-fanout
 #   scripts/demo.sh status             which nodes run + who owns which partition
@@ -20,8 +20,10 @@ RUN=.run
 BIN=bin/chat
 # backend/.env (git-ignored) holds CHAT_PG and the other settings; ../run.sh creates it. Values already in the environment win.
 if [[ -f .env ]]; then
-  while IFS='=' read -r key value; do
-    [[ $key =~ ^[A-Z_][A-Z0-9_]*$ && -z ${!key+x} ]] && export "$key=$value"
+  # Split at the first '=' by hand: `IFS='=' read` drops a trailing '=', the padding of a base64 CHAT_AUTH_SECRET.
+  while IFS= read -r line; do
+    key=${line%%=*} value=${line#*=}
+    [[ $line == *=* && $key =~ ^[A-Z_][A-Z0-9_]*$ && -z ${!key+x} ]] && export "$key=$value"
   done <.env
 fi
 mkdir -p "$RUN"
@@ -40,8 +42,8 @@ load_reacts() {
 start_node() {
   local node=$1 extra=${2:-}
   case $node in
-    cs-1)   args=(cs --node cs-1 --listen 127.0.0.1:7001 --admin 127.0.0.1:9101 --core http://127.0.0.1:8001,http://127.0.0.1:8002,http://127.0.0.1:8003) ;;
-    cs-2)   args=(cs --node cs-2 --listen 127.0.0.1:7002 --admin 127.0.0.1:9102 --core http://127.0.0.1:8002,http://127.0.0.1:8001,http://127.0.0.1:8003) ;;
+    cs-1)   args=(cs --node cs-1 --listen 127.0.0.1:7001 --admin 127.0.0.1:9101 --core http://127.0.0.1:8001,http://127.0.0.1:8002) ;;
+    cs-2)   args=(cs --node cs-2 --listen 127.0.0.1:7002 --admin 127.0.0.1:9102 --core http://127.0.0.1:8002,http://127.0.0.1:8001) ;;
     core-1) args=(core --node core-1 --listen 127.0.0.1:8001) ;;
     core-2) args=(core --node core-2 --listen 127.0.0.1:8002) ;;
     core-3) args=(core --node core-3 --listen 127.0.0.1:8003) ;;

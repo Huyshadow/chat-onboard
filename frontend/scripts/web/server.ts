@@ -76,7 +76,7 @@ export async function startWebServer(options: {
   /** DESKFLOW_PUBLIC_URL: the origin a tunnel serves this page on (e.g. https://chat.example.com), accepted beside the loopback one. */
   publicUrl?: string;
   /** The desktop app's pass-through (see `createSvcProxy`): the account service and core's HTTP; unset serves no /svc route. */
-  svc?: { auth: string; core: string };
+  svc?: { auth: string; core: string; observe?: string };
 }) {
   if (options.chatServers.length === 0) throw new Error('At least one chat server is required.');
   const chatServers = options.chatServers.map(addressKey);

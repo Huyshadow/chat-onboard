@@ -9,12 +9,16 @@ const pass = (headers: http.IncomingHttpHeaders): http.OutgoingHttpHeaders =>
   Object.fromEntries(Object.entries(headers).filter(([name, value]) => value !== undefined && !DROPPED.has(name)));
 
 /** The desktop app over a tunnel: `/svc/auth/*` → the account service, `/svc/core/*` → core's HTTP (media, difference,
- * reacts). A plain pass-through: both check the Bearer device token themselves, and the bridge adds no identity of its own. */
-export function createSvcProxy(targets: { auth: string; core: string }) {
+ * reacts). A plain pass-through: both check the Bearer device token themselves, and the bridge adds no identity of its own.
+ * Test harness only: with `observe` set, `POST /svc/observe/events` → the observe collector, so a page opened through the tunnel
+ * (whose 127.0.0.1 is the viewer's own machine) can still post its events. Nothing else of the collector (live page, runs) is served. */
+export function createSvcProxy(targets: { auth: string; core: string; observe?: string }) {
   return (req: http.IncomingMessage, res: http.ServerResponse, target: URL): boolean => {
-    const match = /^\/svc\/(auth|core)(\/.*)$/.exec(target.pathname);
+    const match = /^\/svc\/(auth|core|observe)(\/.*)$/.exec(target.pathname);
     if (!match) return false;
-    const base = new URL(targets[match[1] as 'auth' | 'core']);
+    const name = match[1] as 'auth' | 'core' | 'observe';
+    if (name === 'observe' && (!targets.observe || req.method !== 'POST' || match[2] !== '/events')) return false;
+    const base = new URL(targets[name] as string);
     const up = http.request(
       { host: base.hostname, port: base.port, method: req.method, path: `${base.pathname.replace(/\/$/, '')}${match[2]}${target.search}`, headers: pass(req.headers) },
       (reply) => {

@@ -218,6 +218,29 @@ describe('loopback web server', () => {
     expect((await fetch(server.url, { method: 'POST' })).status).toBe(405);
   });
 
+  it('passes only POST /svc/observe/events to the collector, and only when observing is on', async () => {
+    const seen: Array<{ method?: string; url?: string; body: string }> = [];
+    const collector = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => { seen.push({ method: req.method, url: req.url, body }); res.writeHead(204).end(); });
+    });
+    await new Promise<void>((resolve) => collector.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(collector.address() as { port: number }).port}`;
+    const observed = await startWebServer({ port: 0, assetsDir: root, chatServers: parseServerList('localhost:7001'), authUrl: 'http://127.0.0.1:1', createAuth: () => fakeAuth, svc: { auth: base, core: base, observe: base } });
+    try {
+      expect((await fetch(`${observed.url}/svc/observe/events`, { method: 'POST', body: '{"event":"react.tap"}\n' })).status).toBe(204);
+      expect((await fetch(`${observed.url}/svc/observe/stream`)).status).toBe(404);
+      expect((await fetch(`${observed.url}/svc/observe/`)).status).toBe(404);
+      expect((await fetch(`${observed.url}/svc/observe/okr/state`, { method: 'POST' })).status).toBe(405);
+      expect((await fetch(`${server.url}/svc/observe/events`, { method: 'POST', body: '{}' })).status).toBe(405);
+      expect(seen).toEqual([{ method: 'POST', url: '/events', body: '{"event":"react.tap"}\n' }]);
+    } finally {
+      await observed.close();
+      await new Promise<void>((resolve) => collector.close(() => resolve()));
+    }
+  });
+
   it('passes /svc/auth and /svc/core through to the services with the Bearer token, and no cookie either way', async () => {
     const seen: Array<{ method?: string; url?: string; auth?: string; cookie?: string; body: string }> = [];
     const upstream = createServer((req, res) => {

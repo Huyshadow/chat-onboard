@@ -6,6 +6,9 @@
 # The server runs from a copy of the build in .run/web-tunnel/, so another `vite build` (which empties .run/web-chat/client)
 # cannot pull the page's scripts out from under it.
 # `pnpm web:tunnel mac` also makes the macOS app (`pnpm build:mac`, out/make/) with the tunnel as its default server.
+# Observing (test harness), as in run.sh: on when the collector (pnpm observe) already answers, or with OBSERVE=1, which starts it;
+# OBSERVE=0 keeps it off. Observing also opens the live page and Grafana (OBSERVE_OPEN=0: neither). The printed link then carries ?observe=1, the run id, and observe_url=<tunnel>/svc/observe: the page posts
+# its events to the web server, which passes them to the collector (the viewer's own 127.0.0.1 has no collector).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 app=$(cd "$here/.." && pwd)
@@ -63,6 +66,32 @@ for ((i = 0; i < 300; i++)); do
 done
 [[ -n $public_url ]] || { echo "web:tunnel: cloudflared gave no URL (see $logs/cloudflared.log)" >&2; exit 1; }
 
+observe_url=${CHAT_OBSERVE_URL:-http://127.0.0.1:${CHAT_OBSERVE_PORT:-7090}}
+if [[ ${OBSERVE:-} == 1 ]] && ! curl -fsS --max-time 1 "$observe_url/metrics" >/dev/null 2>&1; then
+  mkdir -p .run/observe
+  nohup node scripts/observe/collector.mjs > .run/observe/collector.log 2>&1 &
+  for ((i = 0; i < 50; i++)); do
+    curl -fsS --max-time 1 "$observe_url/metrics" >/dev/null 2>&1 && break
+    sleep 0.1
+  done
+fi
+page_query=
+if [[ ${OBSERVE:-} != 0 ]] && curl -fsS --max-time 1 "$observe_url/metrics" >/dev/null 2>&1; then
+  export CHAT_OBSERVE=1 CHAT_OBSERVE_URL=$observe_url OKR_RUN_ID=${OKR_RUN_ID:-web-tunnel-$(date +%Y%m%d-%H%M%S)}
+  page_query="?observe=1&run_id=$OKR_RUN_ID&observe_url=$public_url/svc/observe"
+  echo "web:tunnel: observing: events go to $observe_url under run $OKR_RUN_ID (pnpm logs --run $OKR_RUN_ID; live page $observe_url/)" >&2
+  # The live page and Grafana (dashboard Reactions), each in a browser tab, as in run.sh. OBSERVE_OPEN=0 opens nothing; a Grafana
+  # stack that fails to start (no Docker) does not stop the tunnel.
+  if [[ ${OBSERVE_OPEN:-1} == 1 ]] && command -v open >/dev/null; then
+    open "$observe_url/"
+    if curl -fsS --max-time 2 http://127.0.0.1:3000/api/health >/dev/null 2>&1 || bash "$app/../backend/scripts/demo.sh" observe up >&2; then
+      open 'http://127.0.0.1:3000/?from=now-15m&to=now&refresh=5s'
+    else
+      echo 'web:tunnel: the Grafana stack did not start (see above); the tunnel goes on without it.' >&2
+    fi
+  fi
+fi
+
 rm -rf "$logs/client" "$logs/server"
 cp -R .run/web-chat/client "$logs/client" && cp -R .run/web-chat/server "$logs/server" || exit 1
 DESKFLOW_PUBLIC_URL=$public_url DESKFLOW_WEB_ASSETS=$logs/client nohup node --env-file-if-exists=.env "$logs/server/main.mjs" > "$logs/server.log" 2>&1 &
@@ -88,8 +117,12 @@ if [[ -n ${ip:-} ]]; then
     code=$(curl --silent -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$host:443:$ip" "$public_url/svc/$svc/readyz")
     [[ $code == 200 ]] || { echo "web:tunnel: $svc does not answer through the tunnel ($code; see $logs/server.log)" >&2; exit 1; }
   done
+  if [[ -n $page_query ]]; then
+    code=$(curl --silent -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$host:443:$ip" -X POST --data-binary '' "$public_url/svc/observe/events")
+    [[ $code == 204 ]] || echo "web:tunnel: the collector does not take events through the tunnel ($code; see $logs/server.log)" >&2
+  fi
 fi
-echo "$public_url"
+echo "$public_url$page_query"
 
 if [[ $mode == mac ]]; then
   # A Server field saved in the app still wins over this default; this build only knows this tunnel, which ends with it.

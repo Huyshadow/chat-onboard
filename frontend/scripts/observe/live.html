@@ -626,7 +626,7 @@
   function rawEvents(r) {
     var why = r.v.why ? '<div class="why ' + r.v.level + '">' + icon(r.v.level === 'wait' ? 'wait' : r.v.level === 'neutral' ? 'info' : r.v.level) + '<span>' + esc(r.v.why) + '</span></div>' : '';
     return '<div class="raw" role="region" aria-label="Events of this tap">' + why + r.evs.map(function (e) {
-      var bad = e.ev.status && e.ev.status !== 'OK';
+      var bad = e.ev.status && String(e.ev.status).toUpperCase() !== 'OK'; // the ACK says OK, a pull says ok
       return '<div class="ev' + (bad ? ' bad' : '') + '"><span class="t">' + clock(e.t) + '</span><span class="d" title="' + esc(e.dev) + '">' + esc(shortDev(e.dev)) + '</span><span class="n">' + esc(e.ev.event) + '</span><span class="f">' + fields(e.ev) + '</span></div>';
     }).join('') + '</div>';
   }
