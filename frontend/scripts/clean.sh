@@ -5,7 +5,11 @@
 #                     node_modules/.vite (Vite's dependency cache), test-results. All of it is rebuilt on demand.
 #   cache             the desktop app's Chromium caches (compiled JS, HTTP, GPU shaders). Keeps your local chats,
 #                     sign-in and settings, so the app opens as before.
-#   all               build + cache.
+#   logs              logs of web and desktop. Web: everything under .run except the web build (.run/web-chat):
+#                     live test logs, observe runs, OKR/bench output. Desktop: main.log and its rotations in
+#                     ~/Library/Logs/Electron when run from source (pnpm start names the app "Electron"),
+#                     ~/Library/Logs/Chat Learning when packaged.
+#   all               build + cache + logs.
 # Not touched: the reaction assets (src/renderer/assets/reactions, refill with `pnpm assets:reactions` or
 # `node scripts/import-reaction-assets.mjs --format lottie|svg`) and the app's data (chat/, IndexedDB, auth-session.bin).
 # Quit the app and stop `pnpm web` first: a running app rewrites its caches.
@@ -15,9 +19,11 @@ what=${1:-build}
 
 # Electron's userData folder is named after productName ("Chat Learning").
 case $(uname -s) in
-  Darwin) user_data="$HOME/Library/Application Support/Chat Learning" ;;
-  Linux) user_data="${XDG_CONFIG_HOME:-$HOME/.config}/Chat Learning" ;;
-  *) user_data="" ;;
+  Darwin) user_data="$HOME/Library/Application Support/Chat Learning"
+    log_dirs=("$HOME/Library/Logs/Electron" "$HOME/Library/Logs/Chat Learning") ;;
+  Linux) user_data="${XDG_CONFIG_HOME:-$HOME/.config}/Chat Learning"
+    log_dirs=("$user_data/logs" "${XDG_CONFIG_HOME:-$HOME/.config}/Electron/logs") ;;
+  *) user_data=""; log_dirs=() ;;
 esac
 
 remove() {
@@ -43,10 +49,21 @@ clean_cache() {
     "$user_data/DawnGraphiteCache" "$user_data/DawnWebGPUCache"
 }
 
+clean_logs() {
+  local dir entry
+  for entry in "$APP"/.run/* "$APP"/.run/.[!.]*; do
+    [[ $entry == "$APP/.run/web-chat" ]] || remove "$entry"
+  done
+  for dir in ${log_dirs[@]+"${log_dirs[@]}"}; do
+    remove "$dir"/main.log*
+  done
+}
+
 case $what in
   build) clean_build ;;
   cache) clean_cache ;;
-  all) clean_build; clean_cache ;;
-  *) echo 'Usage: bash scripts/clean.sh [build|cache|all]' >&2; exit 2 ;;
+  logs) clean_logs ;;
+  all) clean_build; clean_cache; clean_logs ;;
+  *) echo 'Usage: bash scripts/clean.sh [build|cache|logs|all]' >&2; exit 2 ;;
 esac
 echo "clean: $what done"

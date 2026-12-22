@@ -401,10 +401,11 @@
     if (deviceSel.innerHTML !== html) { deviceSel.innerHTML = html; deviceSel.value = pick; }
   }
   function msgKey(run, conv, msg) { return JSON.stringify([run || '', conv, msg]); }
+  // A SIGNAL is {conv, seq} with no message ids (and so is the converged after its pull): those records are kept per
+  // conversation (msg null) and a tap matches them by rev, which is the conversation's log seq.
   function pushMsg(rec) {
     var ev = rec.ev;
-    if (!has(ev.msg_id)) return;
-    var key = msgKey(ev.run_id, ev.conv_id, ev.msg_id), a = byMsg.get(key);
+    var key = msgKey(ev.run_id, ev.conv_id, has(ev.msg_id) ? ev.msg_id : null), a = byMsg.get(key);
     if (!a) byMsg.set(key, a = []);
     a.push(rec);
     if (a.length > 400) a.shift();
@@ -488,7 +489,7 @@
   function derive(x, now) {
     var rev = x.revs.size ? Math.min.apply(null, Array.from(x.revs)) : null;
     var devs = new Map(), extra = [];
-    var recs = (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).filter(function (r) { return r.t >= x.t0 - SKEW_MS; });
+    var recs = (byMsg.get(msgKey(x.run, x.conv, x.msg)) || []).concat(byMsg.get(msgKey(x.run, x.conv, null)) || []).filter(function (r) { return r.t >= x.t0 - SKEW_MS; });
     if (rev !== null) {
       recs.forEach(function (r) {
         if (!has(r.rev) || r.rev < rev || r.dev === x.dev) return; // the sender's own records are not convergence
