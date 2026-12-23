@@ -8,6 +8,8 @@ import { useDirectoryConversations } from '../features/chat/presentation/convers
 import { totalUnread } from '../features/chat/presentation/conversations/rail-rows';
 import { useOpenConvObserve } from '../features/chat/presentation/shell/state/useOpenConvObserve';
 import { searchLoaded } from '../features/chat/presentation/conversations/loaded-search';
+import { useFirstCatchUp } from '../features/chat/presentation/conversations/useFirstCatchUp';
+import { FrameCatalogue } from '../features/chat/presentation/reactions/components/ReactIcon';
 import { BrowserThread, type ThreadControls } from './thread/BrowserThread';
 
 interface ChatLayoutProps {
@@ -39,6 +41,8 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
   const hits = useMemo(() => (query.trim() === '' ? null : searchLoaded(loaded, query)), [loaded, query]);
   const open = selected === undefined ? undefined : titles.find((t) => t.convId === selected);
   const title = open?.title ?? null;
+  // The list waits for the first getDifference, so it never shows a stale list that reorders a moment later.
+  const caughtUp = useFirstCatchUp(snapshot.state);
 
   // Like the desktop: the open conversation is read while the person can see it. A count that grows while it is open
   // (a new message) is read again; one that grew while the tab was hidden is read once the tab shows. A new newest
@@ -64,8 +68,9 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
 
   return (
     <div className="chat-layout" data-pane={selected === undefined ? 'list' : 'thread'}>
+      <FrameCatalogue.Provider value={snapshot.reacts}>
       <ConversationRail
-        rows={rows}
+        rows={caughtUp ? rows : null}
         selected={selected ?? null}
         onSelect={select}
         onNew={() => setCreating(true)}
@@ -73,6 +78,7 @@ export function ChatLayout({ user, chat, select, setDirectoryIds, directory, con
         presence={presence}
         search={{ query, onQuery: setQuery, hits, emptyText: 'No loaded message matches.' }}
       />
+      </FrameCatalogue.Provider>
       {selected === undefined ? (
         <div className="chat-pick">
           <div className="empty">

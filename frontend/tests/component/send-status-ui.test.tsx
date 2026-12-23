@@ -14,6 +14,7 @@ import type { ChatViewEngineEvent, ChatViewMessage } from '../../src/shared/doma
 import type { WebChatSnapshot } from '../../src/shared/web-chat';
 import { fakeDesktop, ok } from '../helpers/fake-desktop';
 import { ChatPanel } from '../../src/renderer/features/chat/presentation/shell/ChatPanel';
+import { OFFLINE_SHOW_MS } from '../../src/renderer/features/chat/presentation/conversations/useFirstCatchUp';
 import { api as desktopApi, composer, desktopAccess, flush, msg, ONLINE, openConversation, page, rows, signedIn } from './chat-fixtures';
 
 afterEach(() => {
@@ -119,6 +120,9 @@ describe('toasts', () => {
   });
 });
 
+/** A start that stays offline shows the stored list after OFFLINE_SHOW_MS (no getDifference to wait for). */
+const OFFLINE_WAIT = OFFLINE_SHOW_MS + 1000;
+
 describe('desktop: the chat panel', () => {
   beforeEach(() => fakeDesktop.reset());
 
@@ -127,7 +131,7 @@ describe('desktop: the chat panel', () => {
     desktopApi.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'offline' }));
     desktopApi.chat.messages.mockResolvedValue(page([msg(1), ...[1, 2, 3].map((n) => msg(0, { seq: null, clientMsgId: `p${n}`, sender: 'bob', mine: true, state: 'pending', body: `typed ${n}` }))]));
     render(<ChatPanel access={desktopAccess()} />);
-    await openConversation(1);
+    await openConversation(1, OFFLINE_WAIT);
     const mineRows = () => rows().filter((r) => r.getAttribute('data-mine') === 'true');
     expect(mineRows()).toHaveLength(3);
     for (const row of mineRows()) expect(row.querySelector('.chat-tick')!.textContent).toBe('Sending…');
@@ -142,7 +146,7 @@ describe('desktop: the chat panel', () => {
     desktopApi.chat.status.mockResolvedValue(ok({ ...ONLINE, state: 'offline' }));
     desktopApi.chat.messages.mockResolvedValue(page([msg(1)]));
     render(<ChatPanel access={desktopAccess()} />);
-    await openConversation(1);
+    await openConversation(1, OFFLINE_WAIT);
     expect(screen.queryByTestId('network-banner')).toBeNull();
   });
 
@@ -208,7 +212,7 @@ describe('web: the chat page', () => {
 
   it('offline with pending rows: 🕒 on each and no banner on the composer', async () => {
     const page = mount('offline', [pendingRow('a'), pendingRow('b')]);
-    fireEvent.click(await screen.findByRole('button', { name: /Conversation 1\b/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Conversation 1\b/ }, { timeout: OFFLINE_WAIT }));
     await screen.findByRole('log', { name: 'Messages' });
     await waitFor(() => expect(screen.getAllByTestId('chat-message').every((r) => r.querySelector('.chat-tick')!.textContent === 'Sending…')).toBe(true));
     expect(screen.queryByTestId('network-banner')).toBeNull();

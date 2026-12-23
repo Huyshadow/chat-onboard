@@ -11,6 +11,9 @@ import { useOpenConvObserve } from './state/useOpenConvObserve';
 import { usePresence } from '../conversations/usePresence';
 import { NewConversationDialog } from '../conversations/NewConversationDialog';
 import { ConversationRail } from '../conversations/ConversationRail';
+import { useFirstCatchUp } from '../conversations/useFirstCatchUp';
+import { FrameCatalogue } from '../reactions/components/ReactIcon';
+import { useReactLibrary } from '../reactions/useReactLibrary';
 
 export interface ChatBodyProps {
   access: DesktopRendererAccess;
@@ -48,11 +51,15 @@ export const ChatBody = memo(function ChatBody({ access, identity, visible, send
   // One poll for the list and the open thread: the people of the direct chats.
   const peers = useMemo(() => [...new Set(directChats.keys())], [directChats]);
   const presence = usePresence(access.directory, identity, peers, online);
+  // The list waits for the first getDifference, so it never shows a stale list that reorders a moment later.
+  const caughtUp = useFirstCatchUp(connection);
+  const reactLibrary = useReactLibrary(access);
 
   return (
     <div className="chat-layout" data-pane={selected === null ? 'list' : 'thread'}>
+      <FrameCatalogue.Provider value={reactLibrary?.catalogue}>
       <ConversationRail
-        rows={rows}
+        rows={caughtUp ? rows : null}
         selected={selected}
         onSelect={setSelected}
         onNew={() => setCreating(true)}
@@ -60,6 +67,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, visible, send
         presence={presence}
         search={{ query, onQuery: setQuery, hits, emptyText: 'No message matches.' }}
       />
+      </FrameCatalogue.Provider>
       {selected === null ? (
         <div className="chat-pick">
           <div className="empty">
@@ -73,7 +81,7 @@ export const ChatBody = memo(function ChatBody({ access, identity, visible, send
           </div>
         </div>
       ) : (
-        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} convId={selected} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} members={open?.members} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
+        <ConversationView key={`${identity}:${selected}`} access={access} identity={identity} reactLibrary={reactLibrary} convId={selected} visible={visible} sendBlockedBy={sendBlockedBy} connection={connection} title={open?.title ?? null} kind={open?.kind ?? null} memberCount={open?.memberCount ?? null} members={open?.members} presence={open?.peer ? presence.get(open.peer) : undefined} onBack={() => setSelected(null)} backUnread={totalUnread(rows, selected)} />
       )}
       {creating && (
         <NewConversationDialog
