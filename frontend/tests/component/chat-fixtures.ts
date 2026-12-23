@@ -66,9 +66,10 @@ export const composer = () => screen.getByRole<HTMLTextAreaElement>('textbox', {
 export const rows = () => screen.queryAllByTestId('chat-message');
 export const bodies = () => rows().map((r) => r.querySelector('.chat-body')?.textContent ?? '');
 
-export async function openConversation(convId = 1) {
+/** `waitMs`: a start that stays offline shows the list only after OFFLINE_SHOW_MS. */
+export async function openConversation(convId = 1, waitMs?: number) {
   await flush();
-  const button = await convList().findByRole('button', { name: new RegExp(`Conversation ${convId}\\b`) });
+  const button = await convList().findByRole('button', { name: new RegExp(`Conversation ${convId}\\b`) }, waitMs === undefined ? undefined : { timeout: waitMs });
   await act(async () => button.click());
   await flush();
 }

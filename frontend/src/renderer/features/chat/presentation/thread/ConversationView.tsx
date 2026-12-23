@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChatStatus, OperationResult } from '@renderer/features/chat/ports/desktop-chat';
 import { MAX_REACT_BYTES } from '@shared/domain/chat-domain';
-import type { ChatViewReact, ChatViewReactUpload } from '@shared/domain/chat-view';
+import type { ReactLibrary } from '../reactions/useReactLibrary';
 import type { ViewMessage } from '@renderer/features/chat/application/history/history-model';
 import type { DesktopRendererAccess } from '@renderer/features/chat/ports/desktop-access';
 import type { UploadProgress } from '../shared/attachment-display';
@@ -13,7 +13,7 @@ import { MessageList } from './messages/MessageList';
 import { LoadOlder } from './messages/LoadOlder';
 import type { RowActions } from './messages/MessageRow';
 import { chatMessageFor } from '../shared/ui-copy';
-import { fromViewMessage, keepSame } from './messages/thread-message';
+import { fromViewMessage } from './messages/thread-message';
 import { chatBanner, connectionOf, toastFor } from './status/send-status';
 import { useConversationMessages } from './messages/useConversationMessages';
 import { useScrollAnchor } from './scroll/useScrollAnchor';
@@ -28,6 +28,8 @@ import { MemberNamesContext, useNamesOf } from '../reactions/member-names-contex
 export interface ConversationViewProps {
   access: DesktopRendererAccess;
   identity: string;
+  /** The react catalogue and my uploads (the chat list shares it); undefined until loaded. */
+  reactLibrary?: ReactLibrary | undefined;
   convId: number;
   visible: boolean;
   sendBlockedBy?: string | undefined;
@@ -47,7 +49,7 @@ export interface ConversationViewProps {
   connection?: ChatStatus['state'] | undefined;
 }
 
-export function ConversationView({ access, identity, convId, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, members, presence, backUnread, connection = 'online' }: ConversationViewProps) {
+export function ConversationView({ access, identity, reactLibrary, convId, visible, sendBlockedBy, onBack, title = null, kind = null, memberCount = null, members, presence, backUnread, connection = 'online' }: ConversationViewProps) {
   const names = useNamesOf(members);
   const [error, setError] = useState<string | null>(null);
   const { toasts, show } = useToasts();
@@ -116,22 +118,6 @@ export function ConversationView({ access, identity, convId, visible, sendBlocke
     });
   }, [access, convId, show]);
 
-  const [reactLibrary, setReactLibrary] = useState<{ catalogue: ChatViewReact[]; uploads: ChatViewReactUpload[] }>();
-  useEffect(() => {
-    let version = 0;
-    const load = () => {
-      const requested = ++version;
-      void access.chat.reactUploads().then((result) => {
-        if (requested === version && result.ok) setReactLibrary((held) => keepSame(held, result.data));
-      }, () => undefined);
-    };
-    const stopLibrary = access.chat.onReactLibraryChanged(load);
-    const stopStatus = access.chat.onStatus((status) => {
-      if (status.state === 'online') load();
-    });
-    load();
-    return () => { version++; stopLibrary(); stopStatus(); };
-  }, [access]);
 
   const submitReact = useCallback(async ({ file, still, name, replacesKey }: CustomReactSubmit) => {
     setError(null);

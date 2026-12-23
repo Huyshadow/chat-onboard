@@ -2,9 +2,12 @@
 # pnpm web:tunnel: a fresh Cloudflare quick tunnel (https://*.trycloudflare.com) in front of the web chat, and the web server
 # restarted with DESKFLOW_PUBLIC_URL set to it, since the server answers 403 to any Host but loopback and that one origin.
 # Any tunnel or server already on the port is stopped first. Both keep running in the background (logs in .run/web-tunnel/);
-# `pnpm web:tunnel stop` stops them. WEB_TUNNEL_BUILD=1 runs `pnpm web:build` first (it is skipped when the build exists).
+# `pnpm web:tunnel stop` stops them. Every start frees the ports first (web $port, Electron's dev server 5173, cloudflared's
+# metrics 20241, a desktop app left running), then runs `pnpm web:build`; WEB_TUNNEL_BUILD=0 skips the build when one exists.
 # The server runs from a copy of the build in .run/web-tunnel/, so another `vite build` (which empties .run/web-chat/client)
 # cannot pull the page's scripts out from under it.
+# The Electron app starts too, on the tunnel (CHAT_REMOTE_URL), so it goes the way a remote viewer does; its output is in
+# .run/web-tunnel/desktop.log. NO_DESKTOP=1 skips it; a desktop app left from an earlier run is stopped first (single-instance lock).
 # `pnpm web:tunnel mac` also makes the macOS app (`pnpm build:mac`, out/make/) with the tunnel as its default server.
 # Observing (test harness), as in run.sh: on when the collector (pnpm observe) already answers, or with OBSERVE=1, which starts it;
 # OBSERVE=0 keeps it off. Observing also opens the live page and Grafana (OBSERVE_OPEN=0: neither). The printed link then carries ?observe=1, the run id, and observe_url=<tunnel>/svc/observe: the page posts
@@ -19,16 +22,35 @@ local_url=http://127.0.0.1:$port
 logs=.run/web-tunnel
 mkdir -p "$logs"
 
-stop() {
-  pkill -f "cloudflared tunnel .*--url $local_url" 2>/dev/null
-  local pids
-  pids=$(lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null)
-  [[ -n $pids ]] && kill $pids 2>/dev/null
+electron_bin=$app/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
+stop_desktop() {
+  local stale
+  stale=$(pgrep -f "$electron_bin")
+  [[ -z $stale ]] && return 0
+  kill $stale 2>/dev/null
   for ((i = 0; i < 50; i++)); do
-    lsof -nP -tiTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 || return 0
+    pgrep -f "$electron_bin" >/dev/null || return 0
     sleep 0.1
   done
-  echo "web:tunnel: port $port is still in use" >&2
+  kill -9 $stale 2>/dev/null
+}
+
+ports=("$port" 5173 20241)
+stop() {
+  pkill -f "cloudflared tunnel .*--url $local_url" 2>/dev/null
+  stop_desktop
+  local p pids
+  for p in "${ports[@]}"; do
+    pids=$(lsof -nP -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null)
+    [[ -n $pids ]] && kill $pids 2>/dev/null
+  done
+  for ((i = 0; i < 50; i++)); do
+    pids=
+    for p in "${ports[@]}"; do pids+=$(lsof -nP -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null); done
+    [[ -z $pids ]] && return 0
+    sleep 0.1
+  done
+  for p in "${ports[@]}"; do lsof -nP -tiTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1 && echo "web:tunnel: port $p is still in use" >&2; done
   return 1
 }
 
@@ -54,8 +76,8 @@ done
 (( down )) && { echo "web:tunnel: start the backend first (backend: scripts/demo.sh up)" >&2; exit 1; }
 
 command -v cloudflared >/dev/null || { echo "web:tunnel: cloudflared is not installed (brew install cloudflared)" >&2; exit 1; }
-if [[ ${WEB_TUNNEL_BUILD:-0} == 1 || ! -f .run/web-chat/server/main.mjs ]]; then pnpm web:build || exit 1; fi
 stop || exit 1
+if [[ ${WEB_TUNNEL_BUILD:-1} == 1 || ! -f .run/web-chat/server/main.mjs ]]; then pnpm web:build || exit 1; fi
 
 nohup cloudflared tunnel --no-autoupdate --url "$local_url" > "$logs/cloudflared.log" 2>&1 &
 public_url=
@@ -123,6 +145,12 @@ if [[ -n ${ip:-} ]]; then
   fi
 fi
 echo "$public_url$page_query"
+
+if [[ $mode != mac && ${NO_DESKTOP:-} != 1 ]]; then
+  # </dev/null: electron-forge reads the terminal, and a background process that does is stopped (SIGTTIN).
+  CHAT_REMOTE_URL=$public_url nohup pnpm start </dev/null > "$logs/desktop.log" 2>&1 &
+  echo "web:tunnel: the Electron app is starting on the tunnel (log $logs/desktop.log; NO_DESKTOP=1 skips it)" >&2
+fi
 
 if [[ $mode == mac ]]; then
   # A Server field saved in the app still wins over this default; this build only knows this tunnel, which ends with it.
