@@ -124,7 +124,7 @@ export function foldLogRows(prev: MsgReactRows, rev: number, rows: readonly LogR
     if (n >= 1) out.push({ userId: w.userId, reactKey: w.reactKey, count: n, reactedAt: w.at });
   }
   out.sort(byUserThenKeyRows);
-  const up = [...elsewhere].filter((key) => (total.get(key) ?? 0) > (before.get(key) ?? 0)).sort();
+  const up = [...elsewhere].filter((key) => (total.get(key) ?? 0) > (before.get(key) ?? 0)).sort(byCodeUnit);
   return { rows: out, rev: cur, up, mismatches, ...(cleared && { cleared: true as const }) };
 }
 
@@ -186,8 +186,11 @@ export function newestWho(p: PackedReacts | null, me: string): { at: number; by:
 export function addedEmojis(before: Iterable<{ reactKey: string; count: number }>, after: Record<string, number>): string[] {
   const was = new Map<string, number>();
   for (const r of before) was.set(r.reactKey, r.count);
-  return Object.entries(after).filter(([key, count]) => count > (was.get(key) ?? 0)).map(([key]) => key).sort();
+  return Object.entries(after).filter(([key, count]) => count > (was.get(key) ?? 0)).map(([key]) => key).sort(byCodeUnit);
 }
+
+/** React keys are ASCII ids: the plain code-unit order, the same on every machine (localeCompare follows the locale). */
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 const byUserThenKey = (a: ReactCount, b: ReactCount) =>
   a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : a.reactKey < b.reactKey ? -1 : a.reactKey > b.reactKey ? 1 : 0;

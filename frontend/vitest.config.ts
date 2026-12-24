@@ -7,7 +7,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**'],
-      reporter: ['text-summary', 'json-summary', 'html', 'json'],
+      reporter: ['text-summary', 'json-summary', 'html', 'json', 'lcov'],
       reportsDirectory: 'coverage',
     },
     projects: [
