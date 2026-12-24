@@ -15,7 +15,7 @@ export function usePresence(directory: DirectoryPort, identity: string, users: r
   const [answer, setAnswer] = useState<ReadonlyMap<string, boolean>>(EMPTY);
   const [epoch, setEpoch] = useState(0);
   // The set, not the array: the same people in another order are not a change. Account names hold no commas.
-  const key = useMemo(() => [...new Set(users)].sort().join(','), [users]);
+  const key = useMemo(() => [...new Set(users)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(','), [users]);
 
   const wasOnline = useRef(online);
   useEffect(() => {

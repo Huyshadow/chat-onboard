@@ -30,6 +30,8 @@
     "test:reaction": "vitest run tests/unit/reaction tests/contract/chat-persistence/reaction-storage.test.ts",
     "e2e:reaction": "REACTION_BENCH=1 pnpm web:build && playwright test tests/e2e/reaction",
     "lint": "eslint .",
+    "sonar": "bash scripts/sonar.sh",
+    "sonar:down": "bash scripts/sonar.sh down",
     "e2e:quick": "playwright test",
     "demo:auth": "bash scripts/demo-auth.sh",
     "build:mac": "electron-forge make --platform=darwin",
