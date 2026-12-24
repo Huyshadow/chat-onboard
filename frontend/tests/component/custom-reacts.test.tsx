@@ -22,8 +22,9 @@ beforeEach(() => setReactionConfig({ ...DEFAULT_REACTION_CONFIG, myReacts: true 
 afterEach(() => setReactionConfig());
 
 const SHA = 'ab'.repeat(32);
+// name = the server's display name (GET /reacts), which the picker labels builtins with.
 const react = (id: string, key: string, over: Partial<ChatViewReact> = {}): ChatViewReact => ({
-  id, key, name: key, ownerId: null, rev: 1, deleted: false, stillMediaId: null, ...over,
+  id, key, name: key[0]!.toUpperCase() + key.slice(1), ownerId: null, rev: 1, deleted: false, stillMediaId: null, ...over,
 });
 const catalogue: ChatViewReact[] = [
   react('00000000-0000-7000-8000-000000000001', 'like'),

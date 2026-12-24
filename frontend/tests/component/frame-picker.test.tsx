@@ -170,8 +170,8 @@ describe('react picker on a message', () => {
 
   it('lists the stored catalogue once the device keeps one; a key without a glyph is a neutral frame', () => {
     const NUDGE = '00000000-0000-7000-8000-000000000099';
-    const builtin = (id: string, key: string) => ({ id, key, name: key, ownerId: null, rev: 1, deleted: false, stillMediaId: null });
-    const { tap } = renderThread([message()], [builtin(HEART, 'heart'), builtin(NUDGE, 'nudge')]);
+    const builtin = (id: string, key: string, name: string) => ({ id, key, name, ownerId: null, rev: 1, deleted: false, stillMediaId: null });
+    const { tap } = renderThread([message()], [builtin(HEART, 'heart', 'Heart'), builtin(NUDGE, 'nudge', 'Nudge')]);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
     const items = within(screen.getByRole('menu', { name: 'Pick a reaction' })).getAllByRole('menuitem');
     expect(items.map((i) => [i.getAttribute('aria-label'), i.textContent])).toEqual([['Heart', '❤️'], ['Nudge', '◻️']]);
@@ -441,7 +441,7 @@ describe('sender plays: hover once, click small, long press big', () => {
   it('a panel tile whose hover clip was not on the device plays it once the clip is saved, while the panel is open', async () => {
     const SHA = 'ab'.repeat(32);
     const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
-    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'Whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
     const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, text: async () => '{"v":"5"}' };
     const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source);
     fireEvent.click(screen.getByRole('button', { name: 'React to message' }));
@@ -538,7 +538,7 @@ describe('sender plays: hover once, click small, long press big', () => {
     vi.useFakeTimers();
     const SHA = 'cd'.repeat(32);
     const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
-    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'Whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
     const want = vi.fn();
     const source = { ...createIdlePartSource(), url: (lp: string) => `blob:${lp}`, want };
     const view = renderThread([message()], [row({ idle: `r/${SHA}` })], false, undefined, source);
@@ -566,7 +566,7 @@ describe('sender plays: hover once, click small, long press big', () => {
     vi.useFakeTimers();
     const SHA = 'cd'.repeat(32);
     const whale = FRAME_REACTS.find((r) => r.key === 'whale')!;
-    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
+    const row = (parts: Record<string, string>) => ({ id: whale.id, key: 'whale', name: 'Whale', ownerId: null, rev: 1, deleted: false, stillMediaId: null, parts });
     const seen: { event: string; [k: string]: unknown }[] = [];
     const observer = { emit: (event: string, fields: Record<string, unknown>) => seen.push({ event, ...fields }) };
     const probe = { observer: () => observer } as unknown as PageProbe;
